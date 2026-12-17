@@ -1,0 +1,46 @@
+# Evani.Link introductions server, LOCAL TEST configuration (BUILD-PLAN M11a check 2).
+#
+# Same settings as relay.toml, except:
+#   - everything is bound to 127.0.0.1 (nothing is reachable from other computers,
+#     and Windows shows no firewall prompt),
+#   - a self-signed certificate instead of Let's Encrypt (cert_mode "Manual"; the
+#     paths are relative to the folder iroh-relay is started in),
+#   - test ports, so it can run next to other things on a developer PC.
+#
+# The tests in link/crates/link-access/tests use this file as it is, only swapping
+# the five port numbers for free ones and pointing access.http.url at the
+# evani-link-access they start:
+#   relay_loopback.rs  in-process iroh-relay 1.4.1 server built from this file
+#   relay_binary.rs    the real iroh-relay 1.4.1 binary started with
+#                      --config-path relay.test.toml
+#
+# To run it by hand from a folder that holds test-cert/relay.crt and relay.key:
+#   evani-link-access --mode everyone
+#   iroh-relay --config-path relay.test.toml
+# and point the computers at https://localhost:3443 with that certificate trusted.
+
+enable_relay = true
+http_bind_addr = "127.0.0.1:3340"
+enable_quic_addr_discovery = true
+enable_metrics = true
+metrics_bind_addr = "127.0.0.1:9091"
+key_cache_capacity = 1024
+
+[tls]
+cert_mode = "Manual"
+manual_cert_path = "test-cert/relay.crt"
+manual_key_path = "test-cert/relay.key"
+https_bind_addr = "127.0.0.1:3443"
+quic_bind_addr = "127.0.0.1:7842"
+
+[access.http]
+url = "http://127.0.0.1:3341/relay-access"
+
+[limits]
+accept_conn_limit = 20.0
+accept_conn_burst = 100
+
+# The same token bucket as relay.toml: the tests measure set-up traffic against it.
+[limits.client.rx]
+bytes_per_second = 1024
+max_burst_bytes = 262144

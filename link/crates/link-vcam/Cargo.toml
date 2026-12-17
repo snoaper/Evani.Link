@@ -1,0 +1,42 @@
+[package]
+name = "link-vcam"
+description = "Evani.Link camera sharing, the receiving side: the Windows 11 virtual camera (its component, adapted from VCamSample), its setup and the locked-down pipe from the agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "evani-link-camera-setup"
+path = "src/bin/evani-link-camera-setup.rs"
+
+[dependencies]
+anyhow.workspace = true
+tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+sha2.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_KernelStreaming",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_SystemInformation",
+    "Win32_System_Variant",
+    "Win32_Devices_Properties",
+] }
+
+[build-dependencies]
+cc.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

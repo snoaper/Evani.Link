@@ -1,0 +1,45 @@
+[package]
+name = "link-transfer"
+description = "Evani.Link chunked, resumable, checked transfer engine (SPEC 6.4)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+link-proto.workspace = true
+iroh.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-normalization.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+bytes.workspace = true
+getrandom.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Free disk space, the long-paths switch, and the connection cost (metered or not)
+# through WinRT's Windows.Networking.Connectivity (BUILD-PLAN M6 "Courtesy").
+windows = { workspace = true, features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_Registry",
+    "Networking_Connectivity",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The update handler of Network.framework's path monitor is an Objective-C block
+# (isExpensive). MIT; already in the lock file through objc2.
+block2 = "0.6"
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

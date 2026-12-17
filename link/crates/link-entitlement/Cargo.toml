@@ -1,0 +1,28 @@
+[package]
+name = "link-entitlement"
+description = "Evani.Link account proof and Premium claim formats, verification, lapse policy, preview source"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# D8 (BUILD-PLAN section 7): build "Evani.Link Preview". A release build with this
+# feature trusts preview account proofs and Premium claims, so Premium is not checked
+# and the status route says "Preview: Premium not checked". Debug builds always trust
+# them. A release build without this feature refuses them. See README.md.
+preview = []
+
+[dependencies]
+link-proto.workspace = true
+ed25519-dalek.workspace = true
+postcard.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,7 @@
+# The toolchain used to build Evani.Link (BUILD-PLAN M1). Pinned so release builds
+# are reproducible (M13). The Apple targets are for link/scripts/mac-typecheck.ps1.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+profile = "minimal"

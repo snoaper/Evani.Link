@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evani Link"
+  short_description: "Work across paired computers from one terminal"
+  default_prompt: "Use $evani-link to show my paired computers and which ones are available."

@@ -1,0 +1,22 @@
+# Evani.Motion keeps every export it makes here. The finished film is copied to video/.
+motion/*/exports/
+
+# Evani.Link product workspace (BUILD-PLAN M1)
+link/target/
+link/dist/**/*.exe
+# The installer's staging folder (build-installer.ps1 remakes it every build)
+link/dist/stage/
+*.zip
+
+# Test scratch folders the copied spike tests make next to each crate
+link/crates/*/target/
+
+# Tauri writes its permission schemas here at build time
+link/crates/link-tray/gen/
+.evani/
+/dist/
+node_modules/
+*.log
+*.exe
+/plugins/evani-link/bin/
+__pycache__/

@@ -1,0 +1,104 @@
+"""Build the Apple silicon application and its optional Codex marketplace."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import shutil
+import stat
+import struct
+import subprocess
+import zipfile
+
+ROOT = Path(__file__).resolve().parent
+LINK = ROOT / "link"
+MAC = LINK / "installer/macos"
+PROGRAMS = ("evani-link", "evani-link-agent", "evani-link-tray",
+            "evani-link-codex", "evani-link-jobhost")
+
+
+def install_plugin(resources):
+    market = resources / "Codex"
+    shutil.copytree(ROOT / ".agents", market / ".agents")
+    plugin = market / "plugins/evani-link"
+    shutil.copytree(ROOT / "plugins/evani-link", plugin,
+                    ignore=shutil.ignore_patterns("bin", "*.exe"))
+    manifest = plugin / "mcp.json"
+    cfg = json.loads(manifest.read_text())
+    server = cfg["mcpServers"]["evani_link"]
+    server.update(command="/bin/sh", args=["./bridge.sh"], cwd="./")
+    manifest.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    (plugin / "bridge.sh").write_bytes((MAC / "bridge.sh").read_bytes().replace(b"\r\n", b"\n"))
+    return json.loads((plugin / "plugin.json").read_text())["version"]
+
+
+def sign(app, tool):
+    if tool:
+        subprocess.run([tool, "sign", "--timestamp-url", "none", str(app)], check=True)
+    else:
+        for name in PROGRAMS:
+            subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none",
+                            str(app / "Contents/MacOS" / name)], check=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+
+
+def package(args):
+    stage = args.output / "Evani Link"
+    stage.mkdir(exist_ok=False, parents=True)
+    app = stage / "Evani.Link.app"
+    binary = app / "Contents/MacOS"
+    resources = app / "Contents/Resources"
+    binary.mkdir(parents=True)
+    resources.mkdir()
+    shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE")
+    version = install_plugin(resources)
+    info = plistlib.loads((MAC / "Info.plist.part").read_bytes())
+    info.update(CFBundleShortVersionString=version, CFBundleVersion=version)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    # Modern ICNS supports PNG members at these three resolutions.
+    icons = b""
+    for tag, png, size in [(b"icp5", "32x32.png", 32), (b"ic07", "128x128.png", 128),
+                           (b"ic10", "icon.png", 1024)]:
+        data = (LINK / "crates/link-tray/icons" / png).read_bytes()
+        assert struct.unpack_from(">II", data, 16) == (size, size)
+        icons += tag + struct.pack(">I", len(data) + 8) + data
+    (resources / "AppIcon.icns").write_bytes(b"icns" + struct.pack(">I", len(icons) + 8) + icons)
+    for name in PROGRAMS:
+        src = args.bin / name
+        with src.open("rb") as f:
+            if struct.unpack("<IIII", f.read(16))[:2] != (0xfeedfacf, 0x0100000c):
+                raise ValueError(f"{name} must be an arm64 Mach-O")
+        dest = binary / name
+        shutil.copyfile(src, dest)
+        dest.chmod(0o755)
+    shutil.copytree(LINK / "notices/aarch64-apple-darwin", resources / "Notices")
+    shutil.copytree(LINK / "third-party", resources / "ThirdParty")
+    shutil.copyfile(LINK / "CREDITS.md", resources / "CREDITS.md")
+    shutil.copyfile(LINK / "notices/non-crate-components.md", resources / "Notices/Other.md")
+    shutil.copyfile(MAC / "Start here.txt", stage / "Start here.txt")
+    shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
+    sign(app, args.rcodesign)
+    out = args.output / f"Evani-Link-Codex-{version}-macOS-Apple-Silicon.zip"
+    with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for item in sorted(stage.rglob("*")):
+            if not item.is_file():
+                continue
+            entry = zipfile.ZipInfo.from_file(item, item.relative_to(args.output).as_posix())
+            entry.create_system = 3
+            mode = 0o755 if item.parent == binary or item.name == "bridge.sh" else 0o644
+            entry.external_attr = (stat.S_IFREG | mode) << 16
+            archive.writestr(entry, item.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(out) as archive:
+        assert archive.testzip() is None
+    digest = hashlib.sha256(out.read_bytes()).hexdigest()
+    out.with_suffix(".zip.sha256").write_text(f"{digest}  {out.name}\n", encoding="ascii")
+    print(out, digest)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, default=LINK / "target/aarch64-apple-darwin/release")
+    parser.add_argument("--output", type=Path, default=ROOT / "dist/macos")
+    parser.add_argument("--rcodesign", type=Path, help="Optional apple-codesign executable for cross builds")
+    package(parser.parse_args())

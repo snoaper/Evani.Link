@@ -1,0 +1,228 @@
+# Evani.Link product workspace. Plan: docs/BUILD-PLAN.md section 3.3.
+#
+# Rule (BUILD-PLAN 3.4): every dependency the plan names is declared here once, with
+# its version. A crate adds a dependency only in its own Cargo.toml, as
+# `name.workspace = true`. On a Cargo.lock conflict take main's copy and rebuild.
+
+[workspace]
+resolver = "3"
+# The vendored, patched Iroh is a [patch] source, not one of ours.
+exclude = ["vendor/iroh"]
+members = [
+    "crates/link-proto",
+    "crates/link-trust",
+    "crates/link-entitlement",
+    "crates/link-core",
+    "crates/link-transfer",
+    "crates/link-jobs",
+    "crates/link-update",
+    "crates/link-api",
+    "crates/link-agent",
+    "crates/link-updater",
+    "crates/link-cli",
+    "crates/link-codex",
+    "crates/link-tray",
+    "crates/link-release",
+    "crates/link-access",
+    "crates/link-screen",
+    "crates/link-input",
+    "crates/link-qos",
+    "crates/link-vcam",
+    "crates/link-audio",
+    "crates/link-modules",
+]
+# The tray app pulls in Tauri and a web view; build it on purpose, not on every
+# `cargo test`. `npm run test:quick` checks it separately.
+default-members = [
+    "crates/link-proto",
+    "crates/link-trust",
+    "crates/link-entitlement",
+    "crates/link-core",
+    "crates/link-transfer",
+    "crates/link-jobs",
+    "crates/link-update",
+    "crates/link-api",
+    "crates/link-agent",
+    "crates/link-updater",
+    "crates/link-cli",
+    "crates/link-codex",
+    "crates/link-release",
+    "crates/link-access",
+    "crates/link-screen",
+    "crates/link-input",
+    "crates/link-qos",
+    "crates/link-vcam",
+    "crates/link-audio",
+    "crates/link-modules",
+]
+
+[workspace.package]
+version = "0.7.0"
+edition = "2024"
+rust-version = "1.91"
+# D13 default: Evani.Link is licensed under the MIT License. Third-party licences are kept
+# in third-party/ and CREDITS.md.
+license = "MIT"
+publish = false
+authors = ["Evani"]
+repository = "https://github.com/snoaper/Evani.Link"
+
+[workspace.dependencies]
+# Our own crates.
+link-proto = { path = "crates/link-proto" }
+link-trust = { path = "crates/link-trust" }
+link-entitlement = { path = "crates/link-entitlement" }
+link-core = { path = "crates/link-core" }
+link-transfer = { path = "crates/link-transfer" }
+link-jobs = { path = "crates/link-jobs" }
+link-update = { path = "crates/link-update" }
+link-api = { path = "crates/link-api" }
+link-screen = { path = "crates/link-screen" }
+link-input = { path = "crates/link-input" }
+link-qos = { path = "crates/link-qos" }
+link-vcam = { path = "crates/link-vcam" }
+link-audio = { path = "crates/link-audio" }
+link-modules = { path = "crates/link-modules" }
+
+# Transport. Pinned to one exact Iroh version (SPEC 1.3). Default features off: no
+# metrics. ring for TLS, port mapping for extra address candidates, the fast macOS
+# UDP path. `iroh-relay` is only used by tests and the relay config (M11a).
+iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "portmapper", "fast-apple-datapath"] }
+iroh-base = { version = "=1.4.1" }
+iroh-relay = { version = "=1.4.1", default-features = false }
+# Pairing: SPAKE2 (RustCrypto). Pre-release, pinned exactly; see BUILD-PLAN M13, D12.
+spake2 = { version = "=0.5.0-pre.0", features = ["getrandom"] }
+
+# Async, framing, hashing.
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "fs", "io-util", "time", "sync", "net", "process", "signal"] }
+tokio-util = { version = "0.7" }
+n0-future = "0.3"
+bytes = "1"
+postcard = { version = "1", default-features = false, features = ["alloc", "use-std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+blake3 = "1"
+sha2 = "0.11"
+anyhow = "1"
+thiserror = "2"
+getrandom = "0.4"
+hex = "0.4"
+data-encoding = "2"
+unicode-normalization = "0.1.24"
+semver = "1"
+time = { version = "0.3", features = ["formatting", "macros"] }
+
+# Signatures. ed25519-dalek 3 is the one Iroh already uses (no second copy).
+ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
+minisign = "0.10"
+minisign-verify = "0.3"
+hmac = "0.13"
+
+# Settings folders, key store, logs.
+dirs = "7"
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native", "apple-native"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+tracing-appender = "0.2"
+
+# Local network discovery (SPEC 1.4). Iroh 1.4.1 has no mDNS lookup of its own.
+mdns-sd = "0.21"
+
+# System facts for capability and resource reports (M7).
+sysinfo = { version = "0.39", default-features = false, features = ["system", "disk"] }
+nvml-wrapper = "0.13"
+
+# Local control API (M4): HTTP/1.1 over a named pipe or Unix socket.
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+
+# OS integration.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+    "Win32_System_Power",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_SystemServices",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Com",
+] }
+# Needed by `windows`' `#[implement]` (COM objects: file drags in link-input).
+windows-core = "0.62"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+libc = "0.2"
+
+# Screen sharing (link-screen). Capture is the OS's own (DXGI Desktop Duplication or GDI
+# on Windows, ScreenCaptureKit on macOS). Encoders: JPEG in pure Rust (MIT OR Apache-2.0)
+# everywhere (picture mode); H.264 only on the graphics card (Windows' Media Foundation
+# and NVIDIA's driver; there is no software H.264 encoder).
+jpeg-encoder = "0.7"
+objc2-screen-capture-kit = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-foundation = "0.3"
+block2 = "0.6"
+
+# Shared keyboard and mouse, and "Paste from" (link-input). Clipboard text, pictures
+# and file lists through arboard (MIT OR Apache-2.0); pictures travel as PNG (png,
+# MIT OR Apache-2.0). Mac input through Servo's core-graphics bindings (MIT OR
+# Apache-2.0). Capture and injection are our own code on the system calls.
+arboard = "3.6"
+png = "0.18"
+core-graphics = "0.25"
+core-foundation = "0.10"
+
+# UI (M10).
+tauri = { version = "2.12", features = ["tray-icon"] }
+tauri-build = { version = "2.7", features = [] }
+
+# Microphone sharing (link-audio, 0.6.4): capture through cpal (Apache-2.0), on WASAPI
+# (Windows) and Core Audio (macOS). Raw 48 kHz mono PCM for now (Opus may follow).
+cpal = { version = "0.18", default-features = false }
+
+# Builds the camera component (link-vcam, Windows) with the Microsoft C++ compiler.
+cc = "1.2"
+
+# Tests.
+proptest = "1"
+tempfile = "3"
+
+# Iroh 1.4.1 with one small Evani.Link patch (vendor/iroh/EVANI-PATCH.md): a
+# `no-n0-relays` feature, switched on by `link-core/release-hints`, so release
+# builds do not link n0's default relay host names (BUILD-PLAN M11a check 1).
+# Test builds are unchanged. MIT OR Apache-2.0; credited in CREDITS.md.
+[patch.crates-io]
+iroh = { path = "vendor/iroh" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+
+[profile.release]
+codegen-units = 16
+strip = "debuginfo"
+
+[profile.dev.package."*"]
+# Dependencies with some optimisation, so loopback transfer tests run at real speed.
+opt-level = 2
+
+[profile.dev.package.link-screen]
+# Picture conversion loops run every frame; unoptimised they are 10x slower, which
+# would make the debug-build tests measure the wrong thing.
+opt-level = 2

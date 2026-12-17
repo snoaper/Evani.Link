@@ -1,0 +1,27 @@
+[package]
+name = "link-modules"
+description = "Evani.Link's module layout: the link split into a home-network and an internet transport behind one interface, and every feature as a module run as one fault-contained instance per transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+link-proto.workspace = true
+link-core.workspace = true
+link-input.workspace = true
+iroh.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+link-trust.workspace = true
+link-entitlement.workspace = true
+blake3.workspace = true
+
+[lints]
+workspace = true

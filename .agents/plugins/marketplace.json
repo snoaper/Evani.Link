@@ -1,0 +1,20 @@
+{
+  "name": "evani-link-local",
+  "interface": {
+    "displayName": "Evani Link"
+  },
+  "plugins": [
+    {
+      "name": "evani-link",
+      "source": {
+        "source": "local",
+        "path": "./plugins/evani-link"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

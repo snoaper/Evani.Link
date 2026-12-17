@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evani.Link</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="dot" id="brand-dot" aria-hidden="true"></span>
+      <span class="name">Evani.Link</span>
+      <span class="sub" id="brand-sub">Starting…</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-screen="computers" class="on">Computers</button>
+      <button role="tab" data-screen="codex">Codex</button>
+      <button role="tab" data-screen="add">Add a computer</button>
+      <button role="tab" data-screen="jobs">Jobs</button>
+      <button role="tab" data-screen="screens">Screens</button>
+      <button role="tab" data-screen="input">Keyboard &amp; mouse</button>
+      <button role="tab" data-screen="settings">Settings</button>
+      <button role="tab" data-screen="about">About</button>
+    </nav>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+  <div id="codex-active" role="status" hidden><span></span><button class="btn" id="codex-end">Stop control</button></div>
+
+  <main>
+    <section id="screen-computers" class="screen on" aria-label="Computers"></section>
+    <section id="screen-codex" class="screen" aria-label="Codex access"></section>
+    <section id="screen-add" class="screen" aria-label="Add a computer"></section>
+    <section id="screen-jobs" class="screen" aria-label="Jobs"></section>
+    <section id="screen-screens" class="screen" aria-label="Screens"></section>
+    <section id="screen-input" class="screen" aria-label="Keyboard and mouse"></section>
+    <section id="screen-settings" class="screen" aria-label="Settings"></section>
+    <section id="screen-about" class="screen" aria-label="About"></section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="qr.js"></script>
+  <script src="app.js"></script>
+  <script src="screens.js"></script>
+  <script src="input.js"></script>
+  <script src="codex.js"></script>
+</body>
+</html>

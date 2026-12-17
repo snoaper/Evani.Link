@@ -1,0 +1,26 @@
+[package]
+name = "link-trust"
+description = "Evani.Link device key and key store, pairing code, SPAKE2 pairing, paired list, roster"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+link-proto.workspace = true
+iroh.workspace = true
+spake2.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+getrandom.workspace = true
+dirs.workspace = true
+keyring.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

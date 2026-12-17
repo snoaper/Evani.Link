@@ -1,0 +1,308 @@
+use super::*;
+use link_api::{AssistRequest, InputPatch};
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+struct Stdio {
+    child: Child,
+    reader: BufReader<std::process::ChildStdout>,
+    n: u32,
+}
+impl Drop for Stdio {
+    fn drop(&mut self) {
+        let _ = self.child.stdin.take();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Stdio {
+    fn new(agent: &Agent) -> Self {
+        let bin = std::env::var_os("EVANI_BRIDGE_TEST_EXE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(AGENT)
+                    .with_file_name(format!("evani-link-codex{}", std::env::consts::EXE_SUFFIX))
+            });
+        let mut child = Command::new(bin)
+            .arg("mcp")
+            .env("EVANI_LINK_CONFIG_DIR", &agent.dir)
+            .stdin(StdioPipe::piped())
+            .stdout(StdioPipe::piped())
+            .spawn()
+            .expect("Build link-codex before the integration test");
+        let reader = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            reader,
+            n: 0,
+        }
+    }
+    fn rpc(&mut self, method: &str, params: Value) -> Value {
+        self.n += 1;
+        let msg = json!({"jsonrpc":"2.0","id":self.n,"method":method,"params":params});
+        let input = self.child.stdin.as_mut().unwrap();
+        writeln!(input, "{msg}").unwrap();
+        input.flush().unwrap();
+        let mut line = String::new();
+        self.reader.read_line(&mut line).unwrap();
+        let msg: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(msg["id"], self.n);
+        msg["result"].clone()
+    }
+    fn call(&mut self, name: &str, a: Value) -> Result<Value, String> {
+        let r = self.rpc("tools/call", json!({"name":name,"arguments":a}));
+        let t = r["content"][0]["text"].as_str().unwrap();
+        if r["isError"] == true {
+            return Err(t.into());
+        }
+        if name == "link_screen" {
+            assert_eq!(r["content"][1]["mimeType"], "image/jpeg");
+            assert!(
+                r["content"][1]["data"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("/9j/")
+            );
+        }
+        Ok(serde_json::from_str(t).unwrap())
+    }
+}
+use std::process::Stdio as StdioPipe;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires the complete local release, including bridge and jobhost"]
+async fn paired_console() {
+    let env = [
+        ("EVANI_LINK_TEST_INPUT", "synthetic"),
+        ("EVANI_LINK_TEST_SCREEN", "pattern:640x360"),
+        ("EVANI_LINK_TEST_NO_TRAY", "1"),
+    ];
+    let (fa, fb, fc) = (
+        Folder::new("desk"),
+        Folder::new("laptop"),
+        Folder::new("studio"),
+    );
+    let a = Agent::start("Desk", &fa, &env).await;
+    let b = Agent::start("Laptop", &fb, &env).await;
+    let c = Agent::start("Studio", &fc, &env).await;
+    let mut m = Stdio::new(&a);
+    assert_eq!(
+        m.rpc("initialize", json!({"protocolVersion":"2025-06-18"}))["serverInfo"]["name"],
+        "evani-link"
+    );
+    assert_eq!(
+        m.rpc("tools/list", json!({}))["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        10
+    );
+    assert!(m.call("link_screen", json!({"computer":"Laptop"})).is_err());
+    pair(&a, &b).await;
+    let (ia, ib) = both_ready(&a, &b).await;
+    pair(&a, &c).await;
+    let (_, ic) = both_ready(&a, &c).await;
+    assert_eq!(
+        m.call("link_computers", json!({})).unwrap()["paired"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    println!("Paired two separate workers with one central console.");
+    assert!(m.call("link_screen", json!({"computer":"Laptop"})).is_err());
+    for x in [&b, &c] {
+        x.c.set_screen_share(true).await.unwrap();
+        x.c.set_input(&InputPatch {
+            enabled: Some(true),
+            clipboard_with_input: Some(false),
+            ..allow(&ia)
+        })
+        .await
+        .unwrap();
+    }
+    wait_until!(
+        Duration::from_secs(30),
+        "two shared screens",
+        a.c.screen_sources().await.unwrap().sources.len() == 2
+    );
+    let snap = m.call("link_screen", json!({"computer":ib})).unwrap();
+    assert_eq!(snap["width"], 640);
+    let denied = m
+        .call(
+            "link_input",
+            json!({"computer":ib,"frame":snap["frame"],"action":"click","x":55,"y":66}),
+        )
+        .unwrap_err();
+    assert!(denied.contains("Codex tab"), "{denied}");
+    b.c.assist(&AssistRequest::Grant { peer: ia.clone() })
+        .await
+        .unwrap();
+    let mut n = 0;
+    for mut action in [
+        json!({"action":"click","x":100,"y":150}),
+        json!({"action":"key","key":"Ctrl+S"}),
+        json!({"action":"key","key":"Cmd+S"}),
+        json!({"action":"type","text":"Hello!"}),
+        json!({"action":"drag","x":40,"y":40,"end_x":180,"end_y":100}),
+        json!({"action":"scroll","steps":2,"x":55,"y":66}),
+    ] {
+        tokio::time::sleep(Duration::from_millis(110)).await;
+        let shot = m.call("link_screen", json!({"computer":"Laptop"})).unwrap();
+        action["frame"] = shot["frame"].clone();
+        action["computer"] = json!(ic);
+        assert!(m.call("link_input", action.clone()).is_err());
+        action["computer"] = json!(ib);
+        assert_eq!(
+            m.call("link_input", action.clone()).unwrap()["accepted"],
+            true
+        );
+        assert!(m.call("link_input", action).is_err());
+        n += 1;
+    }
+    assert_eq!(
+        b.c.assist(&AssistRequest::Status).await.unwrap()["actions"],
+        n
+    );
+    println!(
+        "Captured fresh JPEGs, blocked unapproved, replayed and wrong-device input, exercised mouse, key, text, drag and scroll on a recording sink."
+    );
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let file = fa.path().join("share.txt");
+    let contents = b"Evani Link transfer check";
+    std::fs::write(&file, contents).unwrap();
+    let sent = m
+        .call("link_send_file", json!({"computer":"Laptop","path":file}))
+        .unwrap();
+    let id = link_api::AppId::parse(sent["transfer"]["id"].as_str().unwrap()).unwrap();
+    wait_until!(
+        Duration::from_secs(30),
+        "inbox verified",
+        b.c.app_file(&id)
+            .await
+            .is_ok_and(|f| f.state == link_api::AppFileState::Done)
+    );
+    let target = b.c.app_file(&id).await.unwrap().path.unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), contents);
+    println!("Verified a private inbox transfer byte for byte.");
+    b.c.release_input().await.unwrap();
+    assert_eq!(
+        b.c.assist(&AssistRequest::Status).await.unwrap()["active"],
+        false
+    );
+    let shot = m.call("link_screen", json!({"computer":"Laptop"})).unwrap();
+    assert!(
+        m.call(
+            "link_input",
+            json!({"computer":"Laptop","frame":shot["frame"],"action":"key","key":"Tab"})
+        )
+        .is_err()
+    );
+    b.c.assist(&AssistRequest::Grant { peer: ia.clone() })
+        .await
+        .unwrap();
+    b.c.set_paused(true).await.unwrap();
+    b.c.set_paused(false).await.unwrap();
+    assert_eq!(
+        b.c.assist(&AssistRequest::Status).await.unwrap()["active"],
+        false
+    );
+    b.c.assist(&AssistRequest::Grant { peer: ia.clone() })
+        .await
+        .unwrap();
+    let mut deny = allow(&ia);
+    deny.peers[0].allowed = Some(false);
+    b.c.set_input(&deny).await.unwrap();
+    b.c.set_input(&allow(&ia)).await.unwrap();
+    assert_eq!(
+        b.c.assist(&AssistRequest::Status).await.unwrap()["active"],
+        false
+    );
+    b.c.assist(&AssistRequest::Grant { peer: ia.clone() })
+        .await
+        .unwrap();
+    b.c.set_screen_share(false).await.unwrap();
+    assert_eq!(
+        b.c.assist(&AssistRequest::Status).await.unwrap()["active"],
+        false
+    );
+    println!(
+        "Local release, pause, unticking the controller and disabling sharing revoked access."
+    );
+    // Permission to send to another computer never grants access in reverse.
+    let mut reverse = Stdio::new(&b);
+    reverse.rpc("initialize", json!({"protocolVersion":"2025-06-18"}));
+    a.c.set_screen_share(true).await.unwrap();
+    a.c.set_input(&InputPatch {
+        enabled: Some(true),
+        clipboard_with_input: Some(false),
+        ..allow(&ib)
+    })
+    .await
+    .unwrap();
+    wait_until!(
+        Duration::from_secs(30),
+        "controller sharing back",
+        b.c.screen_sources()
+            .await
+            .unwrap()
+            .sources
+            .iter()
+            .any(|s| s.peer.id == ia)
+    );
+    let back = json!({"computer":ia,"path":target});
+    assert!(reverse.call("link_send_file", back.clone()).is_err());
+    a.c.assist(&AssistRequest::Grant { peer: ib.clone() })
+        .await
+        .unwrap();
+    let shot = reverse.call("link_screen", json!({"computer":ia})).unwrap();
+    reverse
+        .call(
+            "link_input",
+            json!({"computer":ia,"frame":shot["frame"],"action":"key","key":"Ctrl+S"}),
+        )
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(125)).await;
+    let receipt = reverse.call("link_send_file", back).unwrap();
+    let rid = link_api::AppId::parse(receipt["transfer"]["id"].as_str().unwrap()).unwrap();
+    wait_until!(
+        Duration::from_secs(30),
+        "return transfer verified",
+        a.c.app_file(&rid)
+            .await
+            .is_ok_and(|f| f.state == link_api::AppFileState::Done)
+    );
+    let received = a.c.app_file(&rid).await.unwrap().path.unwrap();
+    assert_eq!(std::fs::read(received).unwrap(), contents);
+    a.c.assist(&AssistRequest::Stop).await.unwrap();
+    a.c.set_screen_share(false).await.unwrap();
+    println!("Verified independent reverse permission, screen, input and file round trip.");
+    open(&b).await;
+    open(&c).await;
+    wait_until!(
+        Duration::from_secs(20),
+        "open to jobs",
+        a.peer(&ib).await.unwrap().open.open && a.peer(&ic).await.unwrap().open.open
+    );
+    let result = m
+        .call(
+            "link_run",
+            json!({"computers":["Laptop","Studio"],"task":"hash","path":file}),
+        )
+        .unwrap();
+    for req in result["requests"].as_array().unwrap() {
+        assert!(req["job"].is_object(), "{req}");
+        let id = link_api::JobId::parse(req["job"]["id"].as_str().unwrap()).unwrap();
+        let job = wait_job_end(&a, &id, Duration::from_secs(75)).await;
+        assert_eq!(job.state, JobState::Done, "{job:?}");
+        assert_eq!(
+            job.peer.unwrap().id.as_str(),
+            req["computer"].as_str().unwrap()
+        );
+        assert!(
+            Path::new(&job.result_folder.unwrap())
+                .join("hashes.txt")
+                .is_file()
+        );
+    }
+    println!("Completed two targeted jobs and retrieved both results.");
+}

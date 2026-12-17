@@ -1,0 +1,42 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "evani-link",
+  "version": "0.7.0",
+  "description": "Use one Codex terminal to see paired computers, work on shared desktops and coordinate approved jobs and transfers.",
+  "author": {
+    "name": "Evani"
+  },
+  "license": "MIT",
+  "keywords": [
+    "evani",
+    "link",
+    "computers",
+    "desktop",
+    "files",
+    "jobs"
+  ],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/evani-link/SKILL.md",
+      "interface": {
+        "displayName": "Evani Link",
+        "shortDescription": "Control your paired computers from Codex",
+        "longDescription": "Pair your own computers in the standalone app. See shared screens, interact with an approved desktop, exchange files and track jobs on each machine.",
+        "developerName": "Evani",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "brandColor": "#2F6BFF",
+        "composerIcon": "./icon.png",
+        "logo": "./icon.png",
+        "defaultPrompt": [
+          "Show me my paired computers and their available resources.",
+          "Show the shared screen on my laptop.",
+          "Run a GPU information job on each open computer."
+        ]
+      }
+    }
+  }
+}

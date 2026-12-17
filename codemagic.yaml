@@ -1,0 +1,27 @@
+workflows:
+  evani-link-apple-silicon:
+    name: Evani Link for Apple silicon
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+    scripts:
+      - name: Prepare Rust
+        script: |
+          set -eu
+          if ! command -v rustup >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "PATH=$PATH" >> "$CM_ENV"
+          cd link
+          rustup show active-toolchain
+          cargo --version
+      - name: Compile, test and package the arm64 app
+        script: |
+          bash link/installer/macos/build.sh
+    artifacts:
+      - dist/macos/*.zip
+      - dist/macos/*.sha256

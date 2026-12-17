@@ -1,0 +1,70 @@
+[package]
+name = "link-agent"
+description = "Evani.Link background agent (evani-link-agent)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "evani-link-agent"
+path = "src/main.rs"
+
+# Logs use this crate's own rotating writer (logs.rs), not tracing-appender: the
+# plan needs a size cap across all files plus daily files, which tracing-appender's
+# rolling writer doesn't do.
+[features]
+# Release builds for publishing: no n0 servers (BUILD-PLAN M11a).
+release-hints = ["link-core/release-hints"]
+# Release builds that still trust preview Premium statements (D8 "Preview").
+preview = ["link-entitlement/preview"]
+
+[dependencies]
+link-proto.workspace = true
+link-qos.workspace = true
+link-core.workspace = true
+link-trust.workspace = true
+link-entitlement.workspace = true
+link-transfer.workspace = true
+link-jobs.workspace = true
+link-api.workspace = true
+link-screen.workspace = true
+link-vcam.workspace = true
+link-audio.workspace = true
+link-input.workspace = true
+link-modules.workspace = true
+bytes.workspace = true
+iroh.workspace = true
+sysinfo.workspace = true
+anyhow.workspace = true
+getrandom.workspace = true
+semver.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+dirs.workspace = true
+blake3.workspace = true
+sha2.workspace = true
+time = { workspace = true, features = ["parsing"] }
+
+[target.'cfg(windows)'.dependencies]
+# RegisterClassW needs the GDI types; AttachConsole lets `--foreground` print into
+# the console it was started from (the agent is a GUI-subsystem program).
+windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_System_Console"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

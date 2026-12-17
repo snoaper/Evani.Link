@@ -1,0 +1,880 @@
+//! macOS: capture with a `CGEventTap`, injection with `CGEvent` posts (Servo's
+//! core-graphics bindings). Type-checked from Windows only; not yet run on a Mac.
+//!
+//! - The tap needs the Accessibility permission. It is asked for only when the
+//!   owner turns sharing on. A watchdog looks every 500 ms; if the permission is
+//!   taken away while the tap runs (which can freeze all input on some systems),
+//!   it tears the tap down at once and reports [`Captured::Lost`].
+//! - The system disables a tap that answers too slowly; the tap turns itself back
+//!   on when told so.
+//! - While another computer is in control, the pointer is held still
+//!   (`CGAssociateMouseAndMouseCursorPosition(false)`) and the tap reads the device
+//!   deltas of each move.
+//! - Events this computer posts carry [`INJECTED_MARK`] in their user-data field;
+//!   the tap passes them on.
+//! - Nothing is injected while the screen is locked, without the permission, or
+//!   while a password field has Secure Keyboard Entry on.
+//! - Lag (0.6.10, a tester's Mac and PC): a cursor warp makes macOS ignore the
+//!   Mac's own mouse for about a quarter of a second unless the mouse is attached
+//!   to the cursor again straight after, so every warp here is followed by that
+//!   (unless the pointer is held for another computer), and the suppression
+//!   interval is set to zero. Injecting no longer asks the window server on every
+//!   move where the pointer is, which displays there are and whether the screen
+//!   is locked: the position injected last is remembered (moved by something else
+//!   meanwhile, such as an app that re-centres the pointer, the next move starts
+//!   from Link's own track, as in other shared-mouse tools), the displays for
+//!   250 ms, the lock and permission state for 200 ms for moves only (key presses,
+//!   clicks and entries ask live). The tap's thread runs at the user-interactive
+//!   priority, and while the shared mouse is in use (and 10 s after) the process
+//!   holds a latency-critical activity, so App Nap and timer coalescing can't slow
+//!   input down.
+
+use std::{
+    collections::HashSet,
+    ffi::c_void,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use core_foundation::{
+    base::TCFType,
+    boolean::CFBoolean,
+    dictionary::{CFDictionary, CFDictionaryRef},
+    runloop::{CFRunLoop, kCFRunLoopCommonModes},
+    string::CFString,
+};
+use core_graphics::{
+    display::CGDisplay,
+    event::{
+        CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions,
+        CGEventTapPlacement, CGEventType, CGMouseButton, CallbackResult, EventField,
+        ScrollEventUnit,
+    },
+    event_source::{CGEventSource, CGEventSourceStateID},
+    geometry::CGPoint,
+};
+use tokio::sync::mpsc;
+
+use super::*;
+use crate::keys::{from_mac, to_mac};
+use crate::layout::{Monitor, Rect};
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
+    fn CGEventTapEnable(tap: *mut c_void, enable: bool);
+    fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
+}
+
+unsafe extern "C" {
+    fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+    fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
+}
+
+/// Sets the quiet time after this program's warps and posts to zero. The call
+/// (`CGSetLocalEventsSuppressionInterval`) is deprecated, so it is looked up at
+/// run time: were a later macOS to drop it, the program still starts.
+fn no_quiet_time() {
+    // `RTLD_DEFAULT` on macOS: ((void *)-2).
+    let any = std::ptr::without_provenance_mut::<c_void>(usize::MAX - 1);
+    // SAFETY: a NUL-terminated name; the symbol, when found, has the documented
+    // signature `CGError (CFTimeInterval)`.
+    unsafe {
+        let f = dlsym(any, c"CGSetLocalEventsSuppressionInterval".as_ptr());
+        if !f.is_null() {
+            let f = std::mem::transmute::<*mut c_void, extern "C" fn(f64) -> i32>(f);
+            f(0.0);
+        }
+    }
+}
+
+/// `QOS_CLASS_USER_INTERACTIVE` (sys/qos.h).
+const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+/// `NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical`.
+const ACTIVITY_OPTIONS: u64 = (0x00FF_FFFF & !(1u64 << 20)) | 0xFF_0000_0000;
+
+/// The pointer is held for another computer (between `set_grab(Some)` and
+/// `set_grab(None)`): a warp then leaves the mouse detached.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Moves the cursor and, unless it is held for another computer, attaches the
+/// mouse to it again at once: otherwise macOS ignores the Mac's own mouse for
+/// about 0.25 s after the warp (the pointer "sticks" after coming back).
+fn warp_to(x: i32, y: i32) {
+    let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(f64::from(x), f64::from(y)));
+    if !HELD.load(Ordering::Relaxed) {
+        let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
+    }
+}
+
+/// The latency-critical activity while the shared mouse is in use (the raw
+/// `Retained` pointer) and when it was last used.
+static NAP: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+/// The activity ends after this long without use.
+const IN_USE_IDLE: Duration = Duration::from_secs(10);
+
+/// The shared mouse or keyboard is in use here (this Mac controls another
+/// computer, or is controlled): keeps App Nap and timer coalescing off this
+/// process until [`IN_USE_IDLE`] passes without use.
+fn in_use() {
+    let mut nap = NAP.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, last)) = nap.as_mut() {
+        *last = Instant::now();
+        return;
+    }
+    let Some(activity) = begin_activity() else {
+        return;
+    };
+    *nap = Some((
+        objc2::rc::Retained::into_raw(activity) as usize,
+        Instant::now(),
+    ));
+    drop(nap);
+    let watcher = std::thread::Builder::new()
+        .name("evani-input-nap".into())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                if end_nap_if(|last| last.elapsed() >= IN_USE_IDLE) {
+                    return;
+                }
+            }
+        });
+    if watcher.is_err() {
+        end_nap_if(|_| true);
+    }
+}
+
+/// Ends the activity when `idle` says so (or when there is none); true when
+/// none is held any more.
+fn end_nap_if(idle: impl Fn(Instant) -> bool) -> bool {
+    let mut nap = NAP.lock().unwrap_or_else(|p| p.into_inner());
+    match *nap {
+        None => true,
+        Some((raw, last)) if idle(last) => {
+            *nap = None;
+            // SAFETY: the pointer `in_use` took from the `Retained` the activity
+            // came in, given back exactly once (the slot is emptied above).
+            if let Some(a) =
+                unsafe { objc2::rc::Retained::from_raw(raw as *mut objc2::runtime::AnyObject) }
+            {
+                end_activity(a);
+            }
+            true
+        }
+        Some(_) => false,
+    }
+}
+
+/// Keeps App Nap and timer coalescing off this process. Ended with
+/// [`end_activity`].
+fn begin_activity() -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: documented Foundation calls with valid arguments; the reason is a
+        // NUL-terminated static string.
+        unsafe {
+            let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+            if info.is_null() {
+                return None;
+            }
+            let reason: *mut AnyObject = msg_send![
+                class!(NSString),
+                stringWithUTF8String: c"Evani.Link shared keyboard and mouse".as_ptr()
+            ];
+            if reason.is_null() {
+                return None;
+            }
+            let activity: Option<Retained<AnyObject>> = msg_send![
+                info,
+                beginActivityWithOptions: ACTIVITY_OPTIONS,
+                reason: reason
+            ];
+            activity
+        }
+    })
+}
+
+fn end_activity(activity: objc2::rc::Retained<objc2::runtime::AnyObject>) {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: the activity `begin_activity` returned, ended once.
+        unsafe {
+            let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+            if !info.is_null() {
+                let _: () = msg_send![info, endActivity: &*activity];
+            }
+        }
+    });
+}
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn IsSecureEventInputEnabled() -> bool;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRunLoopStop(rl: *mut c_void);
+}
+
+const PERMISSION_EVERY: Duration = Duration::from_millis(500);
+
+fn trusted() -> bool {
+    // SAFETY: plain call.
+    unsafe { AXIsProcessTrusted() }
+}
+
+/// Asks macOS to show its Accessibility prompt (only when sharing is turned on).
+fn ask_for_permission() -> bool {
+    let key = CFString::new("AXTrustedCheckOptionPrompt");
+    let dict =
+        CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]);
+    // SAFETY: a valid dictionary for the call's duration.
+    unsafe { AXIsProcessTrustedWithOptions(dict.as_concrete_TypeRef()) }
+}
+
+fn screen_locked() -> bool {
+    // SAFETY: the dictionary is ours (Copy rule) and wrapped to be released.
+    unsafe {
+        let d = CGSessionCopyCurrentDictionary();
+        if d.is_null() {
+            return false;
+        }
+        let dict: CFDictionary = CFDictionary::wrap_under_create_rule(d);
+        let key = CFString::new("CGSSessionScreenIsLocked");
+        dict.find(key.as_CFTypeRef()).is_some()
+    }
+}
+
+/// Every display, in points (scale 1: macOS coordinates are already points).
+pub fn screens() -> Screens {
+    let ids = CGDisplay::active_displays().unwrap_or_default();
+    let monitors: Vec<Monitor> = ids
+        .into_iter()
+        .map(|id| {
+            let b = CGDisplay::new(id).bounds();
+            Monitor {
+                rect: Rect::new(
+                    b.origin.x.round() as i32,
+                    b.origin.y.round() as i32,
+                    b.size.width.round() as i32,
+                    b.size.height.round() as i32,
+                ),
+                scale: 1.0,
+            }
+        })
+        .collect();
+    if monitors.is_empty() {
+        Screens::single(1440, 900)
+    } else {
+        Screens { monitors }
+    }
+}
+
+fn source() -> Option<CGEventSource> {
+    CGEventSource::new(CGEventSourceStateID::HIDSystemState).ok()
+}
+
+fn pointer() -> Option<(i32, i32)> {
+    let e = CGEvent::new(source()?).ok()?;
+    let p = e.location();
+    Some((p.x.round() as i32, p.y.round() as i32))
+}
+
+/// Shared between the tap callback and the service side.
+struct TapShared {
+    grabbing: AtomicBool,
+    pin_x: AtomicI32,
+    pin_y: AtomicI32,
+    pass_up: Mutex<Vec<Key>>,
+    out: Mutex<Option<mpsc::UnboundedSender<Captured>>>,
+    /// The tap's mach port (to turn it back on) and the tap thread's run loop.
+    port: AtomicUsize,
+    run_loop: AtomicUsize,
+    stop: AtomicBool,
+    /// Modifier keys held (Mac key codes), to tell press from release.
+    mods: Mutex<HashSet<u16>>,
+}
+
+fn emit(s: &TapShared, ev: Captured) {
+    if let Some(tx) = s.out.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        let _ = tx.send(ev);
+    }
+}
+
+fn modifier_flag(code: u16) -> Option<CGEventFlags> {
+    Some(match code {
+        0x38 | 0x3C => CGEventFlags::CGEventFlagShift,
+        0x3B | 0x3E => CGEventFlags::CGEventFlagControl,
+        0x3A | 0x3D => CGEventFlags::CGEventFlagAlternate,
+        0x37 | 0x36 => CGEventFlags::CGEventFlagCommand,
+        0x39 => CGEventFlags::CGEventFlagAlphaShift,
+        _ => return None,
+    })
+}
+
+fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
+    if matches!(
+        ty,
+        CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
+    ) {
+        let port = s.port.load(Ordering::Relaxed);
+        if port != 0 && !s.stop.load(Ordering::Relaxed) {
+            // SAFETY: the tap's own port, alive while the tap runs.
+            unsafe { CGEventTapEnable(port as *mut c_void, true) };
+        }
+        return CallbackResult::Keep;
+    }
+    if e.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == INJECTED_MARK as i64 {
+        return CallbackResult::Keep;
+    }
+    let grabbing = s.grabbing.load(Ordering::Relaxed);
+    if grabbing {
+        in_use();
+    }
+    let keep_or_drop = |grab: bool| {
+        if grab {
+            CallbackResult::Drop
+        } else {
+            CallbackResult::Keep
+        }
+    };
+    let loc = e.location();
+    let pos = (loc.x.round() as i32, loc.y.round() as i32);
+    match ty {
+        CGEventType::MouseMoved
+        | CGEventType::LeftMouseDragged
+        | CGEventType::RightMouseDragged
+        | CGEventType::OtherMouseDragged => {
+            let dx = e.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X) as i32;
+            let dy = e.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y) as i32;
+            let pos = if grabbing {
+                (
+                    s.pin_x.load(Ordering::Relaxed) + dx,
+                    s.pin_y.load(Ordering::Relaxed) + dy,
+                )
+            } else {
+                pos
+            };
+            emit(
+                s,
+                Captured::Move {
+                    pos,
+                    delta: Some((dx, dy)),
+                },
+            );
+            keep_or_drop(grabbing)
+        }
+        CGEventType::LeftMouseDown
+        | CGEventType::LeftMouseUp
+        | CGEventType::RightMouseDown
+        | CGEventType::RightMouseUp
+        | CGEventType::OtherMouseDown
+        | CGEventType::OtherMouseUp => {
+            if grabbing {
+                let down = matches!(
+                    ty,
+                    CGEventType::LeftMouseDown
+                        | CGEventType::RightMouseDown
+                        | CGEventType::OtherMouseDown
+                );
+                let button = match ty {
+                    CGEventType::LeftMouseDown | CGEventType::LeftMouseUp => Button::Left,
+                    CGEventType::RightMouseDown | CGEventType::RightMouseUp => Button::Right,
+                    _ => match e.get_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER) {
+                        3 => Button::Back,
+                        4 => Button::Forward,
+                        _ => Button::Middle,
+                    },
+                };
+                emit(s, Captured::Button { button, down });
+            }
+            keep_or_drop(grabbing)
+        }
+        CGEventType::ScrollWheel => {
+            if grabbing {
+                let dy = e.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1);
+                let dx = e.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2);
+                emit(
+                    s,
+                    Captured::Wheel {
+                        dx: (dx * 120) as i32,
+                        dy: (dy * 120) as i32,
+                    },
+                );
+            }
+            keep_or_drop(grabbing)
+        }
+        CGEventType::KeyDown | CGEventType::KeyUp => {
+            let code = e.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
+            let down = matches!(ty, CGEventType::KeyDown);
+            let Some(key) = from_mac(code) else {
+                return keep_or_drop(grabbing);
+            };
+            emit(s, Captured::Key { key, down });
+            if grabbing && !down {
+                let mut p = s.pass_up.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(i) = p.iter().position(|x| *x == key) {
+                    p.remove(i);
+                    return CallbackResult::Keep;
+                }
+            }
+            keep_or_drop(grabbing)
+        }
+        CGEventType::FlagsChanged => {
+            let code = e.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
+            let (Some(key), Some(flag)) = (from_mac(code), modifier_flag(code)) else {
+                return keep_or_drop(grabbing);
+            };
+            let set = e.get_flags().contains(flag);
+            let down = {
+                let mut m = s.mods.lock().unwrap_or_else(|p| p.into_inner());
+                // Flag gone, or the same key seen down twice (a toggle): up.
+                if !set || m.contains(&code) {
+                    m.remove(&code);
+                    false
+                } else {
+                    m.insert(code);
+                    true
+                }
+            };
+            emit(s, Captured::Key { key, down });
+            keep_or_drop(grabbing)
+        }
+        _ => CallbackResult::Keep,
+    }
+}
+
+/// Capture through an event tap.
+pub struct TapSource {
+    shared: Arc<TapShared>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Default for TapSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TapSource {
+    pub fn new() -> TapSource {
+        TapSource {
+            shared: Arc::new(TapShared {
+                grabbing: AtomicBool::new(false),
+                pin_x: AtomicI32::new(0),
+                pin_y: AtomicI32::new(0),
+                pass_up: Mutex::new(Vec::new()),
+                out: Mutex::new(None),
+                port: AtomicUsize::new(0),
+                run_loop: AtomicUsize::new(0),
+                stop: AtomicBool::new(false),
+                mods: Mutex::new(HashSet::new()),
+            }),
+            thread: Mutex::new(None),
+        }
+    }
+
+    fn tear_down(shared: &TapShared) {
+        shared.stop.store(true, Ordering::Relaxed);
+        shared.grabbing.store(false, Ordering::Relaxed);
+        HELD.store(false, Ordering::Relaxed);
+        let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
+        let _ = CGDisplay::main().show_cursor();
+        let port = shared.port.swap(0, Ordering::Relaxed);
+        if port != 0 {
+            // SAFETY: the tap's port; turning it off stops it filtering at once.
+            unsafe { CGEventTapEnable(port as *mut c_void, false) };
+        }
+        let rl = shared.run_loop.swap(0, Ordering::Relaxed);
+        if rl != 0 {
+            // SAFETY: the tap thread's run loop; stopping is thread-safe.
+            unsafe { CFRunLoopStop(rl as *mut c_void) };
+        }
+    }
+}
+
+impl InputSource for TapSource {
+    fn start(&self, out: mpsc::UnboundedSender<Captured>) -> Result<(), SourceError> {
+        let mut th = self.thread.lock().unwrap_or_else(|p| p.into_inner());
+        if th.as_ref().is_some_and(|t| !t.is_finished()) {
+            return Ok(());
+        }
+        if !trusted() && !ask_for_permission() {
+            return Err(SourceError::NeedsPermission);
+        }
+        *self.shared.out.lock().unwrap_or_else(|p| p.into_inner()) = Some(out);
+        self.shared.stop.store(false, Ordering::Relaxed);
+        let shared = self.shared.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        let t = std::thread::Builder::new()
+            .name("evani-input-tap".into())
+            .spawn(move || {
+                // SAFETY: a plain call for this thread.
+                unsafe {
+                    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+                }
+                no_quiet_time();
+                let cb_shared = shared.clone();
+                let tap = CGEventTap::new(
+                    CGEventTapLocation::Session,
+                    CGEventTapPlacement::HeadInsertEventTap,
+                    CGEventTapOptions::Default,
+                    vec![
+                        CGEventType::MouseMoved,
+                        CGEventType::LeftMouseDragged,
+                        CGEventType::RightMouseDragged,
+                        CGEventType::OtherMouseDragged,
+                        CGEventType::LeftMouseDown,
+                        CGEventType::LeftMouseUp,
+                        CGEventType::RightMouseDown,
+                        CGEventType::RightMouseUp,
+                        CGEventType::OtherMouseDown,
+                        CGEventType::OtherMouseUp,
+                        CGEventType::ScrollWheel,
+                        CGEventType::KeyDown,
+                        CGEventType::KeyUp,
+                        CGEventType::FlagsChanged,
+                    ],
+                    move |_proxy, ty, e| on_event(&cb_shared, ty, e),
+                );
+                let Ok(tap) = tap else {
+                    let _ = ready_tx.send(Err("the event tap couldn't be made".into()));
+                    return;
+                };
+                let Ok(src) = tap.mach_port().create_runloop_source(0) else {
+                    let _ = ready_tx.send(Err("the event tap couldn't be scheduled".into()));
+                    return;
+                };
+                let rl = CFRunLoop::get_current();
+                // SAFETY: the common-modes constant is a static CFString.
+                unsafe { rl.add_source(&src, kCFRunLoopCommonModes) };
+                shared.port.store(
+                    tap.mach_port().as_concrete_TypeRef() as usize,
+                    Ordering::Relaxed,
+                );
+                shared
+                    .run_loop
+                    .store(rl.as_concrete_TypeRef() as usize, Ordering::Relaxed);
+                tap.enable();
+                let _ = ready_tx.send(Ok(()));
+                // The permission watchdog.
+                {
+                    let shared = shared.clone();
+                    std::thread::spawn(move || {
+                        while !shared.stop.load(Ordering::Relaxed) {
+                            std::thread::sleep(PERMISSION_EVERY);
+                            if !trusted() && !shared.stop.load(Ordering::Relaxed) {
+                                TapSource::tear_down(&shared);
+                                emit(&shared, Captured::Lost(LostReason::PermissionRevoked));
+                                return;
+                            }
+                        }
+                    });
+                }
+                CFRunLoop::run_current();
+                drop(tap);
+            })
+            .map_err(|e| SourceError::Failed(e.to_string()))?;
+        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(())) => {
+                *th = Some(t);
+                Ok(())
+            }
+            Ok(Err(e)) => Err(SourceError::Failed(e)),
+            Err(_) => Err(SourceError::Failed("the event tap didn't start".into())),
+        }
+    }
+
+    fn stop(&self) {
+        TapSource::tear_down(&self.shared);
+        *self.shared.out.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        if let Some(t) = self.thread.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            let _ = t.join();
+        }
+    }
+
+    fn set_grab(&self, grab: Option<Grab>) {
+        match grab {
+            Some(g) => {
+                *self
+                    .shared
+                    .pass_up
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = g.pass_up;
+                self.shared.pin_x.store(g.pin.0, Ordering::Relaxed);
+                self.shared.pin_y.store(g.pin.1, Ordering::Relaxed);
+                // Attached again straight after the warp (no quiet time), then held.
+                HELD.store(false, Ordering::Relaxed);
+                warp_to(g.pin.0, g.pin.1);
+                HELD.store(true, Ordering::Relaxed);
+                let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(false);
+                in_use();
+                let _ = CGDisplay::main().hide_cursor();
+                self.shared.grabbing.store(true, Ordering::Relaxed);
+            }
+            None => {
+                self.shared.grabbing.store(false, Ordering::Relaxed);
+                HELD.store(false, Ordering::Relaxed);
+                let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
+                let _ = CGDisplay::main().show_cursor();
+                self.shared
+                    .pass_up
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clear();
+            }
+        }
+    }
+
+    fn warp(&self, x: i32, y: i32) {
+        warp_to(x, y);
+    }
+
+    fn screens(&self) -> Screens {
+        screens()
+    }
+}
+
+/// Injection through `CGEvent` posts at the HID level.
+pub struct PostSink {
+    state: Mutex<PostState>,
+}
+
+struct PostState {
+    flags: CGEventFlags,
+    buttons: u8,
+    last_click: Option<(Instant, Button, (i32, i32))>,
+    clicks: i64,
+    /// Where this computer last put the pointer, and when. The window server may
+    /// not have handled that post yet, so asking it back could lose the move.
+    at: Option<(Instant, (i32, i32))>,
+    /// The displays, asked at most every [`SCREENS_EVERY`].
+    screens: Option<(Instant, Screens)>,
+    /// The lock and permission state, asked at most every [`BLOCKED_EVERY`].
+    blocked: Option<(Instant, Option<Blocked>)>,
+}
+
+/// How long the position injected last stands for the pointer's own.
+const AT_FRESH: Duration = Duration::from_millis(250);
+const SCREENS_EVERY: Duration = Duration::from_millis(250);
+const BLOCKED_EVERY: Duration = Duration::from_millis(200);
+
+impl Default for PostSink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PostSink {
+    pub fn new() -> PostSink {
+        PostSink {
+            state: Mutex::new(PostState {
+                flags: CGEventFlags::CGEventFlagNull,
+                buttons: 0,
+                last_click: None,
+                clicks: 1,
+                at: None,
+                screens: None,
+                blocked: None,
+            }),
+        }
+    }
+
+    fn post(&self, e: &CGEvent) {
+        in_use();
+        e.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, INJECTED_MARK as i64);
+        e.post(CGEventTapLocation::HID);
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, PostState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+impl PostState {
+    /// Where the pointer is: where it was put last if that was just now, else asked.
+    fn here(&self) -> Option<(i32, i32)> {
+        match self.at {
+            Some((t, p)) if t.elapsed() < AT_FRESH => Some(p),
+            _ => pointer(),
+        }
+    }
+
+    fn screens(&mut self) -> Screens {
+        match &self.screens {
+            Some((t, s)) if t.elapsed() < SCREENS_EVERY => s.clone(),
+            _ => {
+                let s = screens();
+                self.screens = Some((Instant::now(), s.clone()));
+                s
+            }
+        }
+    }
+}
+
+fn mouse_types(b: Button) -> (CGEventType, CGEventType, CGEventType, CGMouseButton) {
+    match b {
+        Button::Left => (
+            CGEventType::LeftMouseDown,
+            CGEventType::LeftMouseUp,
+            CGEventType::LeftMouseDragged,
+            CGMouseButton::Left,
+        ),
+        Button::Right => (
+            CGEventType::RightMouseDown,
+            CGEventType::RightMouseUp,
+            CGEventType::RightMouseDragged,
+            CGMouseButton::Right,
+        ),
+        _ => (
+            CGEventType::OtherMouseDown,
+            CGEventType::OtherMouseUp,
+            CGEventType::OtherMouseDragged,
+            CGMouseButton::Center,
+        ),
+    }
+}
+
+fn button_number(b: Button) -> i64 {
+    match b {
+        Button::Left => 0,
+        Button::Right => 1,
+        Button::Middle => 2,
+        Button::Back => 3,
+        Button::Forward => 4,
+    }
+}
+
+impl InputSink for PostSink {
+    fn key(&self, key: Key, down: bool) {
+        let Some(code) = to_mac(key) else { return };
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(flag) = modifier_flag(code)
+            && flag != CGEventFlags::CGEventFlagAlphaShift
+        {
+            st.flags.set(flag, down);
+        }
+        let Some(src) = source() else { return };
+        if let Ok(e) = CGEvent::new_keyboard_event(src, code, down) {
+            e.set_flags(st.flags);
+            self.post(&e);
+        }
+    }
+
+    fn button(&self, button: Button, down: bool) {
+        let mut st = self.state();
+        let Some(at) = st.here() else { return };
+        if down {
+            st.buttons |= button.bit();
+            // Double and triple clicks: same button, near, within half a second.
+            let again = st.last_click.is_some_and(|(t, b, p)| {
+                b == button
+                    && t.elapsed() < Duration::from_millis(500)
+                    && (p.0 - at.0).abs() < 5
+                    && (p.1 - at.1).abs() < 5
+            });
+            st.clicks = if again { (st.clicks + 1).min(3) } else { 1 };
+            st.last_click = Some((Instant::now(), button, at));
+        } else {
+            st.buttons &= !button.bit();
+        }
+        let (dn, up, _, cg) = mouse_types(button);
+        let Some(src) = source() else { return };
+        let p = CGPoint::new(f64::from(at.0), f64::from(at.1));
+        if let Ok(e) = CGEvent::new_mouse_event(src, if down { dn } else { up }, p, cg) {
+            e.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, st.clicks);
+            e.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, button_number(button));
+            e.set_flags(st.flags);
+            self.post(&e);
+        }
+    }
+
+    fn move_by(&self, dx: i32, dy: i32) {
+        let mut st = self.state();
+        let Some(at) = st.here() else { return };
+        let (x, y) = st.screens().clamp(at.0 + dx, at.1 + dy);
+        // While a button is held, moves are drags of that button.
+        let held = Button::ALL.into_iter().find(|b| st.buttons & b.bit() != 0);
+        let (ty, cg) = match held {
+            Some(b) => {
+                let (_, _, drag, cg) = mouse_types(b);
+                (drag, cg)
+            }
+            None => (CGEventType::MouseMoved, CGMouseButton::Left),
+        };
+        let Some(src) = source() else { return };
+        if let Ok(e) =
+            CGEvent::new_mouse_event(src, ty, CGPoint::new(f64::from(x), f64::from(y)), cg)
+        {
+            e.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, i64::from(dx));
+            e.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, i64::from(dy));
+            e.set_flags(st.flags);
+            self.post(&e);
+            st.at = Some((Instant::now(), (x, y)));
+        }
+    }
+
+    fn wheel(&self, dx: i32, dy: i32) {
+        let Some(src) = source() else { return };
+        // 120 units are one line.
+        if let Ok(e) =
+            CGEvent::new_scroll_event(src, ScrollEventUnit::LINE, 2, dy / 120, dx / 120, 0)
+        {
+            self.post(&e);
+        }
+    }
+
+    fn warp(&self, x: i32, y: i32) {
+        warp_to(x, y);
+        self.state().at = Some((Instant::now(), (x, y)));
+    }
+
+    fn cursor(&self) -> Option<(i32, i32)> {
+        self.state().here()
+    }
+
+    fn screens(&self) -> Screens {
+        self.state().screens()
+    }
+
+    fn blocked(&self) -> Option<Blocked> {
+        let mut st = self.state();
+        if let Some((t, b)) = st.blocked
+            && t.elapsed() < BLOCKED_EVERY
+        {
+            return b;
+        }
+        let b = blocked_now();
+        st.blocked = Some((Instant::now(), b));
+        b
+    }
+
+    /// Key presses, clicks and entries ask live: a password field or the lock
+    /// screen that came up a moment ago must already stop them.
+    fn blocked_now(&self) -> Option<Blocked> {
+        let b = blocked_now();
+        self.state().blocked = Some((Instant::now(), b));
+        b
+    }
+}
+
+/// The lock and permission state, asked now.
+fn blocked_now() -> Option<Blocked> {
+    if !trusted() {
+        return Some(Blocked::NoPermission);
+    }
+    if screen_locked() {
+        return Some(Blocked::Locked);
+    }
+    // SAFETY: plain call.
+    if unsafe { IsSecureEventInputEnabled() } {
+        return Some(Blocked::SecureInput);
+    }
+    None
+}

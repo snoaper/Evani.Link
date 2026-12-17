@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>app.evani.link</string>
+  <key>CFBundleName</key>
+  <string>Evani.Link</string>
+  <key>CFBundleDisplayName</key>
+  <string>Evani Link</string>
+  <key>CFBundleExecutable</key>
+  <string>evani-link-tray</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon.icns</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>LSUIElement</key>
+  <true/>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Share your screen with paired computers when you enable Screens in Evani Link.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Share microphone audio with a paired computer when you enable microphone sharing.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Share your camera with a paired computer when you enable camera sharing.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Evani.Link finds and links your own computers on this network, so they can work for each other directly.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_evanilink._udp</string>
+    <string>_evanipair._udp</string>
+  </array>
+</dict>
+</plist>

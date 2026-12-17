@@ -1,0 +1,87 @@
+# cargo-deny settings (BUILD-PLAN 1 rule 5, M1). Run: cargo deny check licenses
+[graph]
+all-features = false
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+
+[licenses]
+# The allow list from the build plan. Anything else fails the check.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    # Boost: permissive, no notice duty in a compiled program (clipboard-win and
+    # error-code, through arboard, for the clipboard). Added 18 Nov 2026.
+    "BSL-1.0",
+]
+confidence-threshold = 0.93
+
+# MPL-2.0 is allowed only as an unmodified library. Every MPL crate must be named
+# here on purpose, so a new one is noticed in review. The Tauri window pulls in four
+# more (Servo's HTML and CSS parsers); `attohttpc` comes in through Iroh. Their
+# licence texts and source links are in THIRD-PARTY-NOTICES.md (generated).
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "option-ext"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "attohttpc"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "cssparser"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "cssparser-macros"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "dtoa-short"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "selectors"
+
+# The CA root list Iroh's relay code uses (via iroh-relay and iroh-dns). A data
+# licence: allowed for this crate only, with its text shipped in
+# third-party/webpki-roots/ and a line in CREDITS.md.
+[[licenses.exceptions]]
+allow = ["CDLA-Permissive-2.0"]
+name = "webpki-roots"
+
+# The JPEG encoder used for screen sharing (link-screen): its DCT is ported from
+# the Independent JPEG Group's code. A permissive, attribution-only licence; the
+# text is in third-party/jpeg-encoder/ and the credit in CREDITS.md.
+[[licenses.exceptions]]
+allow = ["IJG"]
+name = "jpeg-encoder"
+
+[licenses.private]
+# The workspace crates are MIT licensed and unpublished.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[advisories]
+# Checked in M13 (`cargo deny check advisories`); licences are the M1 gate.
+yanked = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

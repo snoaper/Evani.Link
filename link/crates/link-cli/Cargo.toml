@@ -1,0 +1,38 @@
+[package]
+name = "link-cli"
+description = "Evani.Link command line (evani-link): agent commands and the spike's diag commands"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "evani-link"
+path = "src/main.rs"
+
+[features]
+# Release builds for publishing: no n0 servers (BUILD-PLAN M11a).
+release-hints = ["link-core/release-hints"]
+# Builds `diag` with the test-only relay trust switch (the spike's relay-test).
+relay-test = ["link-core/relay-test", "iroh/test-utils"]
+
+[dependencies]
+link-proto.workspace = true
+link-trust.workspace = true
+link-core.workspace = true
+link-api.workspace = true
+link-agent = { path = "../link-agent" }
+iroh.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+
+[[test]]
+name = "relay_flag"
+required-features = ["relay-test"]
+
+[lints]
+workspace = true

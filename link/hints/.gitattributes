@@ -1,0 +1,7 @@
+# Files that run or are read on the Linux server: always LF, also in a Windows checkout
+# (bash fails on CR). link/hints/shared/trial.mjs strips CR on upload as well.
+*.sh text eol=lf
+*.caddy text eol=lf
+*.toml text eol=lf
+*.nft text eol=lf
+Dockerfile* text eol=lf

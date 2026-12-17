@@ -1,0 +1,60 @@
+[package]
+name = "link-core"
+description = "Evani.Link endpoint, introductions setting, path gate, firewall check, per-peer sessions, discovery, connection log"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Only for tests: runs a throwaway relay server on 127.0.0.1 inside the test
+# (from the spike's relay-flag test), so relayed paths can be proven offline.
+relay-test = ["iroh/test-utils"]
+# Release builds for publishing: n0's public servers are not compiled in
+# (BUILD-PLAN M11a; D14). Test builds keep them for introductions only.
+# `iroh/no-n0-relays` is our vendored Iroh patch: n0's default relay maps are
+# not linked, so their host names are not in the program (M11a check 1).
+release-hints = ["iroh/no-n0-relays"]
+# Only for tests (0.6.2): `scope::ScopeGuard::set_test_map`, which makes the
+# "Same network only" guard see a loopback path as an internet address or a relay
+# so its refusals are tested on this PC. Turned on only by this crate's own
+# dev-dependency below, so only test builds have it; no shipped program's feature
+# list names it (tests/test_hooks_not_shipped.rs proves both).
+test-hooks = []
+
+[dependencies]
+link-proto.workspace = true
+link-trust.workspace = true
+link-entitlement.workspace = true
+iroh.workspace = true
+tokio.workspace = true
+n0-future.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+postcard.workspace = true
+getrandom.workspace = true
+spake2.workspace = true
+dirs.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+mdns-sd.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# GetAdaptersAddresses for the adapter list (robustness 4).
+windows.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+# The integration tests (tests/lan_only.rs) use the scope test map.
+link-core = { path = ".", features = ["test-hooks"] }
+
+[lints]
+workspace = true

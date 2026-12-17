@@ -1,0 +1,9 @@
+# Evani.Link's Windows programs carry the C runtime inside the .exe (static CRT).
+# Without this they import VCRUNTIME140.dll / MSVCP140.dll / api-ms-win-crt-*.dll,
+# which a clean Windows does not have, so every program failed with 0xC0000135.
+# With it they import only Windows' own DLLs. See CHANGELOG 0.5.3.
+#
+# Note: setting the RUSTFLAGS environment variable replaces this (cargo uses one source
+# of rustflags). If you must set RUSTFLAGS, include "-C target-feature=+crt-static".
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

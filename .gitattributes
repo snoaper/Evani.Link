@@ -1,0 +1,2 @@
+*.sh text eol=lf
+codemagic.yaml text eol=lf

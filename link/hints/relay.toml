@@ -1,0 +1,80 @@
+# Evani.Link introductions server: iroh-relay 1.4.1 configuration (BUILD-PLAN M11a).
+#
+# This is the "hints service" of SPEC 6.2: it tells each computer the public address
+# it appears to come from, passes address candidates and the encrypted handshake's
+# set-up packets between two computers, and nothing else. It is NOT the optional
+# owner-run data relay of SPEC 6.3; that is a different server and a different
+# setting, not built in 1.0.
+#
+# Every key below is checked against iroh-relay 1.4.1's own source (src/main.rs,
+# struct Config) by link/crates/link-access/tests/relay_config.rs. iroh-relay
+# silently ignores keys it does not know, so a typo here would quietly switch a
+# safeguard off; that test fails instead.
+#
+# Before deploying, replace the two placeholders (deploy.sh refuses to run while
+# they are still here):
+#   RELAY_HOSTNAME  the relay's DNS name, e.g. hints.example.com     (owner: D2, D5)
+#   RELAY_CONTACT   the e-mail Let's Encrypt writes to about expiry   (owner: D2, D5)
+
+# Relay on: iroh first sets a connection up through the relay and swaps address
+# candidates there, so "address discovery only" (enable_relay = false) would leave
+# computers unable to find each other. The token bucket below keeps it to set-up.
+enable_relay = true
+
+# Plain HTTP on port 80: Let's Encrypt's HTTP challenge and captive-portal checks.
+http_bind_addr = "[::]:80"
+
+# QUIC address discovery (SPEC 6.2: "the public address the service sees a computer
+# coming from"). Needs the tls section. UDP port 7842: iroh-relay 1.4.1
+# src/defaults.rs DEFAULT_RELAY_QUIC_PORT = 7842 ("QUIC" on a phone keypad). The
+# 7824 in an old README example is a typo; the firewall opens 7842.
+enable_quic_addr_discovery = true
+
+# Prometheus counters (bytes relayed, connections, rate-limited connections), on
+# this machine only. Without this line iroh-relay serves them on [::]:9090 to the
+# whole internet.
+enable_metrics = true
+metrics_bind_addr = "127.0.0.1:9090"
+
+# How many device keys the relay keeps parsed in memory (an LRU, never written to
+# disk). The default (1,048,576, about 56 MB) is sized for n0's public relays; this
+# is plenty for us and keeps fewer keys in memory.
+key_cache_capacity = 65536
+
+[tls]
+cert_mode = "LetsEncrypt"
+hostname = "RELAY_HOSTNAME"
+contact = "RELAY_CONTACT"
+# Let's Encrypt production. The staging server's chain does not validate in iroh.
+prod_tls = true
+# Certificates and the ACME account are cached here (a Docker volume), so a restart
+# does not ask Let's Encrypt again (it limits repeat requests per week).
+cert_dir = "/var/lib/iroh-relay/certs"
+https_bind_addr = "[::]:443"
+quic_bind_addr = "[::]:7842"
+
+# Who may connect: every connection is checked by evani-link-access on the same
+# machine (link/crates/link-access). The relay POSTs the computer's key in
+# X-Iroh-Endpoint-Id and lets it in only on "200 true". The shared token is not
+# written here: the container gets it as IROH_RELAY_HTTP_BEARER_TOKEN from
+# /etc/evani-link-hints/token.env (deploy.sh makes it).
+[access.http]
+url = "http://127.0.0.1:3341/relay-access"
+
+[limits]
+# New-connection limits. NOTE: iroh-relay 1.4.1 reads these but does not enforce
+# them yet (src/server.rs: "accept_conn_limit and accept_conn_burst are not
+# currently implemented"). They are set so they start working on an upgrade; until
+# then deploy.sh adds a per-address connection-rate limit in the host firewall.
+accept_conn_limit = 20.0
+accept_conn_burst = 100
+
+# The per-computer token bucket on bytes the relay reads from each connection
+# (SPEC 6.2 point 3, "a hard byte budget per connection"). Set-up needs a few
+# kilobytes; a burst of 256 KB covers it many times over, and 1 KB/s after that is
+# enough for keep-alive pings and useless for a payload. A computer that goes over
+# is slowed, and told so (iroh-relay 1.1.0 and later). To be tuned with real
+# hole-punch traffic (M11b); see deploy.md "Changing the rate limit".
+[limits.client.rx]
+bytes_per_second = 1024
+max_burst_bytes = 262144

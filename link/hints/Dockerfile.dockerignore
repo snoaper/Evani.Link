@@ -1,0 +1,9 @@
+# Build context is link/ (see Dockerfile). Only the workspace sources are needed.
+target/
+**/target/
+installer/
+docs/
+hints/*.md
+.git/
+**/*.log
+**/node_modules/

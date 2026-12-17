@@ -1,0 +1,57 @@
+[package]
+name = "link-screen"
+description = "Evani.Link screen sharing between paired computers: capture, encode, and the screen stream on the link"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+link-qos.workspace = true
+link-proto.workspace = true
+iroh.workspace = true
+tokio.workspace = true
+serde.workspace = true
+postcard.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+bytes.workspace = true
+jpeg-encoder.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    # The graphics card's H.264 encoder through Media Foundation (part of Windows).
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    # Camera pictures in picture mode (JPEG) decoded by Windows' own image decoder (WIC).
+    "Win32_Graphics_Imaging",
+    # The all-on-the-card path: when the screen showed a picture (performance counter),
+    # NVIDIA's encoder library from System32 (LibraryLoader is in the workspace list).
+    "Win32_System_Performance",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-screen-capture-kit.workspace = true
+objc2-core-graphics.workspace = true
+objc2-core-foundation.workspace = true
+block2.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

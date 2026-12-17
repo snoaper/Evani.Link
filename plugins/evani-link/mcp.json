@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "evani_link": {
+      "type": "stdio",
+      "command": "./bin/evani-link-codex.exe",
+      "args": [
+        "mcp"
+      ],
+      "cwd": "./"
+    }
+  }
+}

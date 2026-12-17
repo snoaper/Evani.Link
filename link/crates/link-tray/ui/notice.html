@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evani.Link</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #141821; }
+    body { display: flex; align-items: center; gap: 0.85em; box-sizing: border-box; padding: 0.7em 1.15em;
+      border: 1px solid #2f6fde; color: #f2f4f8; font: clamp(14px, 1.1vw, 28px)/1.4 "Segoe UI", system-ui, sans-serif; }
+    .dot { flex: none; width: 0.85em; height: 0.85em; border-radius: 50%; background: #e8a13a; }
+    p { margin: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+  </style>
+</head>
+<body>
+  <span class="dot" aria-hidden="true"></span>
+  <p id="text" role="alert"></p>
+  <script src="notice.js"></script>
+</body>
+</html>

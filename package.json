@@ -1,0 +1,10 @@
+{
+  "name": "evani-link",
+  "private": true,
+  "description": "Evani.Link test commands. No npm dependencies.",
+  "scripts": {
+    "test:quick": "node link/scripts/test-quick.mjs",
+    "test:full": "node link/scripts/test-full.mjs"
+  },
+  "license": "MIT"
+}

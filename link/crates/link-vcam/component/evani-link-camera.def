@@ -1,0 +1,4 @@
+LIBRARY evani-link-camera
+EXPORTS
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE

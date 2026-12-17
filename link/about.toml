@@ -1,0 +1,42 @@
+# cargo-about settings for Evani.Link's third-party notices.
+# Regenerate with:  node link/scripts/make-notices.mjs   (see docs/NOTICES.md)
+#
+# The licences listed here are the ones we accept in a shipped program. A crate
+# whose licence is not on this list stops the run on purpose: a new licence is a
+# decision, not an accident. Copyleft ones (MPL-2.0 and friends) are accepted only
+# where the crate is named in deny.toml, and make-notices.mjs flags every one of them
+# in THIRD-PARTY-NOTICES.md whatever is listed here.
+accepted = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "CC0-1.0",
+    "0BSD",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+    "IJG",
+    "OpenSSL",
+]
+
+# What actually ships: not tests, not build scripts, not the compiler's helpers.
+ignore-dev-dependencies = true
+ignore-build-dependencies = true
+ignore-transitive-dependencies = false
+
+# First-party crates are unpublished. Only dependencies go in third-party notices.
+private = { ignore = true }
+
+# The programs Evani.App ships are Windows ones (x86_64 and arm64). The Mac set is
+# in the same script behind --target (docs/NOTICES.md).
+targets = ["x86_64-pc-windows-msvc"]
+
+# Crates that carry no licence file of their own, or one cargo-about cannot read.
+workarounds = ["ring"]

@@ -1,0 +1,490 @@
+// Evani.Link window: the Keyboard & mouse tab (shared keyboard and mouse, and
+// "Paste from" another PC). Premium, off by default on every PC.
+//
+// Uses state, api, act, esc, $, toast and OS_NAMES from app.js. Talks to
+// GET/PUT /v1/input, POST /v1/input/release, GET /v1/clipboard and
+// POST /v1/clipboard/{id}/paste (link/docs/API.md section 7), and follows the
+// `input` and `clipboard` events.
+'use strict'
+
+const kvm = {
+  input: null, // InputState
+  clip: null, // ClipboardState
+  loading: false,
+  error: null,
+  pasting: null, // peer id while a paste runs
+  drag: null, // the monitor being dragged in the arranger
+  renderLater: false, // an update came in mid-drag: draw it after the drop
+  focusMon: null, // the monitor to focus after the next draw
+}
+
+const PLACES = { home: 'Home network', internet: 'Internet' }
+
+const NETWORKS = [
+  ['auto', 'Find out from the connection'],
+  ['home', 'Always the home network'],
+  ['internet', 'Always the internet'],
+]
+
+const SIDES = [
+  ['right', 'To the right'],
+  ['left', 'To the left'],
+  ['above', 'Above'],
+  ['below', 'Below'],
+  ['none', 'Not next to this PC'],
+]
+
+async function loadInput() {
+  if (kvm.loading) return
+  kvm.loading = true
+  try {
+    const [input, clip] = await Promise.all([api('GET', '/v1/input'), api('GET', '/v1/clipboard')])
+    kvm.input = input
+    kvm.clip = clip
+    kvm.error = null
+  } catch (e) {
+    kvm.error = e.message
+  }
+  kvm.loading = false
+  renderInput()
+}
+
+function onInputEvent(ev) {
+  if (ev.type === 'input') kvm.input = ev.input
+  if (ev.type === 'clipboard') kvm.clip = ev.clipboard
+  if (state.screen === 'input') renderInput()
+}
+
+async function putInput(patch, okText) {
+  const r = await act(() => api('PUT', '/v1/input', patch), okText)
+  if (r) kvm.input = r
+  renderInput()
+  return r
+}
+
+async function pasteFrom(id, name) {
+  if (kvm.pasting) return
+  kvm.pasting = id
+  renderInput()
+  await act(
+    () => api('POST', `/v1/clipboard/${id}/paste`, {}),
+    (r) => r.text || `What ${name} copied is ready. Press Ctrl+V to paste it.`,
+  )
+  kvm.pasting = null
+  renderInput()
+}
+
+// ---------------------------------------------------------------- render
+
+function modeDot(i) {
+  if (!i.enabled) return 'off'
+  if (i.mode === 'controlled') return 'waiting'
+  if (i.mode === 'controlling') return 'running'
+  return 'linked'
+}
+
+// The arranger: every PC drawn as a monitor, sized from its live screen (16:9 when
+// it isn't known yet). This PC sits in the middle; drag a paired PC (mouse, pen or
+// touch) to the side of this PC it sits on, or below the box for "not next to this
+// PC". Dropping saves. With the keyboard: select a PC and press an arrow key.
+// Each save is stamped (time and PC); linked PCs share one arrangement.
+
+const ARROW_SIDES = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'above', ArrowDown: 'below' }
+const SIDE_WORDS = { left: 'to the left', right: 'to the right', above: 'above', below: 'below', none: 'not next to this PC' }
+
+// The main monitor of a PC (the one at 0,0, else the first), and how wide its
+// desktop is in logical pixels (for sizing the PCs against each other).
+function shape(screen) {
+  const list = (screen || []).filter((m) => m.w > 0 && m.h > 0)
+  if (!list.length) return { w: 16, h: 9, logical: 0, count: 0 }
+  const main = list.find((m) => m.x === 0 && m.y === 0) || list[0]
+  const scale = (main.scale_pct || 100) / 100
+  return { w: main.w, h: main.h, logical: main.w / scale, count: list.length }
+}
+
+// A size factor against this PC (0.8 to 1.25, so every name still fits).
+function relWidth(s, me) {
+  if (!s.logical || !me.logical) return 1
+  return Math.min(1.25, Math.max(0.8, Math.sqrt(s.logical / me.logical)))
+}
+
+function nameClass(name) {
+  const n = [...(name || '')].length
+  return n > 22 ? 'longer' : n > 14 ? 'long' : ''
+}
+
+function monitorHtml(o) {
+  const s = o.shape
+  const sub = o.me
+    ? `<span>You're here</span>`
+    : `<span class="dot ${o.linked ? 'linked' : 'off'}" aria-hidden="true"></span><span>${o.linked ? 'Online' : 'Offline'}</span>`
+  const screens = s.count > 1 ? `<span class="mon-sub">${s.count} screens</span>` : ''
+  return `<div class="mon ${o.cls}" style="--w:${o.rel.toFixed(3)}" ${o.attrs || ''}>
+      <div class="mon-bezel"><div class="mon-screen" style="aspect-ratio:${s.w} / ${s.h}">
+        <span class="mon-name ${nameClass(o.name)}">${esc(o.name)}</span>
+        <span class="mon-sub">${sub}</span>${screens}
+      </div></div>
+      <div class="mon-neck" aria-hidden="true"></div><div class="mon-foot" aria-hidden="true"></div>
+    </div>`
+}
+
+function savedWhen(ms) {
+  const d = new Date(ms)
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const day = new Date()
+  day.setHours(0, 0, 0, 0)
+  const diff = Math.round((day - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000)
+  if (diff === 0) return `today at ${time}`
+  if (diff === 1) return `yesterday at ${time}`
+  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year: diff > 300 ? 'numeric' : undefined })} at ${time}`
+}
+
+function savedLine(i) {
+  const s = i.last_saved
+  if (!s) return `<p class="small arr-saved" id="arr-saved">Not saved yet. Drag a PC to where it sits.</p>`
+  const exact = new Date(s.saved_unix_ms).toLocaleString()
+  return `<p class="small arr-saved" id="arr-saved" title="${esc(exact)} (save ${s.version})">Last saved ${esc(savedWhen(s.saved_unix_ms))} on ${esc(s.by_name)}</p>`
+}
+
+function arranger(i, locked) {
+  const meShape = shape(i.screen)
+  const at = { left: [], right: [], above: [], below: [], none: [] }
+  for (const p of i.peers) (at[p.side] || at.none).push(p)
+  const peerMon = (p) => {
+    const s = shape(p.screen)
+    return monitorHtml({
+      shape: s,
+      rel: relWidth(s, meShape),
+      name: p.name,
+      linked: p.linked,
+      cls: `peer ${p.linked ? '' : 'offline'} ${p.allowed ? 'allowed' : ''} ${locked ? 'locked' : ''}`,
+      attrs: `data-mon="${esc(p.id)}" data-name="${esc(p.name)}" tabindex="0" role="button" title="${esc(p.name)}" aria-label="${esc(p.name)}, ${SIDE_WORDS[p.side] || SIDE_WORDS.none}.${locked ? '' : ' Drag it, or press an arrow key, to move it.'}"`,
+    })
+  }
+  const zone = (where) => `<div class="arr-zone" data-zone="${where}">${at[where].map(peerMon).join('')}</div>`
+  const me = monitorHtml({
+    shape: meShape,
+    rel: 1,
+    name: (state.status && state.status.device.name) || 'This PC',
+    me: true,
+    cls: 'me',
+    attrs: `aria-label="This PC"`,
+  })
+  return `
+    <div class="arranger" id="arranger" aria-label="Where your PCs sit">
+      <div class="arr-stage" id="arr-stage">
+        ${zone('above')}${zone('left')}<div class="arr-me" id="arr-me">${me}</div>${zone('right')}${zone('below')}
+      </div>
+      <div class="arr-off" data-zone="none">${at.none.length || !locked ? `<span class="muted small arr-off-label">Not next to this PC${at.none.length ? '' : ': drop a PC here'}</span>` : ''}${at.none.map(peerMon).join('')}</div>
+      <div class="arr-foot">
+        ${savedLine(i)}
+        <p class="muted small arr-help">${locked ? 'Turn on Share keyboard and mouse to move them.' : 'Drag a PC to its side of this screen, or select it and press an arrow key. Linked PCs share this arrangement.'}</p>
+      </div>
+    </div>`
+}
+
+// Which side a point is on: past the "Not next to this PC" box, else the side of
+// this PC's monitor it is furthest towards (measured against the monitor's size).
+function zoneAt(x, y) {
+  const off = document.querySelector('#arranger .arr-off')
+  if (off) {
+    const r = off.getBoundingClientRect()
+    if (y >= r.top - 4) return 'none'
+  }
+  const me = document.querySelector('#arr-me .mon-screen')
+  if (!me) return null
+  const r = me.getBoundingClientRect()
+  const nx = (x - (r.left + r.width / 2)) / (r.width / 2)
+  const ny = (y - (r.top + r.height / 2)) / (r.height / 2)
+  if (Math.abs(nx) < 1 && Math.abs(ny) < 1) return null
+  if (Math.abs(nx) >= Math.abs(ny)) return nx < 0 ? 'left' : 'right'
+  return ny < 0 ? 'above' : 'below'
+}
+
+function markTarget(zone) {
+  document.querySelectorAll('#arranger [data-zone]').forEach((z) => z.classList.toggle('target', z.dataset.zone === zone))
+}
+
+async function placePeer(id, name, side) {
+  kvm.focusMon = id
+  await putInput({ peers: [{ id, side }] }, `Saved: ${name} is ${SIDE_WORDS[side]}.`)
+}
+
+function wireArranger(el, locked) {
+  const box = el.querySelector('#arranger')
+  if (!box) return
+  if (kvm.focusMon) {
+    const f = box.querySelector(`[data-mon="${CSS.escape(kvm.focusMon)}"]`)
+    kvm.focusMon = null
+    if (f) f.focus()
+  }
+  if (locked) return
+  box.querySelectorAll('[data-mon]').forEach((m) => {
+    const id = m.dataset.mon
+    const name = m.dataset.name
+    m.onkeydown = (e) => {
+      const side = ARROW_SIDES[e.key] || (e.key === 'Delete' || e.key === 'Backspace' ? 'none' : null)
+      if (!side) return
+      e.preventDefault()
+      placePeer(id, name, side)
+    }
+    m.onpointerdown = (e) => {
+      if (e.button !== 0 || kvm.drag) return
+      e.preventDefault()
+      m.focus({ preventScroll: true })
+      try {
+        m.setPointerCapture(e.pointerId)
+      } catch (_) {}
+      kvm.drag = { id, name, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, zone: null }
+    }
+    m.onpointermove = (e) => {
+      const d = kvm.drag
+      if (!d || d.id !== id || d.pointer !== e.pointerId) return
+      const dx = e.clientX - d.x0
+      const dy = e.clientY - d.y0
+      if (!d.moved && Math.hypot(dx, dy) < 5) return
+      if (!d.moved) {
+        d.moved = true
+        m.classList.add('lifted')
+        box.classList.add('dragging')
+      }
+      m.style.transform = `translate(${dx}px, ${dy}px)`
+      d.zone = zoneAt(e.clientX, e.clientY)
+      markTarget(d.zone)
+    }
+    const end = (e, drop) => {
+      const d = kvm.drag
+      if (!d || d.id !== id || d.pointer !== e.pointerId) return
+      kvm.drag = null
+      const zone = drop && d.moved ? zoneAt(e.clientX, e.clientY) : null
+      m.style.transform = ''
+      m.classList.remove('lifted')
+      box.classList.remove('dragging')
+      markTarget(null)
+      if (zone) placePeer(id, name, zone)
+      else if (kvm.renderLater) {
+        kvm.renderLater = false
+        renderInput()
+      }
+    }
+    m.onpointerup = (e) => end(e, true)
+    m.onpointercancel = (e) => end(e, false)
+  })
+}
+
+function peerRow(p, i, n) {
+  const off = !i.enabled && !i.clipboard
+  const place = PLACES[p.place] ? ` · <b>${PLACES[p.place]}</b>` : ''
+  return `
+    <div class="card kvm-peer">
+      <div class="between">
+        <div class="grow peer-head"><span class="dot ${p.linked ? 'linked' : 'off'}" aria-hidden="true"></span>
+          <div class="grow"><h3 class="ellipsis" title="${esc(p.name)}">${esc(p.name)}</h3>
+          <p class="muted small">${esc(OS_NAMES[p.os] || p.os)}${place} · ${esc(p.text)}</p></div></div>
+        <div class="inline">
+          <label class="sr" for="side-${esc(p.id)}">Where ${esc(p.name)} sits</label>
+          <select class="side" id="side-${esc(p.id)}" data-side="${esc(p.id)}" ${off ? 'disabled' : ''}>
+            ${SIDES.map(([v, t]) => `<option value="${v}" ${p.side === v ? 'selected' : ''}>${t}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" data-allow="${esc(p.id)}" ${p.allowed ? 'checked' : ''}><span>Let ${esc(p.name)} use this PC
+        <span class="hint">Its mouse and keyboard can work here, and it can paste what you copy here. Untick to stop it at once.</span></span></label>
+      <div class="inline field">
+        <label class="small" for="switch-${esc(p.id)}">Show ${esc(p.name)} full screen with</label>
+        <input type="text" class="hk" id="switch-${esc(p.id)}" data-switch="${esc(p.id)}" value="${esc(p.switch_hotkey || '')}" placeholder="Alt+Shift+${n + 1}" spellcheck="false" autocomplete="off">
+        <button class="btn" data-save-switch="${esc(p.id)}">Save</button>
+      </div>
+    </div>`
+}
+
+function copyRow(o) {
+  const busy = kvm.pasting === o.peer.id
+  return `
+    <div class="card copy">
+      <div class="between">
+        <div class="grow"><h3 class="ellipsis">${esc(o.peer.name)} copied ${esc(o.text)}</h3>
+          <p class="muted small">${esc(ago(Math.round(o.copied_unix_ms / 1000)))}</p></div>
+        <button class="btn primary" data-paste="${esc(o.peer.id)}" data-name="${esc(o.peer.name)}" ${kvm.pasting ? 'disabled' : ''}>${busy ? 'Fetching…' : `Paste from ${esc(o.peer.name)}`}</button>
+      </div>
+    </div>`
+}
+
+function renderInput() {
+  const el = $('#screen-input')
+  if (!el || state.screen !== 'input') return
+  // Never redraw under a monitor being dragged: draw after the drop.
+  if (kvm.drag) {
+    kvm.renderLater = true
+    return
+  }
+  kvm.renderLater = false
+  // Keep the keyboard on the selected monitor through every redraw.
+  // (Not named `act`: that is the window's own helper, which the buttons wired
+  // below call. Named so, "Stop it now" did nothing.)
+  const focused = document.activeElement
+  if (focused && focused.dataset && focused.dataset.mon) kvm.focusMon = focused.dataset.mon
+  const typing = document.activeElement && el.contains(document.activeElement)
+  if (typing && (document.activeElement.id === 'hotkey' || document.activeElement.classList.contains('hk'))) return
+  if (!kvm.input && !kvm.loading && !kvm.error) setTimeout(loadInput, 0)
+  const i = kvm.input
+  if (!i) {
+    el.innerHTML = `<h1>Keyboard &amp; mouse</h1><div class="empty">${esc(kvm.error || state.down || 'Loading…')}</div>
+      ${kvm.error ? '<div class="row"><button class="btn round" id="kvm-retry">Try again</button></div>' : ''}`
+    const r = $('#kvm-retry')
+    if (r) r.onclick = loadInput
+    return
+  }
+  const clip = kvm.clip || { sharing: false, own: null, peers: [] }
+  // The effective state (0.6.5): the saved switch, or sharing that comes with
+  // "Share keyboard and mouse". An older agent has only the saved switch.
+  const sharingCopies = i.sharing_copies ?? i.clipboard
+  const busy = i.mode === 'controlled' || i.mode === 'controlling'
+  const premiumOff = !i.premium
+  el.innerHTML = `
+    <h1>Keyboard &amp; mouse</h1>
+    ${
+      premiumOff
+        ? `<div class="card note" id="kvm-premium"><h3>Evani Premium</h3><p>Sharing one keyboard and mouse between your PCs is part of Evani Premium. It isn't on for this PC.</p></div>`
+        : ''
+    }
+    ${i.mode === 'controlled' && i.other ? `<div class="card warn" id="kvm-controlled"><h3>${esc(i.other.name)} is using this PC</h3><p>${esc(i.text)}</p><div class="row"><button class="btn primary" data-release>Stop it now</button></div></div>` : ''}
+    <div class="card">
+      <div class="between">
+        <div class="grow peer-head"><span class="dot ${modeDot(i)}" aria-hidden="true"></span>
+          <div class="grow"><h3>Share keyboard and mouse</h3>
+          <p class="small" id="kvm-text" role="status">${esc(i.text)}</p></div></div>
+        <label class="switch"><input type="checkbox" id="kvm-switch" ${i.enabled ? 'checked' : ''} ${premiumOff && !i.enabled ? 'disabled' : ''} aria-label="Share keyboard and mouse"><span>${i.enabled ? 'On' : 'Off'}</span></label>
+      </div>
+      ${i.problem ? `<p class="kvm-problem">${esc(i.problem)}</p>` : ''}
+      ${i.notice ? `<p class="muted small">${esc(i.notice)}</p>` : ''}
+      ${i.mode === 'controlling' ? `<div class="row"><button class="btn" data-release>Bring my mouse and keyboard back</button></div>` : ''}
+      <p class="muted small">Off until you turn it on, here and on the other PC. Move the pointer off the edge of this screen towards another PC to use it; push it back to return.</p>
+    </div>
+
+    <section class="panel" aria-label="Your PCs">
+      <div class="panel-head">
+        <span class="panel-title">Where your PCs sit</span>
+        <span class="muted small">Drag each PC to the side of this screen it's on. Only ticked PCs can use this one.</span>
+      </div>
+      ${
+        i.peers.length
+          ? `<div class="kvm-layout">${arranger(i, !i.enabled && !i.clipboard)}<div class="kvm-peers">${i.peers.map((p, n) => peerRow(p, i, n)).join('')}</div></div>`
+          : `<div class="card dashed"><h3>No paired PCs yet</h3><p class="small">Pair your other PC on <b>Add a computer</b> first. It shows up here.</p></div>`
+      }
+    </section>
+
+    <div class="card" id="kvm-internet">
+      <h3>Full screen with a hotkey</h3>
+      <p class="muted small">Press a PC's hotkey (Alt+Shift+1 for the first, Alt+Shift+2 for the next …) to show its screen full screen on the monitor you're looking at and use it with this mouse and keyboard. Your other monitors keep showing this PC. Press the same hotkey again to come back; another PC's hotkey goes straight to that PC. Change each PC's hotkey on its card above.</p>
+      <p class="muted small">At home the pointer still crosses the screen edge as before. Over the internet it doesn't, and files can't be dragged across; copy and paste (text, pictures and files) still works.</p>
+      <p class="muted small" id="kvm-altshift">Alt+Shift on its own switches the keyboard language when you have more than one. Evani.Link stops the hotkey from doing that; if the language still changes on your PC, pick another hotkey, like Ctrl+Shift+1.</p>
+      <div class="inline field">
+        <label class="small" for="own-switch">Back to this PC (optional)</label>
+        <input type="text" class="hk" id="own-switch" value="${esc(i.own_switch_hotkey || '')}" placeholder="None" spellcheck="false" autocomplete="off">
+        <button class="btn" id="save-own-switch">Save</button>
+      </div>
+      <div class="inline field">
+        <label class="small" for="kvm-network">How the link counts</label>
+        <select id="kvm-network">
+          ${NETWORKS.map(([v, t]) => `<option value="${v}" ${(i.network || 'auto') === v ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Release hotkey</h3>
+      <p class="muted small">Press it on either PC to bring the mouse and keyboard back at once. Ctrl+Alt+Delete always stays on the PC you're at.</p>
+      <div class="inline field">
+        <label class="sr" for="hotkey">Release hotkey</label>
+        <input type="text" id="hotkey" value="${esc(i.hotkey)}" placeholder="Ctrl+Alt+Esc" spellcheck="false" autocomplete="off">
+        <button class="btn" id="save-hotkey">Save</button>
+      </div>
+      <label class="check"><input type="checkbox" id="kvm-swap" ${i.swap_ctrl_cmd ? 'checked' : ''}><span>Swap Ctrl and Command between a Mac and a Windows PC
+        <span class="hint">So Ctrl+C on Windows is Command+C on the Mac, and the other way round.</span></span></label>
+    </div>
+
+    <div class="card">
+      <div class="between">
+        <div class="grow"><h3>Share what I copy</h3>
+          <p class="muted small">What you copy here (text with its formatting, pictures and files) can be pasted on the PCs you ticked straight away. It goes with <b>Share keyboard and mouse</b>; this switch also shares it while that is off. Copied files are fetched as they are pasted.</p></div>
+        <label class="switch"><input type="checkbox" id="clip-switch" ${sharingCopies ? 'checked' : ''} ${premiumOff && !sharingCopies ? 'disabled' : ''} aria-label="Share what I copy"><span>${sharingCopies ? 'On' : 'Off'}</span></label>
+      </div>
+      ${clip.own ? `<p class="small">You copied ${esc(clip.own.text)} here.</p>` : ''}
+      ${clip.why ? `<p class="small warn">${esc(clip.why)}</p>` : ''}
+    </div>
+
+    <section class="panel" aria-label="Paste from another PC">
+      <div class="panel-head">
+        <span class="panel-title">Paste from another PC</span>
+        <span class="muted small">What your other PCs copied last. Nothing is fetched until you choose it.</span>
+      </div>
+      ${
+        clip.peers.length
+          ? `<div class="grid">${clip.peers.map(copyRow).join('')}</div>`
+          : `<div class="card dashed" id="no-copies"><p class="small">Nothing copied on your other PCs yet. Turn on <b>Share what I copy</b> there and allow this PC.</p></div>`
+      }
+      <p class="muted small">You can also right-click a folder or the desktop and choose <b>Paste from another PC</b>, or use <b>Paste from…</b> in the tray menu.</p>
+    </section>
+
+    <div class="card kvm-limits">
+      <h3>What can't be done yet</h3>
+      <ul class="try">${(i.limits || []).map((t) => `<li class="small">${esc(t)}</li>`).join('')}</ul>
+    </div>`
+
+  const sw = $('#kvm-switch')
+  sw.onchange = () => putInput({ enabled: sw.checked }, (r) => r.text)
+  const cs = $('#clip-switch')
+  cs.onchange = () => putInput({ clipboard: cs.checked }, cs.checked ? 'Sharing what you copy with the PCs you allowed.' : 'No longer sharing what you copy.')
+  $('#kvm-swap').onchange = () => putInput({ swap_ctrl_cmd: $('#kvm-swap').checked }, 'Saved.')
+  $('#save-hotkey').onclick = () => {
+    const v = $('#hotkey').value.trim()
+    $('#hotkey').blur()
+    putInput({ hotkey: v }, `Saved. Press ${v} to bring the mouse and keyboard back.`)
+  }
+  $('#hotkey').onkeydown = (e) => {
+    if (e.key === 'Enter') $('#save-hotkey').click()
+  }
+  const saveOwn = () => {
+    const v = $('#own-switch').value.trim()
+    $('#own-switch').blur()
+    putInput({ own_switch_hotkey: v }, v ? `Saved. Press ${v} to come back to this PC.` : 'Saved. No hotkey of its own: the same PC’s hotkey again comes back.')
+  }
+  $('#save-own-switch').onclick = saveOwn
+  $('#own-switch').onkeydown = (e) => {
+    if (e.key === 'Enter') saveOwn()
+  }
+  $('#kvm-network').onchange = () => putInput({ network: $('#kvm-network').value }, 'Saved.')
+  el.querySelectorAll('[data-save-switch]').forEach((b) => {
+    const id = b.dataset.saveSwitch
+    const box = el.querySelector(`[data-switch="${id}"]`)
+    const save = () => {
+      const v = box.value.trim()
+      box.blur()
+      putInput({ peers: [{ id, switch_hotkey: v }] }, v ? `Saved. Press ${v} to use that PC full screen.` : 'Saved. That PC uses its default hotkey again.')
+    }
+    b.onclick = save
+    box.onkeydown = (e) => {
+      if (e.key === 'Enter') save()
+    }
+  })
+  wireArranger(el, !i.enabled && !i.clipboard)
+  el.querySelectorAll('[data-side]').forEach((s) => {
+    s.onchange = () => putInput({ peers: [{ id: s.dataset.side, side: s.value }] }, 'Saved.')
+  })
+  el.querySelectorAll('[data-allow]').forEach((c) => {
+    c.onchange = () => putInput({ peers: [{ id: c.dataset.allow, allowed: c.checked }] }, 'Saved.')
+  })
+  el.querySelectorAll('[data-release]').forEach((b) => {
+    b.onclick = () =>
+      act(() => api('POST', '/v1/input/release'), 'Your mouse and keyboard are back on this PC.').then((r) => {
+        if (r) kvm.input = r
+        renderInput()
+      })
+  })
+  el.querySelectorAll('[data-paste]').forEach((b) => {
+    b.onclick = () => pasteFrom(b.dataset.paste, b.dataset.name)
+  })
+}
+
+if (state.screen === 'input') render()

@@ -1,0 +1,42 @@
+[package]
+name = "link-api"
+description = "Evani.Link local control API: types, server over a named pipe or Unix socket, client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Depends on nothing in the core (BUILD-PLAN 3.3); link-proto only for type conversions.
+[dependencies]
+link-proto.workspace = true
+tokio = { workspace = true, features = ["net", "sync", "time", "rt", "macros", "io-util"] }
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+getrandom.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+dirs.workspace = true
+# The mock agent (FakeCore) draws its pretend screen as JPEG.
+jpeg-encoder.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "io-util"] }
+tempfile.workspace = true
+
+[[test]]
+name = "m4"
+path = "tests/m4/main.rs"
+
+[lints]
+workspace = true

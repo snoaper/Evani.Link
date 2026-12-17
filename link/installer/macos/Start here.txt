@@ -1,0 +1,48 @@
+Evani Link 0.7.0     •     Apple silicon     •     macOS 14 or newer
+
+Pair your MacBook with your Windows PC
+
+1. Drag Evani.Link.app to Applications on your Mac. Open it there. The app
+   also appears in the menu bar. Use the same Wi-Fi or wired home network
+   as your PC. Allow Local Network access if prompted.
+
+2. On Windows open Evani Link for Codex from Start. Choose Add a computer,
+   then Add my other computer. On the Mac choose Add a computer, then
+   Join my other computer and enter the code from the PC. Check the names
+   and fingerprints. When they match, choose Pair on both. Look for
+   your PC's name on the Mac and your Mac's name on the PC.
+
+3. To view your Mac from Windows, enable Share this screen in Screens on
+   the Mac. Approve Screen Recording when macOS asks. To control it too,
+   enable Keyboard & mouse on the Mac, allow the PC, then use the Codex tab
+   in Link to allow your PC for 15 minutes. Approve Accessibility if
+   requested. Quit Link and reopen it if macOS asks. Permissions can be
+   reviewed at System Settings > Privacy & Security.
+
+4. In a new Codex chat on the PC ask “List my paired computers and show me
+   the MacBook's shared screen.” Try a harmless click in a blank document.
+   Stop control using the yellow banner. Turn off screen sharing separately.
+   Reverse the roles and give permission on Windows to work the other way.
+   A pairing alone does not grant control. Turn on Open to jobs separately.
+
+5. To test a transfer, ask Codex to send a small text file. Check the
+   receiver's Codex tab for the transfer ID and inbox path. Incoming files
+   are stored under that ID. Screen snapshots you ask Codex to inspect may
+   be processed by the model provider.
+
+Optional • Use Codex on the Mac as a controller
+
+Install the plugin on your controller. The Mac only needs the app to be a worker.
+If you also want to give commands from the Mac, install the Codex CLI and
+run these two lines in Terminal after moving the app to Applications.
+
+codex plugin marketplace add "/Applications/Evani.Link.app/Contents/Resources/Codex"
+codex plugin add evani-link@evani-link-local
+
+Open a new chat and ask “Show me my paired computers.” Use Command+S
+for a Mac app, Ctrl+S for Windows. Text entry uses US keyboard positions.
+
+This preview has a local ad hoc signature. Apple has not notarized
+it. If macOS prevents opening it, verify the source and ZIP checksum first.
+Do not disable Gatekeeper. An identified Developer ID build requires the
+owner's signing and notarization setup. Both computers need Link 0.7.0.

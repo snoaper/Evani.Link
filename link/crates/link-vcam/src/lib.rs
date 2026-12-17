@@ -14,6 +14,8 @@
 //! refusal is reported, never worked around); the component is set up once by an administrator,
 //! through Evani.Link's own setup helper (`evani-link-camera-setup`), never by the agent.
 
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod nv12;
 pub mod setup;
 pub mod wire;

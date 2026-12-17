@@ -464,32 +464,54 @@ function useMicrophone(id, allowed, confirmed = false) {
   })
 }
 
+function canSetUpCamera() {
+  const os = state.status.device.os
+  return os === 'macos' ? home.camera?.setup === 'not_set_up' :
+    os === 'windows' && ['update_needed','not_set_up','unsafe'].includes(home.camera?.setup)
+}
+
+async function checkCameraSetup() {
+  const version = home.versions.camera
+  const camera = await api('GET', '/v1/camera')
+  if (version === home.versions.camera) homeUpdate('camera', camera)
+  if (home.camera?.setup !== 'ready') return false
+  home.cameraApproval = null
+  return true
+}
+
 function callSetup(peer, name) {
   const windows = state.status.device.os === 'windows'
   const mic = receivePanel(peer, name)
   const camera = home.camera
   const native = camera?.virtual_camera
-  const setup = windows && ['update_needed','not_set_up','unsafe'].includes(camera?.setup)
-  const ready = windows && camera?.setup === 'ready'
+  const setup = canSetUpCamera()
+  const ready = camera?.setup === 'ready'
   const chosen = native?.source?.id === peer.id
   const offered = mediaAvailable('camera', peer.id)
   const busy = native?.state === 'in_use' || native?.state === 'no_picture'
   let video = ''
   if (!offered) {
     video = 'Turn on Camera on <b>' + esc(name) + '</b> to use it here.'
+  } else if (setup && home.cameraApproval === 'restart') {
+    video = 'macOS will finish enabling Evani.Link Camera at the next restart.'
+  } else if (setup && home.cameraApproval === 'approval') {
+    video = 'Approve Evani.Link Camera in System Settings, then check again.' +
+      '<div>' + homeAction('check-camera', 'Check again', home.pending.has('setup')) + '</div>'
   } else if (setup) {
-    video = 'Windows 11 can add a camera to your call apps. Windows will ask for administrator approval.' +
+    video = (windows ? 'Windows 11 can add a camera to your call apps. Windows will ask for administrator approval.' :
+      'Add Evani.Link Camera to Mac call apps. macOS will ask for your approval.') +
       '<div>' + homeAction('setup-camera', home.pending.has('setup') ? 'Checking setup…' : 'Set up camera', home.pending.has('setup')) + '</div>'
   } else if (ready && !chosen) {
     video = busy ? 'Close the camera in your call app before switching.' :
-      'Use <b>' + esc(name) + '</b> for calls on this PC until Evani.Link quits.' +
+      'Use <b>' + esc(name) + '</b> for calls on this ' + (windows ? 'PC' : 'Mac') + ' until Evani.Link quits.' +
       '<div>' + homeAction('select-camera', 'Use for calls', home.pending.has('select-camera')) + '</div>'
   } else if (ready) {
     video = native.name && !['failed','no_picture'].includes(native.state) ?
       'Close the preview, then select <b>' + esc(native.name) + '</b> in your call app.' :
       esc(native.text || 'Check camera access on ' + name + '.')
   } else {
-    video = 'Open camera to see the picture here. This build cannot add a camera to call apps on this computer.'
+    video = windows ? 'Open camera to see the picture here. This computer does not support a camera for call apps.' :
+      'Open camera to preview video here. Calls require the signed Mac edition with Evani.Link Camera.'
   }
   return '<div class="device-panel call-setup"><strong>Microphone</strong><div>' + mic +
     '</div><strong>Camera</strong><div>' + video +
@@ -721,26 +743,37 @@ async function homeClick(button) {
   else if (action === 'camera') return startMedia(id, 'camera')
   else if (action === 'stop-camera' || action === 'stop-mic') return endMedia(action.slice(5))
   else if (action === 'select-camera') {
-    if (state.status.device.os !== 'windows' || !mediaAvailable('camera', id)) return
+    if (home.direction !== 'receive' || home.panel !== 'calls' ||
+        home.camera?.setup !== 'ready' || !mediaAvailable('camera', id)) return
     return saveChoice(action, async () => {
       homeUpdate('camera', await api('PUT', '/v1/camera/source', {id}))
     })
+  } else if (action === 'check-camera') {
+    if (home.panel !== 'calls' || !home.cameraApproval || home.cameraApproval === 'restart') return
+    return saveChoice('setup',async () => {
+      if (!await checkCameraSetup()) {
+        home.cameraApproval = null
+        toast('Finish approval in System Settings. If you cancelled, choose Set up camera again.')
+      }
+    })
   } else if (action === 'setup-camera') {
-    if (state.status.device.os !== 'windows' || !TAURI) return
+    if (!TAURI || home.direction !== 'receive' || home.panel !== 'calls' ||
+        home.cameraApproval || !canSetUpCamera() || !mediaAvailable('camera',id)) return
     return saveChoice('setup', async () => {
-      await TAURI.core.invoke('setup_camera')
-      // The agent caches the read-only Windows component check for five seconds.
+      const result = await TAURI.core.invoke('setup_camera')
+      if (result === 'approval' || result === 'restart') {
+        home.cameraApproval = result
+        return
+      }
+      // The agent caches the read-only component check for five seconds.
       for (let attempt = 0; attempt < 8; attempt++) {
-        const version = home.versions.camera
-        const camera = await api('GET', '/v1/camera')
-        if (version === home.versions.camera) homeUpdate('camera', camera)
-        if (camera.setup === 'ready') {
-          toast('Windows camera setup finished.')
+        if (await checkCameraSetup()) {
+          toast('Camera setup finished.')
           return
         }
         await new Promise(resolve => setTimeout(resolve, 1000))
       }
-      throw new Error('Windows has not confirmed the camera setup. Close the call app and check again.')
+      throw new Error('Camera setup is still pending. Close your call app and check again.')
     })
   } else if (action === 'paste') {
     await pasteFrom(id, peer.name)
@@ -758,7 +791,10 @@ window.addEventListener('DOMContentLoaded', () => {
     if (target && !target.disabled) homeClick(target)
   })
   window.addEventListener('focus', () => {
-    if (state.screen === 'home' && home.loaded && !state.down) refreshMicSetup().catch(() => {})
+    if (state.screen === 'home' && home.loaded && !state.down) {
+      refreshMicSetup().catch(() => {})
+      if (home.cameraApproval === 'approval') checkCameraSetup().catch(() => {})
+    }
   })
   setInterval(() => {
     if (state.screen === 'home' && !document.hidden && !state.down &&

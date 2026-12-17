@@ -906,3 +906,71 @@ async fn microphone_handoffs() {
         "Follow mouse delivered silent and audible PCM for both mouse locations. Both computers kept the call live."
     );
 }
+
+// Inject a local call-app demand, leaving the encrypted transport, JPEG
+// decoder, NV12 fit and paired-source policy in place. Never touches a camera.
+#[cfg(all(target_os = "macos", feature = "isolated-desktop-test"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Runs with isolated agents and in-memory keys"]
+async fn mac_call_camera() {
+    use link_api::{MediaDevice, MediaRequest, VirtualCameraState};
+    let env = [
+        ("EVANI_LINK_TEST_INPUT", "synthetic"),
+        ("EVANI_LINK_TEST_SCREEN", "pattern:640x360"),
+        ("EVANI_LINK_TEST_CAMERA", "pattern"),
+        ("EVANI_LINK_TEST_VCAM", "mac-call"),
+        ("EVANI_LINK_TEST_MIC", "tone:440"),
+        ("EVANI_LINK_TEST_NO_TRAY", "1"),
+        ("EVANI_LINK_TEST_EPHEMERAL_KEYS", "1"),
+    ];
+    let (mut fa, mut fb) = (Folder::new("camera-sender"), Folder::new("camera-receiver"));
+    fa.ephemeral_keys = true;
+    fb.ephemeral_keys = true;
+    let a = Agent::start("Source", &fa, &env).await;
+    let b = Agent::start("Receiver", &fb, &env).await;
+    pair(&a, &b).await;
+    let (ia, ib) = both_ready(&a, &b).await;
+    assert!(b.c.select_camera(&ia).await.is_err());
+    let grant = |allowed| MediaRequest {
+        id: ib.clone(),
+        device: MediaDevice::Camera,
+        allowed,
+    };
+    a.c.set_media(&grant(true)).await.unwrap();
+    wait_until!(
+        Duration::from_secs(8),
+        "Mac can see the offer",
+        b.c.camera()
+            .await
+            .unwrap()
+            .sources
+            .iter()
+            .any(|x| x.id == ia)
+    );
+    assert!(a.c.camera().await.unwrap().in_use_by.is_none());
+    assert!(b.c.camera().await.unwrap().virtual_camera.source.is_none());
+    b.c.select_camera(&ia).await.unwrap();
+    wait_until!(
+        Duration::from_secs(12),
+        "Mac fits a real network JPEG into the call camera",
+        {
+            let cam = b.c.camera().await.unwrap().virtual_camera;
+            cam.state == VirtualCameraState::InUse
+                && cam.pictures >= 15
+                && cam.name.as_deref() == Some("Evani.Link Camera")
+                && cam.source.is_some_and(|x| x.id == ia)
+        }
+    );
+    assert!(a.c.camera().await.unwrap().in_use_by.is_some());
+    a.c.set_media(&grant(false)).await.unwrap();
+    wait_until!(Duration::from_secs(8), "a revoked grant stops the call", {
+        let cam = b.c.camera().await.unwrap();
+        cam.sources.is_empty()
+            && cam.virtual_camera.state == VirtualCameraState::NoPicture
+            && a.c.camera().await.unwrap().in_use_by.is_none()
+    });
+    assert!(a.c.mic().await.unwrap().in_use_by.is_none());
+    println!(
+        "Mac call camera decoded at least 15 paired pictures after selection and stopped on revocation."
+    );
+}

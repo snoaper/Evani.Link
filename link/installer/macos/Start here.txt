@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.7     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.8     •     Apple silicon     •     macOS 14+
 
 Updating an existing Mac installation
 
@@ -70,7 +70,11 @@ Microphone and camera
 5. On Windows, the call input requires a build that includes the signed
    Evani.Link driver. A Windows mic can still supply Mac call apps.
 6. Turn on Camera separately. On the receiver, choose Open camera.
-   The Windows 11 receiver can also set up a camera for calls.
+   Windows 11 and a signed Mac camera edition can also offer Set up
+   camera for calls. Approve only the built-in Evani.Link Camera when
+   macOS asks. Choose Use for calls for the paired computer, then select
+   Evani.Link Camera in the call app. Preview builds do not include a
+   system camera extension. A missing sender produces a black frame.
 7. Turn off Microphone under Use from to end a call route. Stop sharing
    revokes permission for that computer. Link saves no audio or video.
 

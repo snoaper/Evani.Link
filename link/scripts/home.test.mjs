@@ -53,6 +53,7 @@ function fixture(local='macos', remote='windows') {
       if(name==='mac_input_choice' && opts.action==='status')return actions.macInput || null
       if(name==='mac_input_choice'){calls.push([name,opts]);return actions.changed}
       calls.push([name,opts])
+      if(name==='setup_camera')return actions.cameraSetup
       if(name==='start_media')received[opts.kind]=opts.id
       if(name==='stop_media')delete received[opts.kind]
     }}},
@@ -456,3 +457,36 @@ test('no change to audio defaults on Windows, another peer, loss of a source or 
     assert.equal(f.calls().length,1)
   }
 })
+
+for(const result of ['approval','restart']) {
+  test('signed Mac camera waits for '+result+' and a separate source choice',async()=>{
+    const f=fixture('macos','windows')
+    f.actions.cameraSetup=result
+    f.model.camera.setup='not_set_up'
+    f.view()
+    await f.click('receive')
+    await f.click('calls')
+    assert.match(f.view(),/Set up camera/)
+    assert.deepEqual(f.calls(),[])
+    await f.click('setup-camera')
+    await f.click('setup-camera')
+    await f.click('select-camera')
+    assert.deepEqual(f.calls(),[['setup_camera',null]])
+    if(result==='restart') {
+      assert.match(f.view(),/next restart/)
+      assert.doesNotMatch(f.view(),/data-home="check-camera"/)
+      return
+    }
+    assert.match(f.view(),/Approve Evani.Link Camera/)
+    f.model.camera.setup='ready'
+    await f.click('check-camera')
+    assert.match(f.view(),/Use for calls/)
+    assert.equal(f.calls().length,1)
+    f.model.camera.sources=[]
+    await f.click('select-camera')
+    assert.equal(f.calls().length,1)
+    f.model.camera.sources=[f.peer]
+    await f.click('select-camera')
+    assert.deepEqual(f.calls().at(-1),['/v1/camera/source',{id:f.peer.id}])
+  })
+}

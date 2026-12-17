@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.7 on Mac and 0.7.6 on Windows** puts the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.6 or newer on **both** computers for the new controls. Published releases may lag this source branch.
+Build **0.7.8 on Mac and 0.7.6 on Windows** puts the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.6 or newer on **both** computers for the new controls. Published releases may lag this source branch.
 
 ## Set up the computers
 
@@ -41,7 +41,7 @@ For **Codex dictation** and other apps that use the Mac default, open **Use from
 | --- | --- | --- |
 | Share a physical mic or camera, listen and preview | Yes | Yes |
 | Evani.Link Microphone for call apps | Included for Apple silicon | Requires a Microsoft-signed Evani.Link driver. Source builds without the signed package show this limit in Home. |
-| Evani.Link camera for call apps | Preview in Link | Windows 11 includes **Set up camera**. Choose **Use for calls** and select the named camera in your app. |
+| Evani.Link camera for call apps | Preview in Link. Call apps need the [signed camera edition](link/installer/macos/camera/README.md). | Windows 11 includes **Set up camera**. Choose **Use for calls** and select the named camera in your app. |
 
 The computer with the mic can use its own hardware directly with **Both computers**. For example, a Windows mic can supply Windows apps and a Mac with Evani.Link Microphone installed, even when the Windows build lacks a virtual mic. **Follow mouse** requires the call input on both computers.
 

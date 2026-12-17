@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Mac call camera development, Mac build 0.7.8
+
+- Add an optional Core Media I/O extension and an explicit choice of paired camera for calls. The extension requires matching Developer ID signing, provisioning and notarization. Local previews keep the existing in-app camera.
+- Use the selected camera only on reader demand. Clear the last image after 250 milliseconds without new video. Never choose a different source after disconnection.
+- Native activation and real Mac call applications still need a signed hardware test. Windows stays at build 0.7.6.
+
 ## Mac dictation setup, Mac build 0.7.7 — 18 December 2026
 
 - Show the current Mac input when connecting a shared mic. Offer to use Evani.Link Microphone for Codex dictation and apps that follow the Mac default.

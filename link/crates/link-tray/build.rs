@@ -1,4 +1,17 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let camera = std::path::PathBuf::from("../../installer/macos/camera");
+        println!("cargo:rerun-if-changed={}", camera.display());
+        cc::Build::new()
+            .file(camera.join("Activation.m"))
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .flag("-Wno-unused-parameter")
+            .compile("evani_camera_setup");
+        for framework in ["SystemExtensions", "Security", "Foundation"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+    }
     // tauri-build by default links the C++ runtime (vcruntime) into the program but leaves
     // the Universal CRT as `api-ms-win-crt-*.dll` imports. The workspace's
     // `.cargo/config.toml` already builds with `+crt-static` (the whole C runtime inside

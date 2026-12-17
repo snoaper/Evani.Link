@@ -18,6 +18,7 @@ trap 'rm -f "$testdir/check-camera"; rmdir "$testdir"' EXIT
 xcrun clang -fobjc-arc -fblocks -framework AVFoundation -framework CoreVideo \
     -framework CoreMedia -framework Foundation scripts/test-mac-camera.m -o "$testdir/check-camera"
 "$testdir/check-camera"
+bash installer/macos/camera/build.sh
 args=(--locked --release --target aarch64-apple-darwin --features link-agent/preview
       -p link-cli -p link-codex -p link-tray -p link-agent -p link-jobs)
 cargo build "${args[@]}"
@@ -34,7 +35,7 @@ test "$("$bin/evani-link-agent" --version)" = "evani-link-agent $version" || {
     exit 1
 }
 cd "$root"
-python3 package-macos.py --bin "$bin"
+python3 -B package-macos.py --bin "$bin"
 app="$root/dist/macos/Evani Link/Evani.Link.app"
 plutil -lint "$app/Contents/Info.plist"
 codesign --verify --strict --deep --verbose=2 "$app"

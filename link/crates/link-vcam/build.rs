@@ -14,6 +14,29 @@ use std::{env, path::PathBuf, process::Command};
 
 #[allow(deprecated)] // `Tool::env`: the INCLUDE and LIB the compiler needs, the same in every cc 1.x
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let camera = PathBuf::from("../../installer/macos/camera");
+        println!("cargo:rerun-if-changed={}", camera.display());
+        cc::Build::new()
+            .file(camera.join("Agent.m"))
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .flag("-Wno-unused-parameter")
+            .compile("evani_camera_client");
+        for framework in [
+            "CoreMediaIO",
+            "CoreMedia",
+            "CoreVideo",
+            "CoreAudio",
+            "Security",
+            "CoreGraphics",
+            "ImageIO",
+            "Foundation",
+        ] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+        return;
+    }
     println!("cargo:rerun-if-changed=component");
     println!("cargo:rerun-if-env-changed=EVANI_VCAM_DIAG");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {

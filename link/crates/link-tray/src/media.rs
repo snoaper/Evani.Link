@@ -436,7 +436,10 @@ pub(super) async fn setup_microphone(
 }
 
 #[tauri::command]
-pub(super) async fn setup_camera(window: WebviewWindow) -> Result<(), String> {
+pub(super) async fn setup_camera(
+    window: WebviewWindow,
+    state: tauri::State<'_, Shared>,
+) -> Result<&'static str, String> {
     require_main(&window)?;
     if !window.is_visible().unwrap_or(false) {
         return Err("Open Evani.Link to set up a camera.".into());
@@ -444,6 +447,7 @@ pub(super) async fn setup_camera(window: WebviewWindow) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        let _ = state;
         let helper = super::next_to_me("evani-link-camera-setup.exe")?;
         let script = format!(
             "$p = Start-Process -FilePath '{}' -ArgumentList 'install' -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode",
@@ -460,13 +464,47 @@ pub(super) async fn setup_camera(window: WebviewWindow) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
         if status.success() {
-            Ok(())
+            Ok("ready")
         } else {
             Err("Windows cancelled or couldn’t finish camera setup.".into())
         }
     }
-    #[cfg(not(windows))]
-    Err("This camera component is for Windows 11.".into())
+    #[cfg(target_os = "macos")]
+    {
+        let client = state.client()?;
+        if state.opts.config_dir.is_some()
+            || !super::mac_setup::installed_at_default(client.endpoint().settings_dir())
+        {
+            return Err("Use the signed app in Applications to set up Evani.Link Camera.".into());
+        }
+        let camera = client.camera().await.map_err(|e| e.to_string())?;
+        if camera.setup != link_api::CameraSetup::NotSetUp || camera.sources.is_empty() {
+            return Err("Check the offered camera and this Mac’s setup again.".into());
+        }
+        unsafe extern "C" {
+            fn el_camera_activate() -> i32;
+        }
+        let result = tokio::task::spawn_blocking(|| {
+            // SAFETY: native code submits only the embedded extension's
+            // identifier and returns a status. No pointers cross this call.
+            unsafe { el_camera_activate() }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        match result {
+            0=>Ok("ready"),
+            1=>Ok("approval"),
+            2=>Ok("restart"),
+            -2=>Err("Camera setup was cancelled.".into()),
+            -3=>Err("Open the signed copy of Evani.Link in Applications.".into()),
+            _=>Err("macOS couldn’t enable Evani.Link Camera. Check camera extensions in System Settings.".into())
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = state;
+        Err("Use Open camera to preview a camera on this computer.".into())
+    }
 }
 
 const PRIVACY: &str = "privacy";

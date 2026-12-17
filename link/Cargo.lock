@@ -3437,6 +3437,7 @@ dependencies = [
 name = "link-tray"
 version = "0.7.0"
 dependencies = [
+ "cc",
  "core-foundation 0.10.1",
  "link-api",
  "link-qos",

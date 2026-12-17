@@ -9,14 +9,17 @@ import shutil
 import stat
 import struct
 import subprocess
+import tempfile
 import zipfile
+
+from link.installer.macos.camera import package_camera
 
 ROOT = Path(__file__).resolve().parent
 LINK = ROOT / "link"
 MAC = LINK / "installer/macos"
 PROGRAMS = ("evani-link", "evani-link-agent", "evani-link-tray",
             "evani-link-codex", "evani-link-jobhost")
-MAC_BUILD = "0.7.7"
+MAC_BUILD = "0.7.8"
 
 
 def install_plugin(resources):
@@ -34,7 +37,7 @@ def install_plugin(resources):
     return json.loads((plugin / "plugin.json").read_text())["version"]
 
 
-def sign(app, tool):
+def sign(app, tool, camera):
     identity = os.environ.get("EVANI_MAC_SIGN_IDENTITY", "").strip()
     if tool:
         if identity:
@@ -48,11 +51,20 @@ def sign(app, tool):
             options.append("--options=runtime")
         else:
             options.append("--timestamp=none")
-        for name in PROGRAMS:
-            if name != "evani-link-tray":  # signed as the bundle's main executable
-                subprocess.run([*options, "--identifier", f"app.evani.link.{name}",
-                                str(app / "Contents/MacOS" / name)], check=True)
-        subprocess.run([*options, str(app)], check=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp)
+            host_flags, agent_flags = [], []
+            if camera:
+                options.append("--timestamp")
+                host_flags, agent_flags = package_camera.embed(app, MAC_BUILD, camera, options, scratch)
+            for name in PROGRAMS:
+                if name != "evani-link-tray":  # signed as the bundle's main executable
+                    extra = agent_flags if name == "evani-link-agent" else []
+                    subprocess.run([*options, *extra, "--identifier", f"app.evani.link.{name}",
+                                    str(app / "Contents/MacOS" / name)], check=True)
+            subprocess.run([*options, *host_flags, str(app)], check=True)
+            if camera:
+                package_camera.verify_app(app, camera, scratch)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 
 
@@ -113,6 +125,8 @@ def check_upgrade(app, tool):
 
 
 def package(args):
+    camera = package_camera.request(os.environ, args.rcodesign)
+    args.output = args.output.resolve()
     stage = args.output / "Evani Link"
     stage.mkdir(exist_ok=False, parents=True)
     app = stage / "Evani.Link.app"
@@ -132,6 +146,8 @@ def package(args):
     info = plistlib.loads((MAC / "Info.plist.part").read_bytes())
     # Keep the existing 0.7.0 peer version. macOS distinguishes the revised app by build.
     info.update(CFBundleShortVersionString=version, CFBundleVersion=MAC_BUILD)
+    if camera:
+        info["NSSystemExtensionUsageDescription"] = package_camera.NOTICE
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
     # Modern ICNS supports PNG members at these three resolutions.
     icons = b""
@@ -155,7 +171,7 @@ def package(args):
     shutil.copyfile(LINK / "notices/non-crate-components.md", resources / "Notices/Other.md")
     shutil.copyfile(MAC / "Start here.txt", stage / "Start here.txt")
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
-    sign(app, args.rcodesign)
+    sign(app, args.rcodesign, camera)
     check_upgrade(app, args.rcodesign)
     out = args.output / f"Evani-Link-Codex-{MAC_BUILD}-macOS-Apple-Silicon.zip"
     with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
@@ -164,7 +180,9 @@ def package(args):
                 continue
             entry = zipfile.ZipInfo.from_file(item, item.relative_to(args.output).as_posix())
             entry.create_system = 3
-            mode = 0o755 if item.parent == binary or item.name == "bridge.sh" else 0o644
+            extension = app / "Contents/Library/SystemExtensions" / package_camera.EXTENSION
+            is_camera = item == extension / "Contents/MacOS" / package_camera.EXE
+            mode = 0o755 if item.parent == binary or item.name == "bridge.sh" or is_camera else 0o644
             entry.external_attr = (stat.S_IFREG | mode) << 16
             archive.writestr(entry, item.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(out) as archive:

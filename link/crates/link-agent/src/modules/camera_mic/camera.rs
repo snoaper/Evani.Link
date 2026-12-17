@@ -228,7 +228,7 @@ pub(crate) fn watch_request() -> WatchRequest {
     watch_request_for(h264_decoder_here() && !H264_LOST.is_lost())
 }
 
-/// Windows' own H.264 decoder is here (the decoders are Windows only: elsewhere, pictures).
+/// The Windows receiver may use H.264. The Mac always asks for JPEG.
 #[cfg(windows)]
 fn h264_decoder_here() -> bool {
     link_screen::decode::h264_available()
@@ -305,6 +305,12 @@ pub(crate) type DemandFn = Box<dyn Fn(bool) + Send + Sync>;
 
 /// Makes the virtual camera (the real one, or a stand-in in tests).
 pub(crate) trait VcamHost: Send + Sync {
+    fn auto_select(&self) -> bool {
+        true
+    }
+    fn name(&self, peer: &str) -> String {
+        link_vcam::friendly_name(peer)
+    }
     /// The camera component's one-time setup on this PC, read-only.
     fn setup(&self) -> (api::CameraSetup, String);
     /// Makes the camera `name` (it blocks for a moment). It goes when the sink is dropped.
@@ -354,6 +360,7 @@ impl VcamHost for TestHost {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn api_setup(s: link_vcam::setup::SetupState) -> (api::CameraSetup, String) {
     use link_vcam::setup::SetupState as S;
     let a = match s {
@@ -432,11 +439,48 @@ impl VcamHost for WindowsHost {
     }
 }
 
-/// No virtual camera off Windows.
-#[cfg(not(windows))]
+/// The camera extension is registered once on the Mac. It only receives
+/// pictures after a local source choice and a call app's request.
+#[cfg(target_os = "macos")]
+struct MacHost;
+
+#[cfg(target_os = "macos")]
+impl VcamHost for MacHost {
+    fn setup(&self) -> (api::CameraSetup, String) {
+        use link_vcam::setup::SetupState;
+        match link_vcam::macos::setup() {
+            SetupState::Ready=>(api::CameraSetup::Ready,"Evani.Link Camera is available on this Mac.".into()),
+            SetupState::NotSetUp=>(api::CameraSetup::NotSetUp,"Choose Set up camera, then approve Evani.Link Camera in macOS.".into()),
+            _=>(api::CameraSetup::Unsupported,"Preview is available. Call apps need the signed Mac edition with Evani.Link Camera.".into()),
+        }
+    }
+    fn create(&self, _name: &str, demand: DemandFn) -> Result<Arc<dyn VcamSink>, String> {
+        Ok(Arc::new(link_vcam::macos::Producer::start(demand)?))
+    }
+    fn auto_select(&self) -> bool {
+        false
+    }
+    fn name(&self, _peer: &str) -> String {
+        "Evani.Link Camera".into()
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl VcamSink for link_vcam::macos::Producer {
+    fn frame(&self, nv12: Vec<u8>, _time_us: u64) {
+        self.picture(Some(nv12));
+    }
+    fn status(&self, s: CamStatus) {
+        if s != CamStatus::Live {
+            self.picture(None);
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 struct NoHost;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl VcamHost for NoHost {
     fn setup(&self) -> (api::CameraSetup, String) {
         api_setup(link_vcam::setup::SetupState::Unsupported)
@@ -446,9 +490,39 @@ impl VcamHost for NoHost {
     }
 }
 
+#[cfg(all(target_os = "macos", feature = "isolated-desktop-test"))]
+struct MacTestHost;
+
+#[cfg(all(target_os = "macos", feature = "isolated-desktop-test"))]
+impl VcamHost for MacTestHost {
+    fn setup(&self) -> (api::CameraSetup, String) {
+        (api::CameraSetup::Ready, "Isolated camera test".into())
+    }
+    fn create(&self, name: &str, demand: DemandFn) -> Result<Arc<dyn VcamSink>, String> {
+        TestHost {
+            open_at_once: true,
+            fail: false,
+        }
+        .create(name, demand)
+    }
+    fn auto_select(&self) -> bool {
+        MacHost.auto_select()
+    }
+    fn name(&self, peer: &str) -> String {
+        MacHost.name(peer)
+    }
+}
+
 /// The host for this run: the stand-in when [`TEST_VCAM_ENV`] asks for it.
 pub(crate) fn host_from_env() -> Arc<dyn VcamHost> {
-    match std::env::var(TEST_VCAM_ENV).ok().as_deref().map(str::trim) {
+    let test = if cfg!(target_os = "macos") && !cfg!(feature = "isolated-desktop-test") {
+        None
+    } else {
+        std::env::var(TEST_VCAM_ENV).ok()
+    };
+    match test.as_deref().map(str::trim) {
+        #[cfg(all(target_os = "macos", feature = "isolated-desktop-test"))]
+        Some("mac-call") => Arc::new(MacTestHost),
         Some("open") => Arc::new(TestHost {
             open_at_once: true,
             fail: false,
@@ -463,7 +537,9 @@ pub(crate) fn host_from_env() -> Arc<dyn VcamHost> {
         }),
         #[cfg(windows)]
         _ => Arc::new(WindowsHost),
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        _ => Arc::new(MacHost),
+        #[cfg(not(any(windows, target_os = "macos")))]
         _ => Arc::new(NoHost),
     }
 }
@@ -553,6 +629,11 @@ impl Receiving {
     /// Takes the camera away now (unpaired, or the agent is stopping).
     fn remove(&self, only_for: Option<&EndpointId>) {
         let mut rx = self.rx();
+        if !self.host.auto_select() && only_for.is_none_or(|key| rx.selected.as_ref() == Some(key))
+        {
+            rx.selected = None;
+            rx.failed = None;
+        }
         if rx
             .bridge
             .as_ref()
@@ -589,6 +670,21 @@ impl Receiving {
                 text,
             };
         }
+        if !self.host.auto_select() && rx.selected.is_none() && !sources.is_empty() {
+            return api::VirtualCamera {
+                state: if setup.0 == api::CameraSetup::NotSetUp {
+                    V::NeedsSetup
+                } else {
+                    V::None
+                },
+                text: if setup.0 == api::CameraSetup::Ready {
+                    "Choose a paired camera for calls on this Mac.".into()
+                } else {
+                    setup.1.clone()
+                },
+                ..Default::default()
+            };
+        }
         let Some(first) = sources.iter().find(|source| {
             rx.selected
                 .is_none_or(|k| crate::product::convert::device_id(&k) == source.id)
@@ -604,7 +700,7 @@ impl Receiving {
                 ..Default::default()
             };
         };
-        let name = link_vcam::friendly_name(&first.name);
+        let name = self.host.name(&first.name);
         let (state, text) = match setup.0 {
             api::CameraSetup::Ready => match &rx.failed {
                 Some(f) if !rx.making => (V::Failed, f.why.clone()),
@@ -687,7 +783,7 @@ enum CameraDecoder {
 }
 
 /// Elsewhere there is no decoder: none can be made, so `decode_loop` ends the watch.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 enum CameraDecoder {}
 
 #[cfg(windows)]
@@ -716,10 +812,23 @@ impl CameraDecoder {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+struct CameraDecoder(link_vcam::macos::Decoder);
+#[cfg(target_os = "macos")]
+impl CameraDecoder {
+    fn new(codec: Codec) -> anyhow::Result<Self> {
+        anyhow::ensure!(codec == Codec::Jpeg, "Mac call camera requires JPEG.");
+        Ok(Self(link_vcam::macos::Decoder::default()))
+    }
+    fn fit(&mut self, data: &[u8], out: &mut Vec<u8>) -> anyhow::Result<bool> {
+        self.0.decode(data, out)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 impl CameraDecoder {
     fn new(codec: Codec) -> anyhow::Result<CameraDecoder> {
-        anyhow::bail!("the {} decoder is Windows only", codec.name())
+        anyhow::bail!("this platform does not have a {} decoder", codec.name())
     }
 
     fn fit(&mut self, _data: &[u8], _out: &mut Vec<u8>) -> anyhow::Result<bool> {
@@ -1158,7 +1267,11 @@ impl Product {
                 info!("{} left your call apps.", b.name);
             }
         }
-        if rx.bridge.is_some() || rx.making || setup.0 != api::CameraSetup::Ready {
+        if rx.bridge.is_some()
+            || rx.making
+            || setup.0 != api::CameraSetup::Ready
+            || (!self.camera_rx.host.auto_select() && rx.selected.is_none())
+        {
             return;
         }
         let Some((peer, source)) = sources
@@ -1194,7 +1307,7 @@ impl Product {
         let me = self.clone();
         let host = self.camera_rx.host.clone();
         tokio::spawn(async move {
-            let name = link_vcam::friendly_name(&source.name);
+            let name = host.name(&source.name);
             let (demand_tx, demand_rx) = mpsc::unbounded_channel::<bool>();
             let made = {
                 let name = name.clone();
@@ -1212,7 +1325,10 @@ impl Product {
             let still_offered = me.camera_sources().iter().any(|(k, _)| *k == peer);
             let mut rx = me.camera_rx.rx();
             rx.making = false;
-            if !still_offered || rx.selected.is_some_and(|k| k != peer) {
+            if !still_offered
+                || rx.selected.is_some_and(|k| k != peer)
+                || (!me.camera_rx.host.auto_select() && rx.selected != Some(peer))
+            {
                 drop(rx);
                 drop(made);
                 me.camera_refresh();
@@ -1568,9 +1684,37 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_call_camera_never_chooses_another_source() {
+        let rx = Receiving::new(Arc::new(MacHost));
+        let source = |x: u8| {
+            let key = iroh::SecretKey::from_bytes(&[x; 32]).public();
+            (
+                key,
+                api::ScreenPeer {
+                    id: crate::product::convert::device_id(&key),
+                    name: "Desk".into(),
+                },
+            )
+        };
+        let (key, a) = source(9);
+        let (_, b) = source(10);
+        let setup = (api::CameraSetup::Ready, String::new());
+        assert!(!rx.host.auto_select());
+        assert!(rx.view(&[a.clone(), b.clone()], &setup).source.is_none());
+        rx.rx().selected = Some(key);
+        let selected = rx.view(&[b.clone(), a.clone()], &setup);
+        assert_eq!(selected.name.as_deref(), Some("Evani.Link Camera"));
+        assert_eq!(selected.source.unwrap().id, a.id);
+        assert!(rx.view(&[b], &setup).source.is_none());
+        rx.remove(Some(&key));
+        assert!(rx.view(&[a], &setup).source.is_none());
+    }
+
     /// Picture mode end to end on this side: a JPEG from the other PC goes into the virtual
-    /// camera's frame, fitted (Windows only: it is Windows' own image decoder).
-    #[cfg(windows)]
+    /// camera's frame using the receiving computer's native image decoder.
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn a_picture_mode_picture_fills_the_virtual_camera() {
         use link_screen::{Quality, Source, make};
@@ -1627,7 +1771,7 @@ mod tests {
     }
 
     /// Good pictures keep it going, and each one decoded counts (what "live" waits for).
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn decoded_pictures_are_counted_and_the_decoder_keeps_going() {
         use link_screen::{Quality, Source, make};

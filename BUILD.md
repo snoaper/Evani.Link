@@ -4,6 +4,8 @@ On macOS 14 or newer with Xcode command line tools, Rust via rustup and Python 3
 
 For signed upgrades, set `EVANI_MAC_SIGN_IDENTITY` to your Developer ID Application identity and `EVANI_MAC_INSTALLER_IDENTITY` to the corresponding Developer ID Installer identity before running the build. Use the same team and identifiers across releases. Native signing signs the helpers before the bundle and fails if the requested identity cannot sign. Notarization is separate.
 
+The [Mac call camera development build](link/installer/macos/camera/README.md) adds an optional signed Core Media I/O extension. A normal preview build compiles and tests the camera code without installing or packaging the extension.
+
 The Mac packager compares the new app and agent against the installed copy’s designated signing requirements and warns about changes. To enforce continuity on a release build, set `EVANI_MAC_PREVIOUS_APP` to the verified previous production `Evani.Link.app`. The native build stops before creating a ZIP if either old requirement fails, if the baseline is invalid or if the comparison cannot run. A changed ad hoc binary normally fails this strict check. Never weaken a requirement to pass it. A match cannot guarantee that macOS will retain a user’s privacy decision.
 
 The Mac desktop integration test runs isolated loopback agents with synthetic input and in-memory keys. The build restores the normal agent before packaging. Run `node --test link/scripts/home.test.mjs link/scripts/mac-setup.test.mjs` for offline UI checks. Set `EVANI_LINK_LONG_MEDIA_TEST=1` for a sustained synthetic audio session in the desktop suite.

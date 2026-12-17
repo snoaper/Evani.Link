@@ -1142,7 +1142,7 @@ Cancels it if under way (the other computer is told), deletes a received file an
 
 ## 10. Camera sharing
 
-From build 0.7.4, both Windows and macOS can send and preview cameras in either direction, including two computers on the same OS. Home uses a separate permission for each camera and paired computer. The preview needs no camera component on the receiver. On macOS, AVFoundation uses a built-in or connected physical camera. Only a local grant can ask for camera permission. Remote requests cannot trigger the Mac permission dialog. For use in other apps, the Windows 11 component below or a separate OS-compatible virtual camera is required.
+From build 0.7.4, both Windows and macOS can send and preview cameras in either direction, including two computers on the same OS. Home uses a separate permission for each camera and paired computer. The preview needs no camera component on the receiver. On macOS, AVFoundation uses a built-in or connected physical camera. Only a local grant can ask for camera permission. Remote requests cannot trigger the Mac permission dialog. For use in other apps, set up the Windows 11 component or the optional signed Mac camera extension. Mac preview builds report `unsupported` for system camera setup. The signed Mac edition requires explicit `PUT /v1/camera/source` selection each session. The virtual device is named **Evani.Link Camera**. In the absence of fresh images it sends black.
 
 On Windows 11, the optional virtual camera appears as “<computer name> camera” in call apps. It uses one remote camera at a time on the home network, up to 1280 × 720 at 30 fps. Microphone permission is independent.
 

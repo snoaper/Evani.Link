@@ -16,7 +16,7 @@ LINK = ROOT / "link"
 MAC = LINK / "installer/macos"
 PROGRAMS = ("evani-link", "evani-link-agent", "evani-link-tray",
             "evani-link-codex", "evani-link-jobhost")
-MAC_BUILD = "0.7.4"
+MAC_BUILD = "0.7.5"
 
 
 def install_plugin(resources):
@@ -56,6 +56,62 @@ def sign(app, tool):
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 
 
+def upgrade_compatibility(previous, candidate):
+    """Check the previous Mac app's and Keychain helper's actual requirements.
+
+    Matching a bundle ID alone is insufficient, especially for ad hoc builds.
+    Never change, weaken or transplant requirements to make an update match.
+    """
+    codesign = "/usr/bin/codesign"
+    for package_path in (previous, candidate):
+        with (package_path / "Contents/Info.plist").open("rb") as f:
+            if plistlib.load(f)["CFBundleIdentifier"] != "app.evani.link":
+                raise ValueError(f"{package_path} is not the Evani.Link app")
+        subprocess.run([codesign, "--verify", "--strict", "--deep", str(package_path)], check=True)
+    changes = []
+    for label, rel in [("Accessibility", "."), ("Keychain", "Contents/MacOS/evani-link-agent")]:
+        result = subprocess.run([codesign, "-d", "-r-", str(previous / rel)],
+                                check=True, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        rules = [line.removeprefix("# ").removeprefix("designated => ")
+                 for line in result.stdout.splitlines()
+                 if line.removeprefix("# ").startswith("designated => ")]
+        if len(rules) != 1 or not rules[0]:
+            raise ValueError(f"Unable to read the old {label} signing requirement")
+        check = subprocess.run([codesign, "--verify", "--strict", "-R=" + rules[0],
+                                str(candidate / rel)], capture_output=True, text=True)
+        if check.returncode:
+            changes.append(label)
+    return changes
+
+
+def check_upgrade(app, tool):
+    baseline = os.environ.get("EVANI_MAC_PREVIOUS_APP", "").strip()
+    if tool:
+        if baseline:
+            raise ValueError("Upgrade verification needs native macOS codesign")
+        return
+    previous = Path(baseline or "/Applications/Evani.Link.app").resolve()
+    if not baseline and not previous.exists():
+        return
+    try:
+        changed = upgrade_compatibility(previous, app)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        if baseline:
+            raise
+        print(f"Warning: could not compare against the installed Evani.Link signature ({error}).")
+        return
+    if not changed:
+        print("Previous app and agent signing requirements matched.")
+        return
+    message = "Mac signing requirement changed for " + " and ".join(changed) + "."
+    if baseline:
+        raise ValueError(message + " Check the signing identity before releasing an update.")
+    print("Warning: " + message + " macOS may ask for approval again.")
+    if "Accessibility" in changed:
+        print("If the switch already looks on, choose Replace old approval on Home.")
+
+
 def package(args):
     stage = args.output / "Evani Link"
     stage.mkdir(exist_ok=False, parents=True)
@@ -93,6 +149,7 @@ def package(args):
     shutil.copyfile(MAC / "Start here.txt", stage / "Start here.txt")
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
     sign(app, args.rcodesign)
+    check_upgrade(app, args.rcodesign)
     out = args.output / f"Evani-Link-Codex-{MAC_BUILD}-macOS-Apple-Silicon.zip"
     with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for item in sorted(stage.rglob("*")):

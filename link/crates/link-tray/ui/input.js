@@ -41,6 +41,8 @@ async function loadInput() {
   try {
     const [input, clip] = await Promise.all([api('GET', '/v1/input'), api('GET', '/v1/clipboard')])
     kvm.input = input
+    macSetup.version++
+    rememberMacListener(input)
     kvm.clip = clip
     kvm.error = null
   } catch (e) {
@@ -53,7 +55,11 @@ async function loadInput() {
 
 function onInputEvent(ev) {
   if (typeof home !== 'undefined') home.versions[ev.type] = (home.versions[ev.type] || 0) + 1
-  if (ev.type === 'input') kvm.input = ev.input
+  if (ev.type === 'input') {
+    macSetup.version++
+    kvm.input = ev.input
+    rememberMacListener(ev.input)
+  }
   if (ev.type === 'clipboard') kvm.clip = ev.clipboard
   if (state.screen === 'input') renderInput()
   if (state.screen === 'home') renderHome()
@@ -62,7 +68,7 @@ function onInputEvent(ev) {
 
 async function putInput(patch, okText) {
   const r = await act(() => api('PUT', '/v1/input', patch), okText)
-  if (r) kvm.input = r
+  if (r) { kvm.input = r; macSetup.version++; rememberMacListener(r) }
   renderInput()
   return r
 }
@@ -280,26 +286,71 @@ function wireArranger(el, locked) {
   })
 }
 
-// Startup reads status only. The native agent owns the listener, retries a
-// late grant and publishes input events. No polling ever resets a permission.
-const macSetup = { checked: false, pending: false, repairing: false, requested: false, error: '' }
+// Home and Keyboard & mouse use one recovery flow. There is intentionally
+// no browser confirm() call. The Mac webview may not implement that dialog.
+const macSetup = {
+  pending: false, busy: false, confirm: false, repaired: false, requested: false,
+  approved: false, error: '', version: 0, deadline: 0, timer: null, savedBuild: null,
+}
+
+function needsMacAccess(i) {
+  return !!TAURI && state.status?.device.os === 'macos' && i?.enabled && i.premium &&
+    i.accessibility_trusted === false && i.capture_ready === false && i.mode === 'waiting_permission'
+}
+
+// A local build label is only a hint for choosing the help text. The agent
+// and native app independently check the live permission before any reset.
+function rememberMacListener(i) {
+  if (!TAURI || state.status?.device.os !== 'macos') return
+  const healthy = i?.enabled && i.accessibility_trusted === true && i.capture_ready === true
+  const key = 'evani.mac.lastWorkingBuild'
+  if (macSetup.savedBuild === null) {
+    try { macSetup.savedBuild = localStorage.getItem(key) || '' } catch { macSetup.savedBuild = '' }
+  }
+  if (healthy && state.status.build && macSetup.savedBuild !== state.status.build) {
+    macSetup.savedBuild = state.status.build
+    try { localStorage.setItem(key, state.status.build) } catch { /* Optional display hint. */ }
+  }
+  if (!needsMacAccess(i)) macSetup.confirm = false
+  if (healthy || i?.enabled === false) {
+    const recovered = healthy && macSetup.requested
+    Object.assign(macSetup, { requested: false, approved: false, error: '', deadline: 0 })
+    if (macSetup.timer) clearTimeout(macSetup.timer)
+    macSetup.timer = null
+    if (recovered && typeof toast === 'function') toast('Keyboard and mouse are ready on this Mac.')
+  }
+}
+
+function renderMacAccess() {
+  if (['home','input','computers'].includes(state.screen)) render()
+}
 
 async function checkMacSetup() {
   if (!TAURI || state.status?.device.os !== 'macos' || macSetup.pending) return
+  const version = macSetup.version
   macSetup.pending = true
   try {
     const input = await api('GET', '/v1/input')
-    if (typeof input.accessibility_trusted !== 'boolean') return
-    const first = !macSetup.checked
-    macSetup.checked = true
+    if (typeof input.accessibility_trusted !== 'boolean' || macSetup.version !== version) return
+    if (typeof home !== 'undefined') home.versions.input = (home.versions.input || 0) + 1
     kvm.input = input
-    if (first && state.screen === 'computers' && input.enabled && input.premium && !input.capture_ready) {
-      show('input')
-      await loadInput()
-    } else if (state.screen === 'computers' || state.screen === 'input') render()
+    rememberMacListener(input)
+    renderMacAccess()
   } catch {
-    // A restart can close the socket. The next successful refresh checks again.
+    // The local socket may be restarting. Never repair on a transport error.
   } finally { macSetup.pending = false }
+}
+
+// Poll the local listener only after the owner asks for access. Focus changes
+// and this timer never issue a reset, re-open Settings or touch Keychain.
+function waitForMacListener() {
+  if (macSetup.timer || !macSetup.requested || Date.now() >= macSetup.deadline) return
+  macSetup.timer = setTimeout(async () => {
+    macSetup.timer = null
+    if (!macSetup.requested) return
+    await checkMacSetup()
+    waitForMacListener()
+  }, 2000)
 }
 
 function macSetupCard() {
@@ -315,45 +366,102 @@ function macSetupCard() {
   </div>`
 }
 
-async function setupAccessibility(repair) {
-  if (macSetup.repairing) return
-  if (repair && !confirm('Clear only Evani.Link’s old Accessibility decision and request access for the installed copy? Your pairing and Keychain stay unchanged. You choose whether to enable access in macOS.')) return
-  macSetup.repairing = true
+async function macAccessAction(action) {
+  if (macSetup.busy || !TAURI || state.down || state.macStartup ||
+      state.status?.device.os !== 'macos' || !['home','input'].includes(state.screen)) return
+  const i = kvm.input
+  if (action === 'cancel') {
+    macSetup.confirm = false
+    return renderMacAccess()
+  }
+  if (!i?.enabled || !i.premium || i.capture_ready || typeof i.accessibility_trusted !== 'boolean') return
+  if (action === 'repair' || action === 'replace') {
+    if (!needsMacAccess(i) || macSetup.repaired || macSetup.approved) return
+    if (action === 'repair') {
+      macSetup.confirm = true
+      macSetup.error = ''
+      return renderMacAccess()
+    }
+    if (!macSetup.confirm) return
+  } else if (action !== 'settings' && action !== 'check') return
+  if (action === 'settings' && i.accessibility_trusted) return
+  macSetup.confirm = false
+  macSetup.busy = true
   macSetup.error = ''
-  renderInput()
+  macSetup.version++
+  renderMacAccess()
   try {
-    await TAURI.core.invoke('open_accessibility', { repair })
-    if (repair) macSetup.requested = true
+    if (action === 'check') {
+      const current = await TAURI.core.invoke('check_mac_accessibility')
+      if (typeof current === 'boolean') macSetup.approved = current
+    } else {
+      const repair = action === 'replace'
+      const opened = await TAURI.core.invoke('open_accessibility', { repair })
+      if (repair) macSetup.repaired = true
+      if (opened === false) macSetup.error = 'Open System Settings → Privacy & Security → Accessibility.'
+    }
+    macSetup.requested = true
+    macSetup.deadline = Date.now() + 120000
   } catch (e) {
     macSetup.error = String(e)
   } finally {
-    macSetup.repairing = false
-    await loadInput()
+    macSetup.busy = false
+    await checkMacSetup()
+    renderMacAccess()
+    waitForMacListener()
   }
 }
 
-function macInputStatus(i) {
-  if (!i.enabled || !i.premium || typeof i.accessibility_trusted !== 'boolean') return ''
+window.addEventListener('focus', () => {
+  if (macSetup.requested && !macSetup.confirm && !macSetup.busy &&
+      needsMacAccess(kvm.input) && ['home','input'].includes(state.screen)) {
+    macAccessAction('check')
+  }
+})
+
+function macInputStatus(i, onHome = false) {
+  if (!i?.enabled || !i.premium || typeof i.accessibility_trusted !== 'boolean') return ''
   const ready = i.accessibility_trusted && i.capture_ready
-  const headline = ready ? 'Accessibility granted · Listener active' :
-    i.accessibility_trusted ? 'Accessibility granted · Listener starting' : 'Finish Mac setup'
-  const help = i.accessibility_trusted
-    ? 'Evani.Link is starting the keyboard and mouse listener. It will retry automatically.'
-    : macSetup.requested
-      ? 'Turn on Evani.Link in Accessibility for this build. This page updates when the listener starts.'
-      : 'Turn on Evani.Link in Accessibility. If it already appears on after an update, repair the old entry to request access for this copy.'
-  const repair = !i.accessibility_trusted && i.mode === 'waiting_permission' && !macSetup.requested
-  return `<div class="card ${ready ? 'note' : 'warn'}" id="mac-access" role="status">
-    <h3>${headline}</h3>
-    ${!ready ? `<p>${help}</p>
-      ${macSetup.error ? `<p class="warn">${esc(macSetup.error)}</p>` : ''}
-      <div class="row">
-        ${!i.accessibility_trusted && TAURI ? '<button id="mac-settings" class="btn primary">Open Accessibility settings</button>' : ''}
-        ${repair && TAURI ? '<button id="mac-repair" class="btn">Repair Accessibility…</button>' : ''}
-        <button id="mac-check" class="btn">Check again</button>
-      </div>` : ''}
-    <p class="muted small">This Mac · Accessibility ${i.accessibility_trusted ? 'granted' : 'not granted'} · Keyboard and mouse listener ${i.capture_ready ? 'running' : 'inactive'}</p>
-  </div>`
+  if (ready && onHome) return ''
+  const button = (action, label, primary = false) =>
+    `<button type="button" class="btn${primary ? ' primary' : ''}" data-mac-access="${action}" ${macSetup.busy ? 'disabled' : ''}>${label}</button>`
+  const changed = macSetup.savedBuild && state.status?.build && macSetup.savedBuild !== state.status.build
+  const canRepair = needsMacAccess(i) && !macSetup.repaired && !macSetup.approved
+  let title = 'Keyboard and mouse need Mac access'
+  let text = 'Turn on Evani.Link in Accessibility. If it already looks on, macOS may still be using an older copy.'
+  let buttons = ''
+  if (ready) {
+    title = 'Accessibility granted · Listener active'
+    text = ''
+  } else if (i.accessibility_trusted || macSetup.approved) {
+    title = 'Accessibility granted · Listener starting'
+    text = 'Link is checking the listener. If it stays inactive, quit Evani.Link from the menu bar and reopen it from Applications.'
+    buttons = button('check','Check again')
+  } else if (canRepair && macSetup.confirm) {
+    title = 'Replace the old approval for Evani.Link?'
+    text = 'This clears only Evani.Link’s Accessibility entry. Your pairings and Keychain stay in place. Turn on Evani.Link in System Settings to finish.'
+    buttons = button('cancel','Cancel') + button('replace','Reset Evani.Link and open Settings',true)
+  } else if (macSetup.repaired) {
+    title = 'Turn on the new Evani.Link entry'
+    text = 'In Accessibility, enable Evani.Link. If it’s missing, click + and select Evani.Link in Applications. Link checks again automatically.'
+    buttons = button('settings','Open Accessibility',true) + button('check','Check again')
+  } else {
+    if (canRepair && (changed || macSetup.requested)) {
+      title = changed ? 'Reconnect keyboard and mouse after the update' : 'Is the Evani.Link switch already on?'
+      text = 'macOS can show a previous copy as enabled. Replace its approval if the switch is on. Otherwise turn on Evani.Link in Accessibility.'
+      buttons = button('repair','Replace old approval…',true) + button('settings','Open Accessibility')
+    } else {
+      buttons = button('settings','Open Accessibility',true)
+      if (canRepair) buttons += button('repair','Replace old approval…')
+    }
+    if (macSetup.requested) buttons += button('check','Check again')
+  }
+  return `<section class="card mac-access ${ready ? 'note' : 'warn'}" aria-label="Mac keyboard and mouse">
+    <h3 aria-live="polite">${title}</h3>
+    ${text ? `<p>${text}</p>` : ''}
+    ${!ready && macSetup.error ? `<p role="alert">${esc(macSetup.error)}</p>` : ''}
+    ${buttons && TAURI ? `<div class="row">${buttons}</div>` : ''}
+    </section>`
 }
 
 function peerRow(p, i, n) {
@@ -530,15 +638,9 @@ function renderInput() {
   const advanced = $('#kvm-advanced')
   advanced.ontoggle = () => { if (advanced.isConnected) kvm.advanced = advanced.open }
   const sw = $('#kvm-switch')
-  for (const id of ['mac-settings', 'mac-repair']) {
-    const button = $('#' + id)
-    if (button) {
-      button.disabled = macSetup.repairing
-      button.onclick = () => setupAccessibility(id === 'mac-repair')
-    }
-  }
-  const check = $('#mac-check')
-  if (check) check.onclick = loadInput
+  el.querySelectorAll('[data-mac-access]').forEach(button => {
+    button.onclick = () => macAccessAction(button.dataset.macAccess)
+  })
   sw.onchange = () => putInput({ enabled: sw.checked }, (r) => r.text)
   const cs = $('#clip-switch')
   cs.onchange = () => putInput({ clipboard: cs.checked }, cs.checked ? 'Sharing what you copy with the PCs you allowed.' : 'No longer sharing what you copy.')

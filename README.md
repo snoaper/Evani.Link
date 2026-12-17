@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.4** puts the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.4 on **both** computers for the new controls. Published releases may lag this source branch.
+Build **0.7.5 on Mac** and **0.7.4 on Windows** put the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.4 or newer on **both** computers for the new controls. Published releases may lag this source branch.
 
 ## Set up the computers
 
@@ -19,7 +19,7 @@ On the computer with the physical keyboard, enable **Keyboard & mouse** under **
 
 Choose **Arrange displays** and put the screens where they sit on your desk. Push the pointer through the facing edge. The default shortcut to return is Ctrl+Alt+Esc (Control+Option+Esc on a Mac). Allow up to 15 seconds for the other computer to retry. Clipboard sharing has its own switch. Use **Copy here** on the receiver, then paste.
 
-Mac setup checks Accessibility and the listener. If macOS shows access enabled after an update but the installed copy still lacks access, **Repair Accessibility** asks before clearing this app’s old decision. Approve access in macOS. A Windows firewall warning describes new inbound connections. **More → Computers** shows connection details. Keep untrusted networks public.
+On Mac, Home stays available if keyboard access is missing. If the switch already looks on after an update, choose **Replace old approval… → Reset Evani.Link and open Settings**. This clears only Evani.Link’s old Accessibility entry. Enable Evani.Link again in macOS. If missing, choose **+** and add it from Applications. Link checks the listener automatically. Approve access in macOS. A Windows firewall warning describes new inbound connections. **More → Computers** shows connection details. Keep untrusted networks public.
 
 ## Share a camera or microphone
 

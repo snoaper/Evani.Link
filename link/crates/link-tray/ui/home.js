@@ -88,7 +88,13 @@ function diagram(peer, name, local, input) {
 // Ignore stale refreshes after a newer stream event or a local change.
 function homeUpdate(key, data) {
   home.versions[key] = (home.versions[key] || 0) + 1
-  if (key === 'input') kvm.input = data
+  if (key === 'input') {
+    kvm.input = data
+    if (typeof rememberMacListener === 'function') {
+      macSetup.version++
+      rememberMacListener(data)
+    }
+  }
   else if (key === 'clipboard') kvm.clip = data
   else home[key] = data
   if (key === 'camera' || key === 'mic') renderMediaActive()
@@ -363,7 +369,7 @@ function drawHome() {
   const receive = home.direction === 'receive'
   const setup = mac && kvm.input?.enabled && kvm.input.premium && kvm.input.capture_ready === false
   let notice = ''
-  if (setup) notice = `<div class="home-warning"><span>${kvm.input.accessibility_trusted ? 'Keyboard and mouse listener is starting' : 'Allow keyboard and mouse in Accessibility'}</span>${homeAction('input','Finish setup')}</div>`
+  if (setup) notice = macInputStatus(kvm.input, true)
   else if (info?.state === 'update_needed') notice = `<div class="home-warning">${esc(info.text)}${homeAction('computers','Details')}</div>`
   else if (peer.link !== 'ready' && state.status.firewall?.fix_available) notice = '<div class="home-warning">Windows may be blocking new connections.' + homeAction('computers', 'Check firewall') + '</div>'
   else if (peer.link !== 'ready' && !state.status.paused) notice = `<div class="home-warning">Open Evani.Link on ${esc(name)}.${homeAction('computers','Details')}</div>`
@@ -394,6 +400,7 @@ function renderHome() {
   if (home.lastView === html) return
   const current = el.contains(document.activeElement) ? document.activeElement : null
   const focus = current?.id ? '#' + current.id :
+    current?.dataset.macAccess ? '[data-mac-access="' + current.dataset.macAccess + '"]' :
     current?.dataset.home ? '[data-home="' + current.dataset.home + '"]' :
     current?.dataset.toggle ? '[data-toggle="' + current.dataset.toggle + '"]' : null
   home.lastView = html
@@ -543,6 +550,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const el = $('#screen-home')
   el.addEventListener('click', e => {
     const target = e.target.closest('button')
+    if (target?.dataset.macAccess) return macAccessAction(target.dataset.macAccess)
     if (target?.dataset.keys) return keychainAction(target.dataset.keys)
     if (target && !target.disabled) homeClick(target)
   })

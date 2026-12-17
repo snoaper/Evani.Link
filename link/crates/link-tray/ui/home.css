@@ -200,3 +200,11 @@
   .home-switch[aria-checked=true] span { background: Highlight; }
   .direction button[aria-pressed=true] { border-color: Highlight; }
 }
+
+/* The permission notice must never cover the other devices on Home. */
+.mac-access { font-size: 15px; text-align: left; }
+.mac-access h3 { font-size: 16px; margin: 0; }
+.mac-access p { margin: 5px 0 0; }
+.mac-access .row { margin-top: 12px; flex-wrap: wrap; gap: 8px; }
+.mac-access .btn { white-space: normal; }
+.mac-access [role="alert"] { color: var(--bad); }

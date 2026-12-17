@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Mac permission recovery, app build 0.7.5 — 17 December 2026
+
+- Home opens even when macOS has lost keyboard and mouse access. Repair the old approval on Home or in Keyboard & mouse without relying on a browser confirmation dialog.
+- The app checks the running listener and the installed copy before removing a stale Accessibility entry. A cancelled repair leaves access alone. A completed repair cannot repeat in the same session.
+- Packaging checks whether the previous app and agent would recognise the new signing identities. The optional release check rejects an incompatible update. Windows stays at build 0.7.4. The protocol and plugin remain at 0.7.0.
+
 ## Sharing on Mac and Windows, app build 0.7.4 — 17 December 2026
 
 - Home shows two computers, a direction and separate keyboard, clipboard, microphone and camera controls. Other features are under More.

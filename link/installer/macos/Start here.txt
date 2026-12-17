@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.4     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.5     •     Apple silicon     •     macOS 14+
 
 Updating an existing Mac installation
 
@@ -6,18 +6,19 @@ Updating an existing Mac installation
    leaves the old agent running. Keep your existing pairing and settings.
 2. In Finder, drag Evani.Link.app to Applications and choose Replace.
    Open the copy in Applications.
-3. If keyboard sharing was on, Link checks Accessibility before starting
-   the agent. Enable the installed Evani.Link in System Settings and return
-   to Link. If it already appears on after an update, Repair Accessibility
-   clears only this app's old decision after you confirm. You can also
-   start Link without waiting. Keyboard control still requires approval.
-4. If Keychain asks, check that evani-link-agent is requesting Evani.Link.
+3. If Keychain asks, check that evani-link-agent is requesting Evani.Link.
    Item 1 identifies this Mac. Item 2 verifies your paired computers.
    Both can have the same label, even if your first password was correct.
    Enter your login keychain password only in Apple's dialog. Allow works
    once. If you trust this copy, Always Allow remembers this build for
    that item. An ad hoc update can prompt again. After cancelling, use
    Try again when ready.
+4. If Home says the keyboard and mouse need access, choose Open Accessibility
+   and turn on Evani.Link. If the switch already looks on after an update,
+   choose Replace old approval on Home. Select Reset Evani.Link and open
+   Settings. This removes only Evani.Link’s old Accessibility entry. Enable
+   Evani.Link in macOS. If missing, use + to add it from Applications.
+   Link checks for a working listener. Other features remain available.
 5. Once your paired computers appear, choose Use one Keychain item on
    Home or in More → Settings if you want a single read at next startup.
    Link adds both connection keys to one new Keychain item and leaves
@@ -25,7 +26,7 @@ Updating an existing Mac installation
 
 New installation or a second Mac
 
-1. Move Evani.Link.app to Applications and open it there. Use build 0.7.4
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.4 or newer
    on both computers for the new controls. A plugin is optional.
 2. Connect to the same local network. Choose Add computer on both.
    Start on one computer and join from the other. Check the names and
@@ -37,8 +38,8 @@ Keyboard and mouse
 
 1. On the computer with the keyboard, use Share from → Keyboard & mouse.
    On the receiving computer, enable Use from → Keyboard & mouse for it.
-   Approve macOS Accessibility when asked. Finish setup shows the actual
-   listener state. Repeat in reverse for two-way control.
+   Approve macOS Accessibility when asked. Check the listener under
+   More → Keyboard & mouse. Repeat in reverse for two-way control.
 2. Choose Arrange displays. Move through the facing edge. Give the
    connection up to 15 seconds to retry. Control+Option+Esc on Mac or
    Ctrl+Alt+Esc on Windows returns the pointer by default.

@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -24,33 +24,13 @@ unsafe extern "C" {
 pub(super) enum Launch {
     #[default]
     Idle,
-    Accessibility,
     Starting(Child, Arc<AtomicU8>),
     Stopped,
 }
 
 impl Launch {
-    /// Only a previously enabled listener can need help before the agent
-    /// starts. Ordinary opens and fresh installs don't gain a setup gate.
-    pub fn initial(dir: &Path) -> Self {
-        if installed_at_default(dir) && sharing_enabled(dir) && !trusted() {
-            Self::Accessibility
-        } else {
-            Self::Idle
-        }
-    }
-
-    pub fn waiting_for_access(&self) -> bool {
-        matches!(self, Self::Accessibility)
-    }
-
-    /// A check, skip or late focus event cannot clear a child or retry a denial.
-    pub fn finish_access_check(&mut self, proceed: bool) {
-        if proceed && self.waiting_for_access() {
-            *self = Self::Idle;
-        }
-    }
-
+    // Accessibility affects only physical input. Never gate the agent, its
+    // Keychain startup or Home on a decision about keyboard and mouse.
     pub fn start(cmd: &mut Command) -> std::io::Result<Self> {
         let mut child = cmd
             .env("EVANI_LINK_MAC_SETUP", "1")
@@ -85,12 +65,6 @@ impl Launch {
     }
 
     pub fn message(&mut self) -> Option<(&'static str, &'static str)> {
-        if self.waiting_for_access() {
-            return Some((
-                "mac_setup_access",
-                "Check Accessibility before opening your saved connections.",
-            ));
-        }
         if let Self::Starting(child, step) = self {
             match child.try_wait() {
                 Ok(None) => {
@@ -147,18 +121,6 @@ pub fn installed_at_default(dir: &Path) -> bool {
         && link_api::default_settings_dir().as_deref() == Some(dir)
 }
 
-/// Read only the saved switch, without loading keys, pairings or the agent.
-pub fn sharing_enabled(dir: &Path) -> bool {
-    #[derive(serde::Deserialize)]
-    struct Switch {
-        enabled: bool,
-    }
-    std::fs::read(dir.join("shared-input.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Switch>(&bytes).ok())
-        .is_some_and(|s| s.enabled)
-}
-
 /// A process running since before approval can have an outdated AX result.
 /// Only an explicit check (including a return from Settings) or repair needs
 /// a fresh process. It exits before starting Tauri or touching Keychain.
@@ -184,21 +146,56 @@ fn repair_eligible(
     path == std::path::Path::new(TRAY) && !trusted && enabled && agent == Some(false)
 }
 
-/// Called only by the explicit repair button. Never accept a service name,
-/// bundle identifier, path or command from the webview.
-pub fn repair(enabled: bool, agent: Option<bool>) -> Result<(), String> {
-    let path = std::env::current_exe().map_err(|e| e.to_string())?;
-    if !repair_eligible(&path, trusted(), enabled, agent) || fresh_trust()? {
-        return Err("Repair requires the copy in Applications, sharing on and Accessibility still missing. Check the current status.".into());
+/// One completed reset per running copy. A second window, a double click
+/// or a late focus notification must never erase a subsequent approval.
+#[derive(Default)]
+pub(super) struct Repair(AtomicBool);
+
+impl Repair {
+    fn perform(
+        &self,
+        eligible: bool,
+        probe: impl FnOnce() -> Result<bool, String>,
+        reset: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        if !eligible {
+            return Err(
+                "Repair requires the installed copy, sharing on and access still missing.".into(),
+            );
+        }
+        if self.0.swap(true, Ordering::SeqCst) {
+            return Err("Repair already started. Turn on Evani.Link in Accessibility.".into());
+        }
+        // Check the installed executable once more, as close as possible
+        // to the reset. A failed or inconclusive check never clears access.
+        let result = match probe() {
+            Ok(false) => reset(),
+            Ok(true) => {
+                Err("macOS already allows this copy. Wait for the listener to start.".into())
+            }
+            Err(e) => Err(e),
+        };
+        if result.is_err() {
+            self.0.store(false, Ordering::SeqCst);
+        }
+        result
     }
-    let status = Command::new("/usr/bin/tccutil")
-        .args(["reset", "Accessibility", BUNDLE])
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("macOS couldn't clear Evani.Link’s old Accessibility entry. No other permissions were requested.".into());
+
+    /// The caller also checks the running agent, window and settings folder.
+    /// No executable, identifier or service is supplied by the webview.
+    pub fn run(&self, enabled: bool, agent: Option<bool>) -> Result<(), String> {
+        let path = std::env::current_exe().map_err(|e| e.to_string())?;
+        self.perform(repair_eligible(&path, trusted(), enabled, agent), fresh_trust, || {
+            let status = Command::new("/usr/bin/tccutil")
+                .args(["reset", "Accessibility", BUNDLE])
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err("macOS could not clear the old Evani.Link entry. In Accessibility, remove only Evani.Link and add it from Applications.".into());
+            }
+            Ok(())
+        })
     }
-    Ok(())
 }
 
 pub fn request_access() {
@@ -216,31 +213,48 @@ pub fn request_access() {
 mod tests {
     use super::*;
     #[test]
-    fn preflight_reads_only_an_explicit_true_switch() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("shared-input.json");
-        assert!(!sharing_enabled(dir.path()));
-        for text in [r#"{"enabled":false}"#, r#"{"enabled":"yes"}"#, "{}", "{"] {
-            std::fs::write(&file, text).unwrap();
-            assert!(!sharing_enabled(dir.path()));
-        }
-        std::fs::write(&file, r#"{"enabled":true,"peers":[]}"#).unwrap();
-        assert!(sharing_enabled(dir.path()));
-        // A test directory can never initiate a repair.
-        assert!(!Launch::initial(dir.path()).waiting_for_access());
+    fn accessibility_never_intercepts_keychain_startup() {
+        let mut launch = Launch::default();
+        assert!(launch.message().is_none());
+        let repair = Repair::default();
+        let mut launch = Launch::Stopped;
+        assert!(repair.perform(false, || panic!(), || panic!()).is_err());
+        assert_eq!(launch.message().unwrap().0, "mac_start_stopped");
     }
 
     #[test]
-    fn an_access_check_never_retries_a_stopped_agent() {
-        let mut launch = Launch::Accessibility;
-        launch.retry();
-        launch.finish_access_check(false);
-        assert_eq!(launch.message().unwrap().0, "mac_setup_access");
-        launch.finish_access_check(true);
-        assert!(launch.message().is_none());
-        launch = Launch::Stopped;
-        launch.finish_access_check(true);
-        assert_eq!(launch.message().unwrap().0, "mac_start_stopped");
+    fn never_reset_a_late_approval_or_an_unknown_state() {
+        let repair = Repair::default();
+        assert!(repair.perform(true, || Ok(true), || panic!()).is_err());
+        assert!(
+            repair
+                .perform(true, || Err("unknown".into()), || panic!())
+                .is_err()
+        );
+        assert!(
+            repair
+                .perform(true, || Ok(false), || Err("denied".into()))
+                .is_err()
+        );
+        assert!(repair.perform(true, || Ok(false), || Ok(())).is_ok());
+        assert!(repair.perform(true, || panic!(), || panic!()).is_err());
+    }
+
+    #[test]
+    fn overlapping_repairs_cannot_clear_a_new_approval() {
+        let repair = Repair::default();
+        assert!(
+            repair
+                .perform(
+                    true,
+                    || Ok(false),
+                    || {
+                        assert!(repair.perform(true, || panic!(), || panic!()).is_err());
+                        Ok(())
+                    }
+                )
+                .is_ok()
+        );
     }
 
     #[test]

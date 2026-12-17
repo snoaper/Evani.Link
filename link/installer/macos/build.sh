@@ -9,6 +9,9 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/link/target}"
 cd "$root/link"
+if command -v node >/dev/null 2>&1; then
+    node --test scripts/home.test.mjs scripts/mac-setup.test.mjs
+fi
 # Run the AVFoundation delegate with generated pixels only.
 testdir="$(mktemp -d)"
 trap 'rm -f "$testdir/check-camera"; rmdir "$testdir"' EXIT

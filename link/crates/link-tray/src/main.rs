@@ -1328,7 +1328,7 @@ fn main() {
             media::camera_frame,
             media::preview_failed,
             media::setup_camera,
-            media::open_media_guide,
+            media::setup_microphone,
             open_accessibility,
             check_mac_accessibility,
             retry_mac_startup,

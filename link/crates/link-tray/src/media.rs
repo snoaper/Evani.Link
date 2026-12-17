@@ -288,51 +288,88 @@ pub(super) async fn preview_failed(window: WebviewWindow) -> Result<(), String> 
     Ok(())
 }
 
-/// Only fixed public setup pages, opened by the owner from the Calls panel.
-/// The webview never supplies a URL or a command.
+/// Only a visible Home window can launch the fixed, embedded component.
+/// The installer handles elevation. Link never sees an administrator password.
 #[tauri::command]
-pub(super) async fn open_media_guide(window: WebviewWindow, topic: String) -> Result<(), String> {
+pub(super) async fn setup_microphone(
+    window: WebviewWindow,
+    _state: tauri::State<'_, Shared>,
+) -> Result<(), String> {
     require_main(&window)?;
     if !window.is_visible().unwrap_or(false) {
-        return Err("Open Evani.Link to view setup help.".into());
-    }
-    let url = match topic.as_str() {
-        "video" => "https://obsproject.com/kb/virtual-camera-guide",
-        "audio" if cfg!(windows) => "https://vb-audio.com/Cable/",
-        "audio" => "https://existential.audio/blackhole/",
-        _ => return Err("Choose a setup guide in Evani.Link.".into()),
-    };
-    #[cfg(windows)]
-    {
-        use windows::{
-            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-            core::{PCWSTR, w},
-        };
-        let page: Vec<_> = url.encode_utf16().chain(Some(0)).collect();
-        // SAFETY: a fixed, null-terminated HTTPS address and no command arguments.
-        let result = unsafe {
-            ShellExecuteW(
-                None,
-                w!("open"),
-                PCWSTR(page.as_ptr()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if result.0 as isize > 32 {
-            return Ok(());
-        }
+        return Err("Open Evani.Link to set up a microphone.".into());
     }
     #[cfg(target_os = "macos")]
-    if std::process::Command::new("/usr/bin/open")
-        .arg(url)
-        .status()
-        .is_ok_and(|s| s.success())
     {
-        return Ok(());
+        tokio::task::spawn_blocking(|| {
+            let path = std::env::current_exe().map_err(|e| e.to_string())?;
+            let app = path
+                .ancestors()
+                .nth(3)
+                .ok_or("Open Evani.Link from Applications.")?;
+            let pkg = app.join("Contents/Resources/Evani.Link Microphone.pkg");
+            if !pkg.is_file()
+                || pkg.is_symlink()
+                || !std::process::Command::new("/usr/bin/codesign")
+                    .args(["--verify", "--deep", "--strict"])
+                    .arg(app)
+                    .status()
+                    .is_ok_and(|s| s.success())
+            {
+                return Err(
+                    "The microphone installer is missing or damaged. Reinstall Evani.Link."
+                        .to_string(),
+                );
+            }
+            if std::process::Command::new("/usr/bin/open")
+                .arg(pkg)
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                Ok(())
+            } else {
+                Err("macOS couldn’t open the Evani.Link Microphone installer.".into())
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
-    Err(format!("Open {url} in your browser."))
+    #[cfg(windows)]
+    {
+        if !_state
+            .client()?
+            .mic_setup()
+            .await
+            .map_err(|e| e.to_string())?
+            .can_install
+        {
+            return Err(
+                "Update Evani.Link to a release with a Microsoft-signed microphone driver.".into(),
+            );
+        }
+        let helper = super::next_to_me("evani-link-microphone-setup.exe")?;
+        let code = tokio::task::spawn_blocking(move || {
+            use std::os::windows::process::CommandExt;
+            let script = format!(
+                "$p = Start-Process -FilePath '{}' -ArgumentList 'install' -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode",
+                helper.display().to_string().replace('\'', "''")
+            );
+            std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .creation_flags(0x0800_0000)
+                .stdin(std::process::Stdio::null())
+                .status()
+        }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        match code.code() {
+            Some(0) => Ok(()),
+            Some(3010) => {
+                Err("Microphone installed. Restart Windows when convenient to finish setup.".into())
+            }
+            _ => Err("Windows cancelled or couldn’t finish microphone setup.".into()),
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    Err("Evani.Link Microphone is unavailable on this system.".into())
 }
 
 #[tauri::command]

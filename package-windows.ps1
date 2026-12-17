@@ -15,7 +15,7 @@ foreach($entry in @('.agents','plugins','Launch Evani Link.cmd','README.md','LIC
 }
 $Plugin=Join-Path $Dest 'plugins\evani-link'
 $Tools=New-Item (Join-Path $Plugin 'bin') -ItemType Directory
-foreach($exe in @('evani-link','evani-link-codex','evani-link-agent','evani-link-tray','evani-link-firewall','evani-link-camera-setup','evani-link-jobhost','evani-link-updater')){
+foreach($exe in @('evani-link','evani-link-codex','evani-link-agent','evani-link-tray','evani-link-firewall','evani-link-camera-setup','evani-link-microphone-setup','evani-link-jobhost','evani-link-updater')){
     Copy-Item -LiteralPath (Join-Path $Bin "$exe.exe") -Destination $Tools.FullName
 }
 $notices=New-Item (Join-Path $Tools.FullName 'licences') -ItemType Directory

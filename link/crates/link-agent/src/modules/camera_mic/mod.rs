@@ -6,6 +6,7 @@
 
 pub mod camera;
 pub mod mic;
+pub(crate) mod routing;
 
 use std::sync::{Arc, Weak};
 

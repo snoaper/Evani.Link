@@ -201,6 +201,14 @@ async fn check1_every_route_round_trips_over_the_real_pipe_or_socket() {
         other => panic!("second record: {other:?}"),
     }
     drop(ms);
+    let setup = c.mic_setup().await.unwrap();
+    assert!(!setup.live);
+    assert_eq!(
+        setup,
+        c.configure_mic(&mic::ConfigureMic::Receive { source: None })
+            .await
+            .unwrap()
+    );
     let outputs = c.audio_outputs().await.unwrap();
     assert!(c.listen_mic(&omen, String::new()).await.is_err());
     let mut listening = c.listen_mic(&omen, outputs[0].id.clone()).await.unwrap();

@@ -68,6 +68,8 @@ pub enum RouteId {
     KeychainSetup,
     AudioOutputs,
     ListenMic,
+    MicSetup,
+    ConfigureMic,
 }
 
 /// One route: method, path pattern (`{id}` is one path segment) and whether it
@@ -192,6 +194,8 @@ pub const ROUTES: &[RouteSpec] = &[
     r(RouteId::SetPeripherals, "PUT", "/v1/peripherals", true),
     // Microphone sharing (API.md section 12, 0.6.4).
     r(RouteId::Mic, "GET", "/v1/mic", false),
+    r(RouteId::MicSetup, "GET", "/v1/mic/setup", false),
+    r(RouteId::ConfigureMic, "PUT", "/v1/mic/setup", true),
     r(RouteId::AudioOutputs, "GET", "/v1/mic/outputs", false),
     r(
         RouteId::ListenMic,
@@ -231,7 +235,7 @@ impl RouteSpec {
     pub fn full_scope_only(&self) -> bool {
         matches!(
             self.id,
-            RouteId::MicStream | RouteId::CameraStream | RouteId::AudioOutputs
+            RouteId::MicStream | RouteId::CameraStream | RouteId::AudioOutputs | RouteId::MicSetup
         )
     }
 

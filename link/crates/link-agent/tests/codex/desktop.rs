@@ -465,6 +465,102 @@ async fn media_both_ways() {
 
     #[cfg(feature = "isolated-desktop-test")]
     {
+        use link_api::mic::ConfigureMic;
+        let endpoint = |source| ConfigureMic::Receive { source };
+        let choose = |id: &str| ConfigureMic::Choose {
+            input: id.into(),
+            follow: false,
+            mouse: None,
+        };
+        let setup = a.c.mic_setup().await.unwrap();
+        assert!(setup.installed);
+        assert_eq!(setup.inputs[0].id, "tone");
+        assert!(!setup.live);
+        assert!(
+            a.c.configure_mic(&choose("internal-speakers"))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            a.c.configure_mic(&choose("tone"))
+                .await
+                .unwrap()
+                .preferences
+                .input
+                .as_deref(),
+            Some("tone")
+        );
+        assert!(!a.c.mic().await.unwrap().sharing);
+        assert!(
+            a.c.configure_mic(&endpoint(Some(ic.clone())))
+                .await
+                .is_err()
+        );
+        assert!(
+            b.c.configure_mic(&endpoint(Some(ia.clone())))
+                .await
+                .is_err()
+        );
+        a.c.configure_mic(&endpoint(Some(ib.clone())))
+            .await
+            .unwrap();
+        wait_until!(
+            Duration::from_secs(8),
+            "an app can read the pinned virtual microphone",
+            a.c.mic_setup().await.unwrap().live && b.c.mic().await.unwrap().in_use_by.is_some()
+        );
+        a.c.set_paused(true).await.unwrap();
+        wait_until!(
+            Duration::from_secs(5),
+            "pause ends call capture",
+            !a.c.mic_setup().await.unwrap().live && b.c.mic().await.unwrap().in_use_by.is_none()
+        );
+        a.c.set_paused(false).await.unwrap();
+        wait_until!(
+            Duration::from_secs(8),
+            "route resumes after pause",
+            a.c.mic_setup().await.unwrap().live
+        );
+        b.c.set_media(&grant(&ia, MediaDevice::Mic, false))
+            .await
+            .unwrap();
+        wait_until!(
+            Duration::from_secs(5),
+            "turning off microphone at source mutes the route",
+            !a.c.mic_setup().await.unwrap().live && b.c.mic().await.unwrap().in_use_by.is_none()
+        );
+        c.c.set_media(&grant(&ia, MediaDevice::Mic, true))
+            .await
+            .unwrap();
+        wait_until!(
+            Duration::from_secs(5),
+            "same-name microphone is offered",
+            a.c.mic().await.unwrap().sources.iter().any(|s| s.id == ic)
+        );
+        tokio::time::sleep(Duration::from_millis(2200)).await;
+        assert!(c.c.mic().await.unwrap().in_use_by.is_none());
+        assert!(!a.c.mic_setup().await.unwrap().live);
+        b.c.set_media(&grant(&ia, MediaDevice::Mic, true))
+            .await
+            .unwrap();
+        wait_until!(
+            Duration::from_secs(8),
+            "route only reconnects to the saved microphone",
+            a.c.mic_setup().await.unwrap().live && b.c.mic().await.unwrap().in_use_by.is_some()
+        );
+        a.c.configure_mic(&endpoint(None)).await.unwrap();
+        wait_until!(
+            Duration::from_secs(5),
+            "turning off the receiving switch ends the app session",
+            b.c.mic().await.unwrap().in_use_by.is_none()
+        );
+        assert!(a.c.mic_setup().await.unwrap().preferences.receive.is_none());
+        c.c.set_media(&grant(&ia, MediaDevice::Mic, false))
+            .await
+            .unwrap();
+        println!(
+            "Call route passed physical selection, pause, revoke, same-name isolation, reconnect and Stop."
+        );
         assert!(a.c.listen_mic(&ib, String::new()).await.is_err());
         let mut playback = a.c.listen_mic(&ib, "isolated-silent".into()).await.unwrap();
         assert!(
@@ -591,4 +687,222 @@ async fn media_both_ways() {
         ib
     );
     println!("Identical camera names stayed separate and losing one never switched to the other.");
+}
+
+// Separately opted into. Two synthetic agents, one actual installed virtual
+// input, no real microphone, permissions, playback, pairing or saved keys.
+#[cfg(all(target_os = "macos", feature = "isolated-desktop-test"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires explicit opt-in and an installed, idle Evani.Link Microphone"]
+async fn installed_call_input() {
+    use link_api::{MediaDevice, MediaRequest, mic::ConfigureMic};
+    let Some(reader) = std::env::var_os("EVANI_LINK_MAC_TEST_READER") else {
+        return;
+    };
+    let mut env = vec![
+        ("EVANI_LINK_TEST_EPHEMERAL_KEYS", "1"),
+        ("EVANI_LINK_TEST_INPUT", "synthetic"),
+        ("EVANI_LINK_TEST_NO_TRAY", "1"),
+        ("EVANI_LINK_TEST_CAMERA", "pattern"),
+        ("EVANI_LINK_TEST_MIC", "tone:1000"),
+    ];
+    let (mut fa, mut fb) = (Folder::new("source"), Folder::new("call"));
+    fa.ephemeral_keys = true;
+    fb.ephemeral_keys = true;
+    let a = Agent::start("Mic", &fa, &env).await;
+    env.push(("EVANI_LINK_TEST_VIRTUAL_MIC", "installed"));
+    let b = Agent::start("Call", &fb, &env).await;
+    pair(&a, &b).await;
+    let (ia, ib) = both_ready(&a, &b).await;
+    let prefs = b.c.mic_setup().await.unwrap();
+    assert!(prefs.installed);
+    a.c.set_media(&MediaRequest {
+        id: ib,
+        device: MediaDevice::Mic,
+        allowed: true,
+    })
+    .await
+    .unwrap();
+    wait_until!(
+        Duration::from_secs(8),
+        "source offered",
+        !b.c.mic().await.unwrap().sources.is_empty()
+    );
+    b.c.configure_mic(&ConfigureMic::Receive { source: Some(ia) })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(650)).await;
+    assert!(!b.c.mic_setup().await.unwrap().live);
+    assert!(a.c.mic().await.unwrap().in_use_by.is_none());
+    let run = tokio::task::spawn_blocking(move || Command::new(reader).status().unwrap());
+    wait_until!(
+        Duration::from_secs(8),
+        "virtual device has PCM",
+        b.c.mic_setup().await.unwrap().live
+    );
+    assert!(a.c.mic().await.unwrap().in_use_by.is_some());
+    assert!(run.await.unwrap().success());
+    wait_until!(
+        Duration::from_secs(5),
+        "application close releases the physical side",
+        a.c.mic().await.unwrap().in_use_by.is_none() && !b.c.mic_setup().await.unwrap().live
+    );
+    b.c.configure_mic(&ConfigureMic::Receive { source: None })
+        .await
+        .unwrap();
+    println!("Virtual input started on demand, received the network tone and released the source.");
+}
+
+// Prove the gate on the actual encrypted microphone stream. Moving the
+// synthetic pointer here must not tear down the receiver or leak samples.
+#[cfg(feature = "isolated-desktop-test")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Runs with the isolated desktop integration suite"]
+async fn microphone_handoffs() {
+    use link_api::{
+        MediaDevice, MediaRequest,
+        mic::{ConfigureMic, MicRecord},
+    };
+    let mut env = vec![
+        ("EVANI_LINK_TEST_INPUT", "synthetic"),
+        ("EVANI_LINK_TEST_SCREEN", "pattern:640x360"),
+        ("EVANI_LINK_TEST_CAMERA", "pattern"),
+        ("EVANI_LINK_TEST_MIC", "tone:440"),
+        ("EVANI_LINK_TEST_NO_TRAY", "1"),
+    ];
+    let (mut fa, mut fb) = (Folder::new("cursor-source"), Folder::new("cursor-target"));
+    if cfg!(target_os = "macos") {
+        env.push(("EVANI_LINK_TEST_EPHEMERAL_KEYS", "1"));
+        fa.ephemeral_keys = true;
+        fb.ephemeral_keys = true;
+    }
+    let a = Agent::start("Mic owner", &fa, &env).await;
+    let b = Agent::start("Call app", &fb, &env).await;
+    pair(&a, &b).await;
+    let (ia, ib) = both_ready(&a, &b).await;
+    let select = |follow, mouse| ConfigureMic::Choose {
+        input: "tone".into(),
+        follow,
+        mouse,
+    };
+    assert!(a.c.configure_mic(&select(true, None)).await.is_err());
+    for (peer, id) in [(&a, &ib), (&b, &ia)] {
+        peer.c
+            .set_input(&InputPatch {
+                enabled: Some(true),
+                clipboard_with_input: Some(false),
+                ..allow(id)
+            })
+            .await
+            .unwrap();
+    }
+    wait_until!(
+        Duration::from_secs(25),
+        "both synthetic sessions are ready",
+        input_peer(&a.c.input().await.unwrap(), &ib).state == "ready"
+            && input_peer(&b.c.input().await.unwrap(), &ia).state == "ready"
+    );
+    a.c.configure_mic(&select(true, None)).await.unwrap();
+    a.c.set_media(&MediaRequest {
+        id: ib.clone(),
+        device: MediaDevice::Mic,
+        allowed: true,
+    })
+    .await
+    .unwrap();
+    let mut feed = b.c.mic_stream(&ia).await.unwrap();
+    async fn sound(feed: &mut link_api::MicStream, audible: bool) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut matching = 0;
+            while matching < 10 {
+                match feed.next().await.unwrap().unwrap() {
+                    MicRecord::Audio(a) => {
+                        let signal = a.pcm.iter().any(|b| *b != 0);
+                        matching = if signal == audible { matching + 1 } else { 0 };
+                    }
+                    MicRecord::Json(v) => assert_ne!(v["type"], "ended"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect(if audible {
+            "waiting for shared mic"
+        } else {
+            "waiting for silence"
+        });
+    }
+    sound(&mut feed, false).await;
+    wait_until!(
+        Duration::from_secs(8),
+        "outbound synthetic pointer",
+        a.c.open_view(&ib, None).await.is_ok()
+    );
+    sound(&mut feed, true).await;
+    a.c.close_view().await.unwrap();
+    sound(&mut feed, false).await;
+    a.c.configure_mic(&select(true, Some(ib.clone())))
+        .await
+        .unwrap();
+    sound(&mut feed, true).await;
+    wait_until!(
+        Duration::from_secs(8),
+        "inbound synthetic pointer",
+        b.c.open_view(&ia, None).await.is_ok()
+    );
+    sound(&mut feed, false).await;
+    b.c.close_view().await.unwrap();
+    sound(&mut feed, true).await;
+    a.c.configure_mic(&select(false, None)).await.unwrap();
+    sound(&mut feed, true).await;
+    b.c.open_view(&ia, None).await.unwrap();
+    sound(&mut feed, true).await;
+    b.c.close_view().await.unwrap();
+    a.c.set_paused(true).await.unwrap();
+    wait_until!(
+        Duration::from_secs(5),
+        "pausing the owner closes its mic",
+        a.c.mic().await.unwrap().in_use_by.is_none()
+    );
+    a.c.set_paused(false).await.unwrap();
+    a.c.configure_mic(&select(true, Some(ib.clone())))
+        .await
+        .unwrap();
+    b.c.set_media(&MediaRequest {
+        id: ia.clone(),
+        device: MediaDevice::Mic,
+        allowed: true,
+    })
+    .await
+    .unwrap();
+    let receive_b = ConfigureMic::Receive {
+        source: Some(ib.clone()),
+    };
+    wait_until!(
+        Duration::from_secs(8),
+        "other microphone offered",
+        a.c.mic().await.unwrap().sources.iter().any(|s| s.id == ib)
+    );
+    // Refuse to interrupt a running handoff, but allow switching to the
+    // other mic after its owner has stopped sharing.
+    assert!(a.c.configure_mic(&receive_b).await.is_err());
+    a.c.set_media(&MediaRequest {
+        id: ib.clone(),
+        device: MediaDevice::Mic,
+        allowed: false,
+    })
+    .await
+    .unwrap();
+    let saved = a.c.configure_mic(&receive_b).await.unwrap().preferences;
+    assert!(!saved.follow && !saved.local && saved.mouse.is_none());
+    assert_eq!(saved.receive, Some(ib));
+    let stopped =
+        a.c.configure_mic(&ConfigureMic::Receive { source: None })
+            .await
+            .unwrap()
+            .preferences;
+    assert!(stopped.receive.is_none() && !stopped.local);
+    println!(
+        "Follow mouse delivered silent and audible PCM for both mouse locations. Both computers kept the call live."
+    );
 }

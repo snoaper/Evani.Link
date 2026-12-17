@@ -37,6 +37,11 @@ impl<T: Clone> SlowLook<T> {
         }
     }
 
+    pub(crate) fn invalidate(&self) {
+        let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     fn fresh(&self) -> Option<T> {
         let g = self.last.lock().unwrap_or_else(|p| p.into_inner());
         g.as_ref()

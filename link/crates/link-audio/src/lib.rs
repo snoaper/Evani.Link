@@ -13,15 +13,16 @@
 //! second after; the microphone is open only while someone listens; Windows' microphone privacy
 //! settings stay in charge (a refusal is said plainly, never worked around); nothing is recorded.
 //!
-//! Other apps (Teams, Zoom) don't see this microphone: that needs a virtual microphone driver,
-//! a separate part (`link-vmic`) that reads the agent's `/v1/mic` stream. A Mac source plugs in
-//! at [`capture`] (cpal's Core Audio host); the messages and the API stay the same.
+//! Call apps can select Evani.Link Microphone. [`virtual_mic`] addresses the installed
+//! input by its protocol and platform identifier. [`playback`] is for temporary
+//! previews on an output explicitly selected by the listener.
 
 pub mod capture;
 pub mod listen;
 pub mod playback;
 pub mod proto;
 pub mod share;
+pub mod virtual_mic;
 
 pub use capture::{CaptureError, MicSource, has_microphone};
 pub use listen::{ListenError, ListenEvent, Listening, MicProbe, announce, listen, probe};

@@ -73,7 +73,12 @@ pub struct MicShare {
     inner: Arc<Inner>,
 }
 
+/// Only the owner decides which side hears a frame when following the mouse.
+pub type RouteHook = Arc<dyn Fn(&EndpointId) -> bool + Send + Sync>;
+
 struct Inner {
+    source: watch::Sender<MicSource>,
+    route: RwLock<Option<RouteHook>>,
     cfg: MicConfig,
     gate: Gate,
     lend: RwLock<Option<LendHook>>,
@@ -121,6 +126,8 @@ impl MicShare {
     pub fn new(cfg: MicConfig, gate: Gate) -> MicShare {
         MicShare {
             inner: Arc::new(Inner {
+                source: watch::Sender::new(cfg.source.clone()),
+                route: RwLock::new(None),
                 cfg,
                 gate,
                 lend: RwLock::new(None),
@@ -140,8 +147,22 @@ impl MicShare {
     }
 
     /// The microphone (or the test tone) this lends.
-    pub fn source(&self) -> &MicSource {
-        &self.inner.cfg.source
+    pub fn source(&self) -> MicSource {
+        self.inner.source.borrow().clone()
+    }
+
+    pub fn choose(&self, source: MicSource) {
+        self.inner.source.send_if_modified(|old| {
+            if *old == source {
+                return false;
+            }
+            *old = source;
+            true
+        });
+    }
+
+    pub fn on_route(&self, hook: RouteHook) {
+        *self.inner.route.write().unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     pub fn sharing(&self) -> bool {
@@ -423,7 +444,8 @@ impl MicShare {
 
         // The microphone opens now, and closes when `capture_guard` goes.
         let (cap_tx, mut cap_rx) = mpsc::channel::<Captured>(capture::QUEUE);
-        let source = self.inner.cfg.source.clone();
+        let mut choice = self.inner.source.subscribe();
+        let source = choice.borrow_and_update().clone();
         let opened = tokio::task::spawn_blocking(move || capture::start(&source, cap_tx)).await?;
         let capture_guard = match opened {
             Ok(c) => c,
@@ -439,7 +461,7 @@ impl MicShare {
         tracing::info!(
             "microphone: {} is listening ({})",
             peer.fmt_short(),
-            if self.inner.cfg.source.is_microphone() {
+            if self.source().is_microphone() {
                 "the microphone"
             } else {
                 "a test tone"
@@ -477,8 +499,14 @@ impl MicShare {
         let began = Instant::now();
         let end: Option<(EndReason, String)> = loop {
             tokio::select! {
+                _ = choice.changed() => break Some((EndReason::Error, "Microphone changed. Reconnecting.".into())),
                 c = cap_rx.recv() => match c {
-                    Some(Captured::Frame(f)) => {
+                    Some(Captured::Frame(mut f)) => {
+                        if choice.has_changed().unwrap_or(true) { continue; }
+                        let allowed = self.inner.route.read().unwrap_or_else(|e| e.into_inner())
+                            .as_ref().is_none_or(|route| route(&peer));
+                        // Keep the call open during mouse handoffs. No muted samples go on the wire.
+                        if !allowed { f.samples.fill(0); }
                         seq += 1;
                         let mut data = Vec::with_capacity(PCM_FRAME_BYTES);
                         for s in &f.samples {

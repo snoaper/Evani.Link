@@ -3198,6 +3198,7 @@ name = "link-audio"
 version = "0.7.0"
 dependencies = [
  "anyhow",
+ "cc",
  "cpal",
  "iroh",
  "link-proto",

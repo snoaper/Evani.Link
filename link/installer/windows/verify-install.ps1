@@ -55,7 +55,7 @@ if ($Uninstalled) {
   if ($failed) { exit 1 } else { exit 0 }
 }
 
-foreach ($f in 'evani-link-agent.exe', 'evani-link-tray.exe', 'evani-link.exe', 'evani-link-updater.exe', 'evani-link-firewall.exe', 'evani-link-camera-setup.exe', 'evani-link-jobhost.exe', 'uninstall.exe') {
+foreach ($f in 'evani-link-agent.exe', 'evani-link-tray.exe', 'evani-link.exe', 'evani-link-updater.exe', 'evani-link-firewall.exe', 'evani-link-camera-setup.exe', 'evani-link-microphone-setup.exe', 'evani-link-jobhost.exe', 'uninstall.exe') {
   Check "file $f" (Test-Path -LiteralPath (Join-Path $InstallDir $f))
 }
 Check 'Run entry starts the agent at sign-in' ($runValue -eq "`"$agentExe`" --autostart") "($runValue)"

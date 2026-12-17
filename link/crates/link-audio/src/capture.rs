@@ -26,13 +26,15 @@ use crate::proto::{FRAME_SAMPLES, SAMPLE_RATE};
 pub enum MicSource {
     /// This computer's default microphone.
     Microphone,
+    /// A specific physical input. Never substitute another if disconnected.
+    Selected(String),
     /// A sine tone made here (tests): no microphone is ever opened.
     TestTone { hz: u32 },
 }
 
 impl MicSource {
     pub fn is_microphone(&self) -> bool {
-        matches!(self, MicSource::Microphone)
+        !matches!(self, MicSource::TestTone { .. })
     }
 }
 
@@ -105,12 +107,67 @@ fn unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Names and stable endpoint IDs stay on this computer. Enumeration never
+/// opens an input or changes the system default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub id: String,
+    pub name: String,
+    pub system_default: bool,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub fn inputs() -> Result<Vec<Input>, String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    let default = host.default_input_device().and_then(|d| d.id().ok());
+    let mut list: Vec<_> = host
+        .input_devices()
+        .map_err(|e| e.to_string())?
+        .filter(physical_input)
+        .filter_map(|d| {
+            let uid = d.id().ok()?;
+            Some(Input {
+                name: d.description().ok()?.name().to_string(),
+                system_default: default.as_ref() == Some(&uid),
+                id: uid.to_string(),
+            })
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        b.system_default
+            .cmp(&a.system_default)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    Ok(list)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn inputs() -> Result<Vec<Input>, String> {
+    Ok(Vec::new())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn selected_device(id: Option<&str>) -> Option<cpal::Device> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    match id {
+        None => host.default_input_device(),
+        Some(id) => host
+            .input_devices()
+            .ok()?
+            .find(|d| d.id().is_ok_and(|uid| uid.to_string() == id) && physical_input(d)),
+    }
+}
+
 /// Whether `source` can be lent at all: the test tone always; the microphone when this computer
 /// has a default one. Only the device list is read (on a thread of its own): nothing is opened,
 /// and Windows' microphone light stays off.
 pub fn has_microphone(source: &MicSource) -> bool {
     match source {
         MicSource::TestTone { .. } => true,
+        MicSource::Selected(id) => inputs().is_ok_and(|list| list.iter().any(|d| &d.id == id)),
         MicSource::Microphone => std::thread::Builder::new()
             .name("evani-mic-look".into())
             .spawn(default_input_present)
@@ -184,7 +241,8 @@ pub fn start(source: &MicSource, tx: mpsc::Sender<Captured>) -> Result<Capture, 
                 device: format!("Test tone ({hz} Hz)"),
             })
         }
-        MicSource::Microphone => open_microphone(tx, stop),
+        MicSource::Microphone => open_microphone(tx, stop, None),
+        MicSource::Selected(id) => open_microphone(tx, stop, Some(id.clone())),
     }
 }
 
@@ -316,6 +374,7 @@ fn plain(e: &cpal::Error) -> CaptureError {
 fn open_microphone(
     tx: mpsc::Sender<Captured>,
     stop: Arc<AtomicBool>,
+    selected: Option<String>,
 ) -> Result<Capture, CaptureError> {
     // A remote request cannot make a privacy dialog appear on the lending Mac.
     #[cfg(target_os = "macos")]
@@ -328,7 +387,7 @@ fn open_microphone(
     let s = stop.clone();
     std::thread::Builder::new()
         .name("evani-mic".into())
-        .spawn(move || mic_thread(tx, s, ready_tx))
+        .spawn(move || mic_thread(tx, s, ready_tx, selected))
         .map_err(|e| CaptureError::Failed(format!("The microphone didn't start ({e}).")))?;
     match ready_rx.recv_timeout(Duration::from_secs(10)) {
         Ok(Ok(device)) => Ok(Capture { stop, device }),
@@ -350,11 +409,16 @@ fn mic_thread(
     tx: mpsc::Sender<Captured>,
     stop: Arc<AtomicBool>,
     ready: std::sync::mpsc::SyncSender<Result<String, CaptureError>>,
+    selected: Option<String>,
 ) {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    let host = cpal::default_host();
-    let Some(device) = host.default_input_device() else {
-        let _ = ready.send(Err(CaptureError::Failed(NO_MIC_TEXT.into())));
+    use cpal::traits::{DeviceTrait, StreamTrait};
+    let Some(device) = selected_device(selected.as_deref()) else {
+        let message = if selected.is_some() {
+            "The selected microphone is disconnected. Reconnect it or choose another microphone."
+        } else {
+            NO_MIC_TEXT
+        };
+        let _ = ready.send(Err(CaptureError::Failed(message.into())));
         return;
     };
     if !physical_input(&device) {
@@ -450,6 +514,7 @@ where
 fn open_microphone(
     _tx: mpsc::Sender<Captured>,
     _stop: Arc<AtomicBool>,
+    _selected: Option<String>,
 ) -> Result<Capture, CaptureError> {
     Err(CaptureError::Failed(NO_MIC_TEXT.into()))
 }
@@ -459,6 +524,7 @@ mod tests {
     #[test]
     fn rejects_known_loopback_inputs_without_opening_a_device() {
         for name in [
+            "Evani.Link Microphone",
             "BlackHole 2ch",
             "CABLE Output (VB-Audio Virtual Cable)",
             "STEREO MIX",

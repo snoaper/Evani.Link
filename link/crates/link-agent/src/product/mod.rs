@@ -18,6 +18,7 @@ pub use crate::modules::project_sync::app_store;
 pub mod convert;
 pub mod env;
 pub use crate::modules::camera_mic::mic;
+use crate::modules::camera_mic::routing;
 pub use crate::modules::input::agent as input;
 pub mod peerlink;
 pub mod peripherals;
@@ -415,6 +416,7 @@ pub struct Product {
     pub(crate) mic_seen: mic::SeenMics,
     /// The other PCs' microphones listened to here (one feed each, any number of readers).
     pub(crate) mic_feeds: mic::Feeds,
+    pub(crate) mic_route: routing::Routing,
     /// "Allow peripherals" for each paired PC (remembered), and the per-device stops.
     pub(crate) peripherals: peripherals::Peripherals,
     /// Shared keyboard and mouse, and Paste from (`link-input`; off at first).
@@ -742,6 +744,7 @@ impl Product {
             mic: mic_share.clone(),
             mic_seen: mic::SeenMics::default(),
             mic_feeds: mic::Feeds::default(),
+            mic_route: routing::Routing::open(&dir, &mic_share),
             peripherals: peripherals::Peripherals::open(&dir),
             input: link_input::InputService::new(
                 link_input::InputConfig::new(&device_name),
@@ -771,6 +774,7 @@ impl Product {
         product.modules.start();
         product.modules.install();
         // Who each device is lent to, from the remembered switch, before any link.
+        product.start_mic_route();
         product.start_peripherals();
         product.start_screen();
         product.start_camera();

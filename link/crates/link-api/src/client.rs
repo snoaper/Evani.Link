@@ -721,6 +721,17 @@ impl Client {
         .await
     }
 
+    pub async fn mic_setup(&self) -> Result<crate::mic::MicSetup, ClientError> {
+        self.call("GET", "/v1/mic/setup", None).await
+    }
+
+    pub async fn configure_mic(
+        &self,
+        req: &crate::mic::ConfigureMic,
+    ) -> Result<crate::mic::MicSetup, ClientError> {
+        self.call("PUT", "/v1/mic/setup", Some(req)).await
+    }
+
     pub async fn audio_outputs(&self) -> Result<Vec<crate::mic::AudioOutput>, ClientError> {
         self.call("GET", "/v1/mic/outputs", None).await
     }

@@ -159,6 +159,11 @@ pub trait Core: Send + Sync + 'static {
         &self,
         req: crate::mic::MicRequest,
     ) -> impl Future<Output = ApiResult<crate::mic::MicState>> + Send;
+    fn mic_setup(&self) -> impl Future<Output = ApiResult<crate::mic::MicSetup>> + Send;
+    fn configure_mic(
+        &self,
+        req: crate::mic::ConfigureMic,
+    ) -> impl Future<Output = ApiResult<crate::mic::MicSetup>> + Send;
     fn audio_outputs(&self)
     -> impl Future<Output = ApiResult<Vec<crate::mic::AudioOutput>>> + Send;
     /// Plays through the named output only while the response stays open.

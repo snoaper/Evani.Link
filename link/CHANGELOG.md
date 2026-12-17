@@ -4,6 +4,13 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Evani.Link Microphone, app build 0.7.6 — 18 December 2026
+
+- Choose a physical microphone after turning on the sharing switch. Cancel before granting access. A disconnected device stays selected and never falls back to another mic.
+- Use one mic on both computers or follow the mouse. Evani.Link remembers the paired source, opens it when a call app asks and releases it after use. Follow mouse gates sound at the source. It needs the virtual mic selected on both sides.
+- The Apple silicon app contains the native microphone and its one-time installer. The Windows source includes a capture driver and an installer that accepts a Microsoft-signed package at build time. An unsigned Windows preview can still share a mic and preview a remote mic.
+- Temporary previews and persistent calls are separate. No third-party microphone download is required. The protocol and Codex plugin remain at 0.7.0.
+
 ## Mac permission recovery, app build 0.7.5 — 17 December 2026
 
 - Home opens even when macOS has lost keyboard and mouse access. Repair the old approval on Home or in Keyboard & mouse without relying on a browser confirmation dialog.

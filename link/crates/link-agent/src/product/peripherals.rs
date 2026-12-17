@@ -475,13 +475,17 @@ impl Product {
         let screen_on = self.peripherals.share_screen.load(Ordering::SeqCst) || any_on;
         let camera_on = self.any_media_allowed(api::MediaDevice::Camera)
             && !self.peripherals.camera_stopped.load(Ordering::SeqCst);
-        let mic_on = self.any_media_allowed(api::MediaDevice::Mic)
+        let mic_on = !self.paused.load(Ordering::SeqCst)
+            && self.any_media_allowed(api::MediaDevice::Mic)
             && !self.peripherals.mic_stopped.load(Ordering::SeqCst);
         let changed = (
             self.screen.set_sharing(screen_on),
             self.camera.set_sharing(camera_on),
             self.mic.set_sharing(mic_on),
         );
+        if changed.2 {
+            self.mic_route.refresh();
+        }
         self.end_unlent();
         changed
     }
@@ -516,7 +520,7 @@ impl Product {
 
     /// Tells every linked PC what is lent to it now (screen, camera and microphone; each hears
     /// its own answer).
-    fn announce_lending(self: &Arc<Self>) {
+    pub(crate) fn announce_lending(self: &Arc<Self>) {
         let peers = self.node.peers();
         let direct: Vec<EndpointId> = peers
             .iter()
@@ -567,10 +571,14 @@ impl Product {
 
     /// This PC has a microphone (or the test tone), looked at every half minute at most (off the
     /// async threads' work).
+    pub(crate) fn invalidate_mic_check(&self) {
+        self.peripherals.mic_look.invalidate();
+    }
+
     fn mic_supported(&self) -> bool {
         self.peripherals
             .mic_look
-            .get(|| link_audio::has_microphone(self.mic.source()))
+            .get(|| link_audio::has_microphone(&self.mic.source()))
     }
 
     fn peripherals_state(&self) -> api::PeripheralsState {

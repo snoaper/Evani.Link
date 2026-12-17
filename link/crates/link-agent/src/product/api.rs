@@ -998,6 +998,12 @@ impl Core for ProductCore {
     async fn set_paused(&self, req: api::PauseRequest) -> ApiResult<api::PauseState> {
         let p = self.p();
         p.paused.store(req.paused, Ordering::SeqCst);
+        p.mic_route.refresh();
+        if p.apply_peripherals().2 {
+            self.0.announce_lending();
+            p.publish_mic();
+            p.publish_peripherals(false);
+        }
         if req.paused {
             p.input.revoke_codex();
         }
@@ -1456,6 +1462,14 @@ impl Core for ProductCore {
 
     async fn set_mic(&self, req: api::MicRequest) -> ApiResult<api::MicState> {
         self.0.api_set_mic(req.sharing)
+    }
+
+    async fn mic_setup(&self) -> ApiResult<api::mic::MicSetup> {
+        self.0.api_mic_setup().await
+    }
+
+    async fn configure_mic(&self, req: api::mic::ConfigureMic) -> ApiResult<api::mic::MicSetup> {
+        self.0.api_configure_mic(req).await
     }
 
     async fn audio_outputs(&self) -> ApiResult<Vec<api::mic::AudioOutput>> {

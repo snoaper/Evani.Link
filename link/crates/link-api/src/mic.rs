@@ -7,8 +7,8 @@
 //!   PC, to listen to inside Evani.App (`GET /v1/mic/sources/{id}/stream`).
 //!
 //! The sound is 48 kHz mono, signed 16-bit little-endian, in 20 ms records, on the screen
-//! stream's record framing. Other apps (Teams, Zoom) don't see it as a microphone: that needs a
-//! virtual microphone driver, which reads this stream. Home network only; nothing is recorded.
+//! stream's record framing. Call apps can select Evani.Link Microphone after setup.
+//! The audio stays on the home network. Link never records it.
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +26,58 @@ pub const AUDIO_HEADER_LEN: usize = 26;
 
 /// Flags bit 0: sound was lost or dropped just before this record.
 pub const AUDIO_FLAG_GAP: u8 = 1;
+
+/// Local choices for call apps. Hardware IDs are never published to peers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhysicalMic {
+    pub id: String,
+    pub name: String,
+    pub system_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MicPreferences {
+    /// None preserves the physical system input for grants made by older builds.
+    #[serde(default)]
+    pub input: Option<String>,
+    /// Gate outgoing sound at its source, before it crosses the network.
+    pub follow: bool,
+    /// Also feed the chosen physical mic to local call apps on demand. Only
+    /// set after an explicit choice on a computer with the native input.
+    #[serde(default)]
+    pub local: bool,
+    /// Where the mouse is plugged in. None means this computer.
+    #[serde(default)]
+    pub mouse: Option<crate::DeviceId>,
+    /// Paired computer used by this machine's Evani.Link Microphone.
+    #[serde(default)]
+    pub receive: Option<crate::DeviceId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MicSetup {
+    pub inputs: Vec<PhysicalMic>,
+    pub preferences: MicPreferences,
+    pub installed: bool,
+    pub can_install: bool,
+    pub live: bool,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ConfigureMic {
+    /// Doesn't grant any peer permission to listen.
+    Choose {
+        input: String,
+        follow: bool,
+        mouse: Option<crate::DeviceId>,
+    },
+    /// Use one paired computer for calls here, or stop when source is null.
+    Receive { source: Option<crate::DeviceId> },
+}
 
 /// A local audio output. IDs are local to the receiver and never advertised to peers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

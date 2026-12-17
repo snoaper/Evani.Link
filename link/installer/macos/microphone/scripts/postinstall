@@ -1,0 +1,8 @@
+#!/bin/sh
+# The owner opted into the audio reload shown in Home and Installer.
+# Reload only on the current system, never while preparing another volume.
+if [ "$3" = "/" ]; then
+    /usr/bin/killall -TERM -u _coreaudiod coreaudiod || \
+        echo "macOS will load Evani.Link Microphone at the next restart."
+fi
+exit 0

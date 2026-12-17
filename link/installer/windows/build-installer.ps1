@@ -8,7 +8,7 @@
 # introductions only (D14). NSIS 3 comes from Tauri's tools folder or the
 # NSIS_HOME environment variable; nothing is downloaded.
 param(
-  [string]$Version = '0.7.4',
+  [string]$Version = '0.7.6',
   [string]$Out = '',
   [switch]$NoBuild,
   # Parallel compile jobs (the shared PC: 2 when it is busy).
@@ -35,7 +35,7 @@ if (-not $NoBuild) {
   Push-Location $link
   try {
     $cargoArgs = @('build', '--locked', '--release', '-j', "$Jobs",
-      '-p', 'link-agent', '-p', 'link-cli', '-p', 'link-tray', '-p', 'link-updater', '-p', 'link-jobs', '-p', 'link-vcam',
+      '-p', 'link-audio', '-p', 'link-agent', '-p', 'link-cli', '-p', 'link-tray', '-p', 'link-updater', '-p', 'link-jobs', '-p', 'link-vcam',
       '--features', 'link-agent/preview')
     & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
@@ -48,7 +48,7 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path 
 $bin = Join-Path $target 'release'
 $stage = Join-Path $link ('dist\stage\' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'licences') | Out-Null
-foreach ($exe in 'evani-link-agent', 'evani-link-tray', 'evani-link', 'evani-link-updater', 'evani-link-firewall', 'evani-link-camera-setup', 'evani-link-jobhost') {
+foreach ($exe in 'evani-link-agent', 'evani-link-tray', 'evani-link', 'evani-link-updater', 'evani-link-firewall', 'evani-link-camera-setup', 'evani-link-microphone-setup', 'evani-link-jobhost') {
   Copy-Item (Join-Path $bin "$exe.exe") $stage
 }
 Copy-Item (Join-Path $link 'crates\link-tray\icons\icon.ico') $stage

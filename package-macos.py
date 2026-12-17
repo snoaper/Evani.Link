@@ -16,7 +16,7 @@ LINK = ROOT / "link"
 MAC = LINK / "installer/macos"
 PROGRAMS = ("evani-link", "evani-link-agent", "evani-link-tray",
             "evani-link-codex", "evani-link-jobhost")
-MAC_BUILD = "0.7.5"
+MAC_BUILD = "0.7.6"
 
 
 def install_plugin(resources):
@@ -122,6 +122,13 @@ def package(args):
     resources.mkdir()
     shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE")
     version = install_plugin(resources)
+    mic = "Evani.Link Microphone.pkg"
+    if args.rcodesign:
+        # Cross packagers must supply the same component built by the Mac SDK.
+        shutil.copyfile(args.bin / mic, resources / mic)
+    else:
+        subprocess.run(["/bin/bash", str(MAC / "microphone/build.sh"),
+                        str(resources / mic)], check=True)
     info = plistlib.loads((MAC / "Info.plist.part").read_bytes())
     # Keep the existing 0.7.0 peer version. macOS distinguishes the revised app by build.
     info.update(CFBundleShortVersionString=version, CFBundleVersion=MAC_BUILD)

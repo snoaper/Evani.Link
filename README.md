@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.5 on Mac** and **0.7.4 on Windows** put the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.4 or newer on **both** computers for the new controls. Published releases may lag this source branch.
+Build **0.7.6 on Mac and Windows** puts the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.6 or newer on **both** computers for the new controls. Published releases may lag this source branch.
 
 ## Set up the computers
 
@@ -21,22 +21,31 @@ Choose **Arrange displays** and put the screens where they sit on your desk. Pus
 
 On Mac, Home stays available if keyboard access is missing. If the switch already looks on after an update, choose **Replace old approval… → Reset Evani.Link and open Settings**. This clears only Evani.Link’s old Accessibility entry. Enable Evani.Link again in macOS. If missing, choose **+** and add it from Applications. Link checks the listener automatically. Approve access in macOS. A Windows firewall warning describes new inbound connections. **More → Computers** shows connection details. Keep untrusted networks public.
 
-## Share a camera or microphone
+## One microphone for two computers
 
-Both devices require a paired computer on a direct local network. Grant just the needed device under **Share from**. On a Mac the first grant may request camera or microphone access. A grant is saved for that computer. Capture starts on demand. A visible notice identifies the user of each active device. **Stop sharing** revokes that device for that computer.
+Use a paired computer on the same local network. No Codex or screen sharing permission is needed.
 
-On the other computer choose **Use from**, then **Open camera** for live video or **Choose output** and **Start** to listen. Use headphones to prevent feedback. Closing the preview stops video. Closing Home stops both local receivers. A camera open separately in a call app must be closed there. No screen share, Codex grant or plugin is needed for physical sharing.
+1. On the computer with the mic, open **Share from**, turn on **Microphone**, choose the physical input and press **Share microphone**. **Both computers** is the default. Use that mic in your apps here as usual.
+2. On the other computer, open **Use from**, select the source computer and turn on **Microphone**. If prompted, use **Set up microphone** inside Link, finish the system approval and choose **Check again**. On a Mac, finish any calls first because setup reloads audio.
+3. Choose **Evani.Link Microphone** in the receiving call app. The choice stays on across calls and Link restarts. The hardware closes when the last listener leaves. **Listen** is a separate temporary preview through an output you pick.
 
-### Use in a call
+**Follow mouse** is optional. Set up Evani.Link Microphone on both computers and use that input in both call apps. In **Share from → Microphone → Change**, choose **Follow mouse** and tell Link where the physical mouse is connected. The idle pointer belongs to that computer. Sound follows Link keyboard and mouse handoffs. Apps that open the hardware mic directly still hear it.
 
-Open **Use in Zoom, Discord or other apps** on the receiving computer. When Link detects one matching virtual cable it offers **Send to** that named output. Otherwise use the output picker. Setup links open the providers’ websites only when clicked.
+**Stop sharing** revokes the named computer’s permission. The receiver’s switch stops using that mic in local apps. If you unplug a selected mic or disconnect the selected computer, Link waits for it. It never substitutes another input or plays the call on speakers.
 
-| Receiver | Camera in the call app | Microphone in the call app |
+### Availability in this preview
+
+| Feature | Mac | Windows |
 | --- | --- | --- |
-| Windows 11 | Choose **Set up camera** once and approve the Windows administrator request. Close the preview. If several cameras are available, choose **Use for calls** for the intended computer. Select its named camera in your call app. | With [VB-CABLE](https://vb-audio.com/Cable/) installed, choose **CABLE Input** in Link and **CABLE Output** as the microphone. |
-| Mac | In [OBS](https://obsproject.com/kb/virtual-camera-guide) capture only the **Evani.Link Camera** window, start Virtual Camera and choose **OBS Virtual Camera** in the call app. | With [BlackHole 2ch](https://existential.audio/blackhole/) installed, choose **BlackHole 2ch** in Link and as the microphone in the call app. |
+| Share a physical mic or camera, listen and preview | Yes | Yes |
+| Evani.Link Microphone for call apps | Included for Apple silicon | Requires a Microsoft-signed Evani.Link driver. Source builds without the signed package show this limit in Home. |
+| Evani.Link camera for call apps | Preview in Link | Windows 11 includes **Set up camera**. Choose **Use for calls** and select the named camera in your app. |
 
-The OBS option also works as an alternative on Windows. The direct Windows camera component requires Windows 11. OBS and virtual audio cables are separate installations. macOS may require approval for [OBS Virtual Camera](https://obsproject.com/kb/virtual-camera-troubleshooting). Keep a physical mic selected as your system input and headphones as your call output. Link uses the default physical microphone and a physical camera. It does not record media.
+The computer with the mic can use its own hardware directly with **Both computers**. For example, a Windows mic can supply Windows apps and a Mac with Evani.Link Microphone installed, even when the Windows build lacks a virtual mic. **Follow mouse** requires the call input on both computers.
+
+## Share a camera
+
+Choose the paired computer under **Share from** and turn on **Camera**. On the receiver, choose **Use from → Open camera**. For call apps, open **Use in Zoom, Discord or other apps**. Closing Home stops previews. A call app using the camera separately must close it there. Link saves no media.
 
 ## Optional Codex control
 

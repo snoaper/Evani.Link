@@ -1243,7 +1243,18 @@ Body `{"peers": [{"id": "a1a1...a1", "allowed": true}]}` (1 to 64 PCs, each once
 
 ## 12. Microphone sharing (0.6.4): the contract for Evani.App
 
-A paired computer on the home network can listen to the physical microphone from another Mac or Windows PC. The sender opens the default physical input only while a listener is present. The receiver can use a specific output such as headphones or a separately installed virtual audio cable for calls. Link records no media. Readers get 48 kHz mono PCM. A virtual cable should never be the default physical input.
+A paired computer on the home network can use a physical microphone on another Mac or Windows PC. Hardware opens while a listener is present. The receiver can use Evani.Link Microphone in call apps or explicitly preview sound in headphones. Readers get 48 kHz mono PCM. Link saves no media.
+
+### `GET /v1/mic/setup`
+
+The full local token can list physical `inputs` (each with `id`, `name`, `system_default`), `preferences`, driver availability (`installed`), bundled setup availability (`can_install`), active call delivery (`live`) and a short `text` status. Enumeration never opens the mic. Hardware IDs stay local. The system default is used only for older grants that have no saved input. Unplugging a selected mic cannot substitute the system default.
+
+### `PUT /v1/mic/setup`
+
+This route requires the full local token. The result has the shape above.
+
+- `{"action":"choose","input":"<local hardware ID>","follow":false,"mouse":null}` saves one physical microphone for the computers allowed to listen. The separate per-computer permission still applies. The agent sets `preferences.local` when the selected physical mic can also feed this computer’s native input on demand. A selected remote input takes priority. Stopping that route leaves the input silent until a new explicit choice. With `follow` enabled, choose a paired ID for `mouse` if the mouse is plugged into that computer. Null means this computer. The owner sends silent frames to the inactive side. Select **Evani.Link Microphone** in both apps for that mode. Direct hardware capture in another app is outside Link’s control.
+- `{"action":"receive","source":"<paired computer ID>"}` uses that computer for call apps on this computer when it offers a mic on the local network. The route survives restarts, waits for an application to open Evani.Link Microphone, and reconnects only to the same paired source. `{"action":"receive","source":null}` stops the call route. Pair removal clears that source. An unavailable driver or missing permission never sends sound to speakers.
 
 ### `GET /v1/mic`
 
@@ -1265,7 +1276,7 @@ The full local token can list the receiver’s audio outputs. Each entry has an 
 
 ### `POST /v1/mic/sources/{id}/listen`
 
-Send `{"output":"<local output ID>"}` to play a shared microphone on that output, including an installed virtual audio cable. Uses the same permission gate and stream as the raw microphone route. Only framed JSON status records return to the window. Closing the response stops playback. A missing output is an error and never redirects audio to another device.
+Send `{"output":"<local output ID>"}` to play a shared microphone on that output for a temporary preview. Uses the same permission gate and stream as the raw microphone route. Only framed JSON status records return to the window. Closing the response stops playback. A missing output is an error and never redirects audio to another device.
 
 ### `GET /v1/mic/sources/{id}/stream`
 

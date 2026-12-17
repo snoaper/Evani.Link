@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.5     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.6     •     Apple silicon     •     macOS 14+
 
 Updating an existing Mac installation
 
@@ -26,7 +26,7 @@ Updating an existing Mac installation
 
 New installation or a second Mac
 
-1. Move Evani.Link.app to Applications and open it there. Use build 0.7.4 or newer
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.6 or newer
    on both computers for the new controls. A plugin is optional.
 2. Connect to the same local network. Choose Add computer on both.
    Start on one computer and join from the other. Check the names and
@@ -48,24 +48,26 @@ Keyboard and mouse
 
 Microphone and camera
 
-1. Under Share from, enable only the device you need for that computer.
-   Approve macOS access in the system dialog. The choice is remembered.
-   Capture starts when the other computer opens that device.
-2. On the receiver, choose Use from → Open camera or Choose output.
-   For sound, select headphones and press Start. For calls, open Use in
-   Zoom, Discord or other apps. Keep a physical mic as the system input.
-3. On a receiving Mac, send sound to BlackHole 2ch and choose it as the
-   call microphone. Capture only the Evani.Link Camera window in OBS,
-   start Virtual Camera, then select OBS Virtual Camera in the call app.
-   These tools are separate installations. See existential.audio/blackhole/
-   and obsproject.com/kb/virtual-camera-guide.
-4. On a receiving Windows 11 PC, Set up camera adds a named camera after
-   administrator approval. Close the preview before selecting it in calls.
-   For a mic with VB-CABLE installed, send to CABLE Input and choose
-   CABLE Output in the call. See vb-audio.com/Cable/.
-5. Stop sharing in the capture notice revokes the named computer's
-   permission for that device. Close the preview or stop listening to
-   end a receive session. Link does not save audio or video.
+1. On the computer with the mic, turn on Microphone under Share from.
+   Select your physical mic and press Share microphone. Both computers
+   keeps calls connected as you move the pointer between screens.
+2. On the receiver, turn on Microphone under Use from. On a Mac, choose
+   Set up microphone and approve the built-in installer if prompted.
+   Finish calls first. Setup briefly reloads audio. Choose Check again.
+   If the input is still missing, restart your Mac when convenient.
+3. In the receiving call app choose Evani.Link Microphone. On the sending
+   computer you can use the physical mic as usual. Link remembers your
+   selected computer and reconnects only to it. Listen is a temporary
+   headphone preview. Your speakers and system mic stay unchanged.
+4. For Follow mouse, select Evani.Link Microphone in both call apps.
+   Choose Change beside the shared mic and select the computer with
+   the physical mouse. Apps using the hardware directly stay live.
+5. On Windows, the call input requires a build that includes the signed
+   Evani.Link driver. A Windows mic can still supply Mac call apps.
+6. Turn on Camera separately. On the receiver, choose Open camera.
+   The Windows 11 receiver can also set up a camera for calls.
+7. Turn off Microphone under Use from to end a call route. Stop sharing
+   revokes permission for that computer. Link saves no audio or video.
 
 Use More for Screens, Codex, Jobs and Settings. For attended Codex control,
 allow the controller under Use from → Keyboard & mouse, share the screen,

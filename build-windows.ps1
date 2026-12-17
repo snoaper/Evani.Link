@@ -7,7 +7,7 @@ if ($env:OS -ne 'Windows_NT') { throw 'Run this script on Windows x64 with MSVC 
 $root = $PSScriptRoot
 $link = Join-Path $root 'link'
 if (!$Destination) {
-    $Destination = Join-Path $root ('dist\Evani-Link-0.7.4-Windows-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $Destination = Join-Path $root ('dist\Evani-Link-0.7.6-Windows-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if ((Test-Path -LiteralPath $Destination) -or (Test-Path -LiteralPath "$Destination.zip")) {
@@ -28,7 +28,7 @@ try {
     $env:EVANI_BRIDGE_TEST_EXE = Join-Path $bin 'evani-link-codex.exe'
     if ($LongMediaTest) { $env:EVANI_LINK_LONG_MEDIA_TEST = '1' }
     $build = @('build','--locked','--release','-p','link-agent','-p','link-codex','-p','link-cli',
-        '-p','link-tray','-p','link-updater','-p','link-jobs','-p','link-vcam','--features','link-agent/preview')
+        '-p','link-tray','-p','link-audio','-p','link-updater','-p','link-jobs','-p','link-vcam','--features','link-agent/preview')
     Invoke-LinkCargo @build
     Invoke-LinkCargo test --locked --release -p link-api --lib --test m4
     Invoke-LinkCargo test --locked --release -p link-audio -p link-input --lib --test loopback
@@ -63,7 +63,7 @@ $zip = "$Destination.zip"
 $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
 try {
     $files = $archive.Entries | ForEach-Object { $_.FullName.Replace('\','/') }
-    foreach ($required in @('.agents/plugins/marketplace.json','plugins/evani-link/bin/evani-link-camera-setup.exe','Launch Evani Link.cmd')) {
+    foreach ($required in @('.agents/plugins/marketplace.json','plugins/evani-link/bin/evani-link-camera-setup.exe','plugins/evani-link/bin/evani-link-microphone-setup.exe','Launch Evani Link.cmd')) {
         if ($files -notcontains $required) { throw "The ZIP is missing $required." }
     }
 } finally { $archive.Dispose() }

@@ -18,6 +18,8 @@ function fixture(local='macos', remote='windows') {
   const per = {peers:[{...peer,media:{camera:false,mic:false},devices:{}}],supports:{camera:true,mic:true}}
   const state = {status, peers:[peer],screen:'home'}
   const rows = {mic:{sharing:false,sources:[peer]}, camera:{sharing:false,sources:[peer],setup:local==='windows'?'not_set_up':'unsupported'}, peripherals:per}
+  rows.micSetup={inputs:[{id:'usb',name:'USB <script>',system_default:true},{id:'line',name:'Desk mic'}],
+    preferences:{input:null,follow:false,mouse:null,receive:null},installed:false,live:false,text:''}
   const actions = {}
   const node = {contains:()=>false,querySelectorAll:()=>[]}
   const received = {}
@@ -38,6 +40,11 @@ function fixture(local='macos', remote='windows') {
         return rows.camera
       }
       if(path==='/v1/input')return input
+      if(path==='/v1/mic/setup'){
+        if(body?.action==='choose')Object.assign(rows.micSetup.preferences,{input:body.input,follow:body.follow,mouse:body.mouse})
+        if(body?.action==='receive')rows.micSetup.preferences.receive=body.source
+        return rows.micSetup
+      }
       if(path==='/v1/mic/outputs')return [{id:'headset',name:'Headphones'}]
       return rows[path.slice(4)]
     },
@@ -65,9 +72,9 @@ for (const local of ['windows','macos']) for (const remote of ['windows','macos'
     assert.match(html,/Connected/)
     await f.click('receive')
     assert.match(f.view(),/Open camera/)
-    assert.match(f.view(),/Choose output/)
+    assert.match(f.view(),/Listen/)
     await f.click('calls')
-    assert.match(f.view(),local==='macos'?/BlackHole/:/VB-CABLE/)
+    assert.match(f.view(),/Evani.Link Microphone/)
     assert.equal(f.view().includes('data-home="setup-camera"'),local==='windows')
     assert.deepEqual(f.calls(),[])
   })
@@ -77,6 +84,9 @@ test('camera, mic, sending keys, receiving control and clipboard make separate r
   const f=fixture()
   f.view()
   await f.click(null,'mic')
+  assert.deepEqual(f.calls(),[])
+  f.model.micDraft.input='usb'
+  await f.click('save-mic')
   assert.deepEqual(f.per.peers[0].media,{mic:true,camera:false})
   await f.click(null,'camera')
   await f.click(null,'mic',true)
@@ -87,6 +97,7 @@ test('camera, mic, sending keys, receiving control and clipboard make separate r
   await f.click(null,'control',true)
   const id=f.peer.id
   assert.deepEqual(f.calls(),[
+    ['/v1/mic/setup',{action:'choose',input:'usb',follow:false,mouse:null}],
     ['/v1/peripherals/media',{id,device:'mic',allowed:true}],
     ['/v1/peripherals/media',{id,device:'camera',allowed:true}],
     ['/v1/peripherals/media',{id,device:'mic',allowed:false}],
@@ -277,32 +288,80 @@ test('capture notice has separate Stop buttons, resists stale state and never re
   ])
 })
 
-for (const [platform,cable] of [['windows','CABLE Input (VB-Audio Virtual Cable)'],['macos','BlackHole 2ch']]) {
-  test(platform+' offers one explicit call route, never default speakers or a duplicate cable',async()=>{
+for (const platform of ['macos','windows']) {
+  test(platform+' microphone waits for a physical choice and Cancel never grants',async()=>{
     const f=fixture(platform,platform)
-    const original=f.ctx.api
-    const outputs=[{id:'built-in',name:'Internal Speakers'},{id:'line',name:cable}]
-    f.ctx.api=async (method,path,body)=>path==='/v1/mic/outputs'?outputs:original(method,path,body)
+    f.view()
+    await f.click(null,'mic')
+    assert.match(f.view(),/Which microphone/)
+    assert.match(f.view(),/data-home="save-mic" disabled/)
+    assert.doesNotMatch(f.view(),/<script>/)
+    await f.click('save-mic')
+    await f.click('dismiss-mic')
+    assert.deepEqual(f.calls(),[])
+    await f.click(null,'mic')
+    f.model.micDraft.input='usb'
+    await f.click('follow-mic')
+    assert.match(f.view(),/Mouse connected to/)
+    assert.match(f.view(),/data-home="setup-mic"/)
+    await f.click('setup-mic')
+    assert.deepEqual(f.calls(),[['setup_microphone',null]])
+    f.model.micSetup.installed=true
+    f.model.micDraft.mouse=f.peer.id
+    await f.click('save-mic')
+    assert.deepEqual(f.calls().slice(1),[
+      ['/v1/mic/setup',{action:'choose',input:'usb',follow:true,mouse:f.peer.id}],
+      ['/v1/peripherals/media',{id:f.peer.id,device:'mic',allowed:true}]
+    ])
+    await f.click('choose-mic')
+    assert.equal(f.model.micDraft.input,'usb')
+    await f.click('both-mic')
+    await f.click('save-mic')
+    assert.deepEqual(f.calls().at(-1),['/v1/mic/setup',{action:'choose',input:'usb',follow:false,mouse:null}])
+  })
+
+  test(platform+' app switch uses only the saved peer, survives disconnect and never opens playback',async()=>{
+    const f=fixture(platform,platform)
     f.view()
     await f.click('receive')
-    await f.click('calls')
-    assert.match(f.view(),/data-home="call-mic"/)
+    await f.click(null,'use-mic')
+    assert.match(f.view(),/Set up microphone/)
     assert.deepEqual(f.calls(),[])
-    outputs.push({id:'line-2',name:cable})
-    assert.doesNotMatch(f.view(),/data-home="call-mic"/)
-    await f.click('call-mic')
+    f.model.micSetup.installed=true
+    await f.click('check-mic')
+    assert.match(f.view(),/Use mic from/)
     assert.deepEqual(f.calls(),[])
-    outputs.pop()
-    await f.click('call-mic')
-    assert.deepEqual(f.calls(),[['start_media',{kind:'mic',id:f.peer.id,output:'line'}]])
-    await f.click('stop-mic')
-    outputs.pop()
-    await f.click('calls')
-    assert.doesNotMatch(f.view(),/data-home="call-mic"/)
-    await f.click('call-mic')
-    assert.equal(f.calls().length,2)
+    await f.click('enable-mic')
+    f.model.mic.sources=[]
+    assert.match(f.view(),/aria-checked="true" data-toggle="use-mic"/)
+    await f.click(null,'use-mic',true)
+    assert.deepEqual(f.calls(),[
+      ['/v1/mic/setup',{action:'receive',source:f.peer.id}],
+      ['/v1/mic/setup',{action:'receive',source:null}]
+    ])
   })
 }
+
+test('returning from installer and cancelling an in-flight choice never grants to a new peer',async()=>{
+  const f=fixture()
+  f.view()
+  await f.click(null,'mic')
+  f.model.micDraft.input='usb'
+  const original=f.ctx.api
+  let finish
+  f.ctx.api=(method,path,body)=>method==='PUT' && path==='/v1/mic/setup'?
+     new Promise(resolve=>{finish=()=>resolve(f.model.micSetup)}):original(method,path,body)
+  const wait=f.click('save-mic')
+  await f.click('dismiss-mic')
+  finish()
+  await wait
+  assert.deepEqual(f.calls(),[])
+  assert.equal(f.per.peers[0].media.mic,false)
+})
+
+test('app routing never falls back to speakers, downloads, or an external installer',()=>{
+  assert.doesNotMatch(home,/blackhole|vb-cable|https:\/\/|callCable|OBS Virtual/i)
+})
 
 test('cancelling an outstanding permission sends a denial and discards late UI success',async()=>{
   const f=fixture()
@@ -321,4 +380,25 @@ test('cancelling an outstanding permission sends a denial and discards late UI s
   await pending
   assert.equal(f.model.peripherals.peers[0].media.camera,false)
   assert.doesNotMatch(f.view(),/cancel-camera/)
+})
+
+test('Windows without the signed driver offers sharing and preview but never launches setup', async () => {
+  const f = fixture('windows', 'macos')
+  f.view()
+  f.model.micSetup.can_install = false
+  await f.click('receive')
+  await f.click(null, 'use-mic')
+  assert.match(f.view(), /Microsoft-signed/)
+  assert.match(f.view(), /Listen/)
+  assert.doesNotMatch(f.view(), /data-home="setup-mic"|https?:/)
+  await f.click('setup-mic')
+  await f.click('send')
+  await f.click(null, 'mic')
+  f.model.micDraft.input = 'usb'
+  await f.click('follow-mic')
+  assert.match(f.view(), /data-home="save-mic" disabled/)
+  assert.deepEqual(f.calls(), [])
+  await f.click('both-mic')
+  await f.click('save-mic')
+  assert.equal(f.per.peers[0].media.mic, true)
 })

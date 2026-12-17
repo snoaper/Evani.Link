@@ -546,6 +546,11 @@ async fn handle_inner<C: Core>(
             let r: crate::mic::MicRequest = parse_json(&headers, &body)?;
             ok(&core.set_mic(r).await?)
         }
+        RouteId::MicSetup => ok(&core.mic_setup().await?),
+        RouteId::ConfigureMic => {
+            let req = parse_json(&headers, &body)?;
+            ok(&core.configure_mic(req).await?)
+        }
         RouteId::AudioOutputs => ok(&core.audio_outputs().await?),
         RouteId::ListenMic => {
             let id = param(&p, DeviceId::parse)?;

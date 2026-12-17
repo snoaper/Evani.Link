@@ -4,6 +4,7 @@
 
 const home = {
   keychain: null, granting: {},
+  micSetup: null, micDraft: null, micVersion: 0, pickerVersion: 0,
   peer: null, direction: 'send', panel: null, pending: new Set(),
   camera: null, mic: null, peripherals: null, receiving: {}, outputs: null, output: '',
   versions: {}, receiverVersion: 0, error: '', loaded: false, lastView: null,
@@ -121,6 +122,7 @@ async function refreshHome() {
       }
     }).catch(() => {})
   }
+  refreshMicSetup().catch(() => {})
   const keys = ['input', 'clipboard', 'peripherals', 'mic', 'camera']
   await Promise.all(keys.map(async key => {
     const version = home.versions[key] = (home.versions[key] || 0) + 1
@@ -201,33 +203,33 @@ function shareRows(peer, name, input, mobile) {
   } else {
     rows += homeRow('clipboard', homeSwitch('clipboard', input?.sharing?.clipboard, 'Share clipboard with ' + name, unavailable && !input?.sharing?.clipboard))
   }
-  for (const kind of ['mic','camera']) {
-    const item = deviceNames[kind].toLowerCase()
-    const active = home.receiving[kind]
-    if (receive) {
-      const available = mediaAvailable(kind, peer.id)
-      const action = active === peer.id ? homeAction('stop-' + kind, 'Stop') :
-        active ? homeAction('stop-' + kind, 'Stop other') :
-        !available ? homeAction('help-' + kind, 'Set up') :
-        homeAction(kind, kind === 'mic' ? 'Choose output' : 'Open camera', home.pending.has(kind))
-      const note = active && active !== peer.id ? 'In use from another computer' :
-        active ? 'Connected' : available ? 'Available' : mobile ? 'Use the same local network' : 'Off on ' + name
-      rows += homeRow(kind, action, note)
-    } else {
-      const granted = home.peripherals?.peers?.find(p => p.id === peer.id)?.media?.[kind]
-      const old = typeof granted !== 'boolean'
-      const supported = home.peripherals?.supports?.[kind] !== false
-      const enabled = granted && home[kind]?.sharing !== false
-      const pending = home.granting[kind]
-      if (pending?.id === peer.id && !pending.cancelled) {
-        rows += homeRow(kind, homeAction('cancel-' + kind, 'Cancel'), 'Waiting for permission…')
-        continue
-      }
-      const note = old ? 'Update Evani.Link on this computer' :
-        enabled && home[kind]?.in_use_by?.id === peer.id ? 'In use' :
-        !supported ? 'Connect a physical ' + item : mobile ? 'Local network only' : ''
-      rows += homeRow(kind, homeSwitch(kind, enabled, 'Share ' + item + ' with ' + name, old || (!supported && !enabled)), note)
+  rows += micControls(peer, name, receive, mobile)
+  const kind = 'camera'
+  const item = deviceNames[kind].toLowerCase()
+  const active = home.receiving[kind]
+  if (receive) {
+    const available = mediaAvailable(kind, peer.id)
+    const action = active === peer.id ? homeAction('stop-' + kind, 'Stop') :
+      active ? homeAction('stop-' + kind, 'Stop other') :
+      !available ? homeAction('help-' + kind, 'Set up') :
+      homeAction(kind, 'Open camera', home.pending.has(kind))
+    const note = active && active !== peer.id ? 'In use from another computer' :
+      active ? 'Connected' : available ? 'Available' : mobile ? 'Use the same local network' : 'Off on ' + name
+    rows += homeRow(kind, action, note)
+  } else {
+    const granted = home.peripherals?.peers?.find(p => p.id === peer.id)?.media?.[kind]
+    const old = typeof granted !== 'boolean'
+    const supported = home.peripherals?.supports?.[kind] !== false
+    const enabled = granted && home[kind]?.sharing !== false
+    const pending = home.granting[kind]
+    if (pending?.id === peer.id && !pending.cancelled) {
+      rows += homeRow(kind, homeAction('cancel-' + kind, 'Cancel'), 'Waiting for permission…')
+      return rows
     }
+    const note = old ? 'Update Evani.Link on this computer' :
+      enabled && home[kind]?.in_use_by?.id === peer.id ? 'In use' :
+      !supported ? 'Connect a physical ' + item : mobile ? 'Local network only' : ''
+    rows += homeRow(kind, homeSwitch(kind, enabled, 'Share ' + item + ' with ' + name, old || (!supported && !enabled)), note)
   }
   return rows
 }
@@ -243,39 +245,180 @@ function outputPanel() {
       ${homeAction('play', 'Start', !home.output || home.pending.has('mic'))}
       ${homeAction('mic', 'Refresh')}
     </div>
-    <p>Use headphones to listen privately. For a call, choose a virtual cable and select its other end as the microphone in your call app.</p>
+    <p>Choose headphones for a private preview. For calls, turn on Microphone above.</p>
   </div>`
 }
-// The only suggested outputs are recognized virtual cables. Headphones,
-// speakers and ambiguous names always need the full output picker.
-function callCable(windows) {
-  const pattern = windows ? /^cable input(?:\s*\(vb-audio virtual cable\))?$/i : /^blackhole\s+2ch$/i
-  const cables = (home.outputs || []).filter(o => pattern.test(o.name.trim()))
-  return cables.length === 1 ? cables[0] : null
+// The switch opens a local draft. Choosing a device and granting another
+// computer access are distinct so Cancel cannot expose the system microphone.
+function micControls(peer, name, receive, mobile) {
+  const setup = home.micSetup
+  const prefs = setup?.preferences || {}
+  const id = peer.id
+  const offered = mediaAvailable('mic', id)
+  const granted = home.peripherals?.peers?.find(x => x.id === id)?.media?.mic
+  const share = granted && home.mic?.sharing !== false
+  const picking = home.micDraft?.peer === id && home.panel === 'choose-mic'
+  const inApps = prefs.receive === id
+  if (receive) {
+    const busy = home.receiving.mic
+    const action = busy ? homeAction('stop-mic', busy === id ? 'Stop preview' : 'Stop other') :
+      offered ? homeAction('mic', 'Listen', home.pending.has('mic')) : ''
+    const hint = inApps ? (setup.text || 'Choose Evani.Link Microphone in your app') :
+      !offered ? (mobile ? 'Local network only' : 'Off on ' + name) :
+      busy ? 'Playing a preview' : prefs.receive ? 'Another mic is selected for calls' : 'Use in call apps'
+    const toggle = homeSwitch('use-mic', inApps, 'Use the microphone from ' + name + ' in apps')
+    return homeRow('mic', '<div class="mic-actions">' + action + toggle + '</div>', hint) +
+      (home.panel === 'mic-setup' ? receivePanel(peer, name) : '')
+  }
+  const pending = home.granting.mic
+  if (pending?.id === id && !pending.cancelled) {
+    return homeRow('mic', homeAction('cancel-mic', 'Cancel'), 'Waiting for permission…')
+  }
+  const chosen = setup?.inputs?.find(x => x.id === prefs.input)
+  const hint = typeof granted !== 'boolean' ? 'Update Evani.Link on this computer' :
+    picking && !share ? 'Choose a mic to finish sharing' :
+    share ? [(chosen?.name || (prefs.input ? 'Mic disconnected' : 'System microphone')),
+      prefs.follow ? 'Follow mouse' : 'Both computers',
+      home.mic?.in_use_by?.id === id ? 'In use' : prefs.local && setup?.live ? 'In use here' : ''].filter(Boolean).join(' · ') :
+    mobile ? 'Local network only' : ''
+  const change = share && !picking ? homeAction('choose-mic', 'Change') : ''
+  const toggle = homeSwitch('mic', share || picking, 'Share microphone with ' + name, typeof granted !== 'boolean')
+  return homeRow('mic', '<div class="mic-actions">' + change + toggle + '</div>', hint) +
+    (picking ? pickerPanel(peer, name, share) : '')
 }
+
+function driverControls() {
+  const windows = state.status.device.os === 'windows'
+  if (windows && home.micSetup?.can_install === false) {
+    return '<p>This Windows preview needs a Microsoft-signed Evani.Link Microphone driver for call apps. You can still share this computer’s mic or choose Listen.</p>'
+  }
+  return '<p>Set up <b>Evani.Link Microphone</b> once on this computer. ' +
+    (windows ? 'Windows will ask for approval.' : 'Finish any calls first. macOS will ask for approval and audio will pause briefly while it reloads.') +
+    '</p><div class="mic-actions">' +
+    homeAction('setup-mic', windows ? 'Set up microphone' : 'Set up microphone and reload audio', home.pending.has('setup-mic')) +
+    homeAction('check-mic', 'Check again') + '</div>'
+}
+
+function receivePanel(peer, name) {
+  const setup = home.micSetup
+  let body
+  if (!mediaAvailable('mic', peer.id)) {
+    body = 'On <b>' + esc(name) + '</b>, turn on Microphone under Share from and choose a mic.'
+  } else if (!setup?.installed) {
+    body = driverControls()
+  } else {
+    const replace = setup.preferences.receive && setup.preferences.receive !== peer.id
+    body = '<p>Choose <b>Evani.Link Microphone</b> in your call app. This choice stays on until you switch it off.</p>'
+    if (setup.preferences.receive !== peer.id) {
+      body += homeAction('enable-mic', (replace ? 'Switch to ' : 'Use mic from ') + name, home.pending.has('use-mic'))
+    }
+  }
+  return '<div class="device-panel mic-setup">' + body + '</div>'
+}
+
+function pickerPanel(peer, name, sharing) {
+  const d = home.micDraft, setup = home.micSetup
+  const inputs = setup?.inputs || []
+  const hasInput = inputs.some(x => x.id === d.input)
+  const disabled = !hasInput || (d.follow && !setup?.installed) || home.pending.has('save-mic')
+  const labels = new Map()
+  const choices = inputs.map(x => {
+    const number = (labels.get(x.name) || 0) + 1
+    labels.set(x.name,number)
+    const suffix = inputs.filter(other => other.name === x.name).length > 1 ? ' (' + number + ')' : ''
+    return `<option value="${esc(x.id)}" ${x.id === d.input ? 'selected' : ''}>${esc(x.name + suffix)}${x.system_default ? ' · Default' : ''}</option>`
+  }).join('')
+  const devices = state.peers.map(p => `<option value="${esc(p.id)}" ${d.mouse === p.id ? 'selected' : ''}>${esc(homePeerName(p,state.peers))}</option>`).join('')
+  return `<div class="device-panel mic-picker">
+      <label for="physical-mic">Which microphone?</label>
+      <div class="output-picker">
+        <select id="physical-mic">
+          <option value="">${inputs.length ? 'Choose a microphone' : 'Connect a physical microphone'}</option>
+          ${choices}
+        </select>
+        ${homeAction('check-mic','Refresh')}
+      </div>
+      <div class="direction" role="group" aria-label="Where to use this microphone">
+        <button data-home="both-mic" aria-pressed="${!d.follow}">Both computers</button>
+        <button data-home="follow-mic" aria-pressed="${d.follow}">Follow mouse</button>
+      </div>
+      ${d.follow ? `<div class="output-picker"><label for="mouse-origin">Mouse connected to</label>
+        <select id="mouse-origin"><option value="">This computer</option>${devices}</select></div>
+        <p>Use <b>Evani.Link Microphone</b> in both apps. Only the computer under your pointer gets sound. Apps using the physical mic directly stay live.</p>
+        ${!setup?.installed ? driverControls() : ''}` :
+        '<p>Use this mic here as usual. On <b>' + esc(name) + '</b>, turn on Microphone under Use from. Moving the mouse won’t interrupt a call.</p>'}
+      ${home.peripherals?.peers?.some(p=>p.id!==peer.id && p.media?.mic) ? '<p>This choice also applies to the other computers you share your mic with.</p>' : ''}
+      <div class="mic-actions mic-footer">
+        ${homeAction('dismiss-mic','Cancel')}
+        <button class="btn primary" data-home="save-mic" ${disabled ? 'disabled' : ''}>${sharing ? 'Save' : 'Share microphone'}</button>
+      </div>
+    </div>`
+}
+
+async function refreshMicSetup() {
+  const version = ++home.micVersion
+  const setup = await api('GET', '/v1/mic/setup')
+  if (version === home.micVersion && setup?.preferences) {
+    home.micSetup = setup
+    renderHome()
+  }
+}
+
+function chooseMicrophone(id) {
+  const request = ++home.pickerVersion
+  return saveChoice('pick-mic', async () => {
+    await refreshMicSetup()
+    if (request !== home.pickerVersion || home.peer !== id || home.direction !== 'send') return
+    const prefs = home.micSetup?.preferences
+    if (!prefs) throw new Error('Update Evani.Link on this computer to choose a microphone.')
+    home.micDraft = {peer:id, input:prefs.input || '', follow:prefs.follow, mouse:prefs.mouse || ''}
+    home.panel = 'choose-mic'
+  })
+}
+
+function dismissMic() {
+  home.pickerVersion++
+  home.micDraft = null
+  home.panel = null
+}
+
+async function configureMic(body) {
+  const setup = await api('PUT', '/v1/mic/setup', body)
+  home.micVersion++
+  home.micSetup = setup
+}
+
+function saveMicrophone(id) {
+  const d = home.micDraft
+  if (home.panel !== 'choose-mic' || d?.peer !== id || !home.micSetup?.inputs.some(x => x.id === d.input)) return
+  const update = home.peripherals?.peers?.find(x => x.id === id)?.media?.mic && home.mic?.sharing
+  return saveChoice('save-mic', async () => {
+    await configureMic({action:'choose',input:d.input,follow:d.follow,mouse:d.follow && d.mouse || null})
+    if (home.micDraft !== d || home.peer !== id || home.panel !== 'choose-mic') return
+    dismissMic()
+    if (!update) await setMedia(id,'mic',true)
+  })
+}
+
+function useMicrophone(id, allowed, confirmed = false) {
+  return saveChoice('use-mic', async () => {
+    if (allowed) {
+      await refreshMicSetup()
+      if (home.peer !== id || home.direction !== 'receive') return
+      const setup = home.micSetup
+      if (!setup?.installed || !mediaAvailable('mic', id) || (setup.preferences.receive && !confirmed)) {
+        home.panel = 'mic-setup'
+        return
+      }
+    } else if (home.micSetup?.preferences.receive !== id) return
+    await configureMic({action:'receive',source:allowed ? id : null})
+    if (home.peer === id) home.panel = allowed ? 'mic-setup' : null
+  })
+}
+
 function callSetup(peer, name) {
   const windows = state.status.device.os === 'windows'
-  const cable = callCable(windows)
-  const driver = windows ? 'VB-CABLE' : 'BlackHole 2ch'
-  const callMic = windows ? 'CABLE Output' : 'BlackHole 2ch'
-  let mic = ''
-  if (home.receiving.mic) {
-    mic = home.receiving.mic === peer.id ?
-      'If Link is playing through the virtual cable, choose <b>' + callMic + '</b> as your call microphone.' :
-      'Stop listening to the other computer before switching.'
-  } else if (!mediaAvailable('mic', peer.id)) {
-    mic = 'Turn on Microphone on <b>' + esc(name) + '</b> to use it here.'
-  } else if (home.pending.has('call-outputs')) {
-    mic = 'Checking audio outputs…'
-  } else if (cable) {
-    mic = 'Choose <b>' + callMic + '</b> as your call microphone. Keep a physical mic as the system input.' +
-      '<div>' + homeAction('call-mic','Send to ' + cable.name,home.pending.has('mic')) + '</div>'
-  } else {
-    mic = 'Choose <b>' + (windows ? 'CABLE Input' : driver) + '</b> as the output in Link, then <b>' +
-      callMic + '</b> as your call microphone. Keep a physical mic as the system input.' +
-      '<div>' + homeAction('guide-audio', 'Get ' + driver + ' ↗') + homeAction('mic','Choose output') + '</div>'
-  }
-
+  const mic = receivePanel(peer, name)
   const camera = home.camera
   const native = camera?.virtual_camera
   const setup = windows && ['update_needed','not_set_up','unsafe'].includes(camera?.setup)
@@ -298,12 +441,11 @@ function callSetup(peer, name) {
       'Close the preview, then select <b>' + esc(native.name) + '</b> in your call app.' :
       esc(native.text || 'Check camera access on ' + name + '.')
   } else {
-    video = 'Open the camera here. In OBS, capture only the <b>Evani.Link Camera</b> window and start Virtual Camera. In your call app choose <b>OBS Virtual Camera</b>.' +
-      '<div>' + homeAction('guide-video','OBS setup guide ↗') + '</div>'
+    video = 'Open camera to see the picture here. This build cannot add a camera to call apps on this computer.'
   }
   return '<div class="device-panel call-setup"><strong>Microphone</strong><div>' + mic +
     '</div><strong>Camera</strong><div>' + video +
-    '</div><p class="muted">Use headphones to prevent feedback. Virtual cables and OBS are separate downloads.</p></div>'
+    '</div></div>'
 }
 
 function homePanel(peer, name) {
@@ -477,32 +619,44 @@ async function homeClick(button) {
   const {id} = peer
   if (toggle) {
     const allowed = button.getAttribute('aria-checked') !== 'true'
-    if (toggle === 'mic' || toggle === 'camera') return setMedia(id, toggle, allowed)
+    if (toggle === 'mic') {
+      if (allowed) return chooseMicrophone(id)
+      dismissMic()
+      if (!home.peripherals?.peers?.find(x => x.id === id)?.media?.mic || !home.mic?.sharing) return renderHome()
+      return setMedia(id, 'mic', false)
+    }
+    if (toggle === 'use-mic') return useMicrophone(id, allowed)
+    if (toggle === 'camera') return setMedia(id, toggle, allowed)
     return setInputChoice(id, toggle, allowed)
   }
   if (action === 'send' || action === 'receive') {
     home.direction = action
-    home.panel = null
+    dismissMic()
     home.output = ''
     home.error = ''
   } else if (action === 'calls') {
     home.panel = home.panel === 'calls' ? null : 'calls'
-    home.outputs = null
-    home.output = ''
-    if (home.panel && mediaAvailable('mic', id) && !home.receiving.mic) {
-      return saveChoice('call-outputs', async () => {
-        const outputs = await api('GET', '/v1/mic/outputs')
-        if (home.panel === 'calls') home.outputs = outputs
-      })
-    }
-  } else if (action === 'call-mic') {
-    const cable = callCable(state.status.device.os === 'windows')
-    if (home.panel !== 'calls' || !cable || home.receiving.mic) return
-    home.output = cable.id
-    return startMedia(id, 'mic')
-  } else if (action === 'guide-audio' || action === 'guide-video') {
-    if (home.panel !== 'calls' || !TAURI) return
-    return saveChoice('guide', () => TAURI.core.invoke('open_media_guide', {topic: action.slice(6)}))
+    if (home.panel) return saveChoice('calls', refreshMicSetup)
+  } else if (action === 'choose-mic') {
+    return chooseMicrophone(id)
+  } else if (action === 'dismiss-mic') {
+    dismissMic()
+  } else if (action === 'save-mic') {
+    return saveMicrophone(id)
+  } else if (action === 'follow-mic' || action === 'both-mic') {
+    if (home.micDraft?.peer !== id) return
+    home.micDraft.follow = action === 'follow-mic'
+  } else if (action === 'enable-mic') {
+    return useMicrophone(id, true, true)
+  } else if (action === 'check-mic') {
+    return saveChoice('check-mic',refreshMicSetup)
+  } else if (action === 'setup-mic') {
+    if (!TAURI || home.micSetup?.can_install === false || home.micSetup?.installed) return
+    return saveChoice('setup-mic', async () => {
+      await TAURI.core.invoke('setup_microphone')
+      await refreshMicSetup()
+      if (!home.micSetup?.installed) toast('Finish setup, then choose Check again.')
+    })
   } else if (action === 'mic') {
     home.panel = 'outputs'
     home.outputs = null
@@ -554,16 +708,32 @@ window.addEventListener('DOMContentLoaded', () => {
     if (target?.dataset.keys) return keychainAction(target.dataset.keys)
     if (target && !target.disabled) homeClick(target)
   })
+  window.addEventListener('focus', () => {
+    if (state.screen === 'home' && home.loaded && !state.down) refreshMicSetup().catch(() => {})
+  })
+  setInterval(() => {
+    if (state.screen === 'home' && !document.hidden && !state.down &&
+        (home.micSetup?.preferences.receive || home.micSetup?.preferences.local) && !home.pending.size) {
+      refreshMicSetup().catch(() => {})
+    }
+  }, 3000)
   el.addEventListener('change', e => {
     if (e.target.id === 'home-peer') {
       if (e.target.value === '+') {
         e.target.value = home.peer
         return show('add')
       }
+      dismissMic()
       home.peer = e.target.value
       home.output = ''
       home.panel = null
       home.error = ''
+      renderHome()
+    } else if (e.target.id === 'physical-mic' && home.micDraft) {
+      home.micDraft.input = e.target.value
+      renderHome()
+    } else if (e.target.id === 'mouse-origin' && home.micDraft) {
+      home.micDraft.mouse = e.target.value
       renderHome()
     } else if (e.target.id === 'listen-output') {
       home.output = e.target.value

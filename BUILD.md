@@ -2,7 +2,7 @@
 
 On macOS 14 or newer with Xcode command line tools, Rust via rustup and Python 3.10 or newer, run `bash link/installer/macos/build.sh` from the source root. This builds for arm64, checks the bridge and paired agents, signs the bundle locally, runs Apple's signature checks and creates a ZIP plus checksum in `dist/macos`. Use a fresh output directory for each build. The optional manual workflow in `codemagic.yaml` runs the same script. It has no publication or automatic triggers. For local builds without a certificate the script signs ad hoc. macOS ties that identity to the exact code, so a rebuild may require fresh Accessibility and Keychain approval.
 
-For signed upgrades, set `EVANI_MAC_SIGN_IDENTITY` to an installed Apple signing identity before running the build. Use the same team and identifiers across releases. Native signing signs the helpers before the bundle and fails if the requested identity cannot sign. Notarization is separate.
+For signed upgrades, set `EVANI_MAC_SIGN_IDENTITY` to your Developer ID Application identity and `EVANI_MAC_INSTALLER_IDENTITY` to the corresponding Developer ID Installer identity before running the build. Use the same team and identifiers across releases. Native signing signs the helpers before the bundle and fails if the requested identity cannot sign. Notarization is separate.
 
 The Mac packager compares the new app and agent against the installed copy’s designated signing requirements and warns about changes. To enforce continuity on a release build, set `EVANI_MAC_PREVIOUS_APP` to the verified previous production `Evani.Link.app`. The native build stops before creating a ZIP if either old requirement fails, if the baseline is invalid or if the comparison cannot run. A changed ad hoc binary normally fails this strict check. Never weaken a requirement to pass it. A match cannot guarantee that macOS will retain a user’s privacy decision.
 
@@ -25,3 +25,32 @@ The desktop test runs three isolated agents. Two exchange audio and video in bot
 To package the worker installer with NSIS 3, set NSIS_HOME to its installation folder or use the Tauri NSIS cache. Run `./link/installer/windows/build-installer.ps1 -NoBuild`. For an installed controller use the portable bundle's plugin. All binaries must match the release version.
 
 The source baseline is Evani.Link v0.6.10 (69aa0c4). This preview keeps the upstream preview feature and entitlement behavior. No Evani.App checkout, user settings or signing keys are required.
+
+## Building and checking Evani.Link Microphone
+
+The Apple silicon build includes `Evani.Link Microphone.pkg` in `Contents/Resources`. The embedded package installs one input in `/Library/Audio/Plug-Ins/HAL` on the startup disk. Setup warns about a brief audio interruption before approval. It leaves the system audio defaults alone. An existing compatible input needs no reinstall after an app update.
+
+Every build checks the driver with simulated audio. The optional real-device check needs the installed, idle input on a test Mac. It opens only Evani.Link Microphone and sends a 1 kHz tone from an isolated peer. Keep call apps closed. Under `link`, run the following in a fresh shell. The reader counts samples in memory. It never writes a recording.
+
+```sh
+native=crates/link-audio/native
+export EVANI_LINK_MAC_TEST_READER="$(mktemp -d)/readtone"
+xcrun clang -Wall -Werror -I"$native" -O2 -framework CoreAudio -framework CoreFoundation \
+  installer/macos/microphone/readtone.c "$native/microphone-mac.c" -o "$EVANI_LINK_MAC_TEST_READER"
+cargo test --locked --release --target aarch64-apple-darwin -p link-agent \
+  --features link-agent/preview,link-agent/isolated-desktop-test \
+  --test product_loopback installed_call_input -- --ignored --nocapture
+```
+
+Rebuild the shipping app with `build.sh` before distribution. The production agent leaves out synthetic inputs, test routes and temporary keys.
+
+### Windows capture driver
+
+The Windows app can share a physical microphone with a paired computer and preview a remote mic without any extra installation. A Windows **receiving** app needs the Evani.Link capture device. Until the signed package is available, the UI explains the limitation and the setup helper cannot install anything.
+
+1. For a driver build, use Visual Studio with the matching Windows 11 SDK and WDK 10.0.26100, KMDF 1.33 and ACX 1.1. The target is x64 Windows 11 22H2 or later. From a developer shell run `msbuild link\installer\windows\microphone\EvaniLinkMicrophone.vcxproj /t:Build /p:Configuration=Release /p:Platform=x64`. Inspect `link\target\mic-wdk`. The standalone `test.c` exercises the queue and lease on generated input without loading a driver.
+2. Validate the package and obtain a [Microsoft production signature](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/kernel-mode-code-signing-policy--windows-vista-and-later-). Keep the returned `EvaniLinkMicrophone.inf`, `EvaniLinkMicrophone.sys` and `EvaniLinkMicrophone.cat` together, unchanged. No unsigned kernel binary is distributed.
+3. Set `EVANI_MIC_SIGNED_DIR` to that folder with `signtool.exe` on PATH and run `./build-windows.ps1 -LongMediaTest`. The build checks both files against the catalog with SignTool's kernel policy before embedding them in the setup helper. Setup accepts no external driver path.
+4. On a Windows test PC, check cancellation, approval, repeat setup, a real shared-mode call app and device removal. Check that unplugging either selected device causes silence, a stale producer expires, and closing the last app releases capture. Test Both computers and Follow mouse on each pairing, with the physical mouse connected to each side in turn.
+
+The Windows native driver requires validation on Windows. The queue checks and a successful compile alone cannot establish that the audio engine publishes the endpoint.

@@ -476,6 +476,22 @@ impl Product {
             .collect()
     }
 
+    pub(crate) fn is_mic_offered(&self, id: &api::DeviceId) -> bool {
+        let Some(key) = convert::endpoint_id(id) else {
+            return false;
+        };
+        self.node
+            .peer(&key)
+            .is_some_and(|s| s.state == LinkState::Ready && screen::home_network(&s.path))
+            && self
+                .mic_seen
+                .map
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&key)
+                .is_some_and(|st| st.sharing)
+    }
+
     fn mic_state(&self) -> api::MicState {
         let in_use_by = self
             .mic
@@ -555,6 +571,7 @@ impl Product {
 
     /// The pairing is gone: its listening ends now, and so does this PC's feed of it.
     pub(crate) fn mic_forget(&self, key: &EndpointId) {
+        self.mic_route.forget(&self.dir, key);
         self.mic.end_listen(key);
         self.mic_seen.forget(key);
         self.mic_feeds.stop(Some(key));
@@ -563,6 +580,7 @@ impl Product {
 
     /// The agent is stopping: every listener and every feed ends.
     pub(crate) fn mic_close(&self) {
+        self.mic_route.close();
         self.mic.close();
         self.mic_feeds.stop(None);
     }

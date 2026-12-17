@@ -208,3 +208,19 @@
 .mac-access .row { margin-top: 12px; flex-wrap: wrap; gap: 8px; }
 .mac-access .btn { white-space: normal; }
 .mac-access [role="alert"] { color: var(--bad); }
+
+.mic-actions { display: flex; align-items: center; gap: .65em; flex-wrap: wrap; }
+.home-row .mic-actions { justify-content: flex-end; }
+.mic-picker label { font-weight: 600; }
+.mic-picker .direction { margin: 14px 0 10px; }
+.mic-picker .direction button { font-size: 15px; }
+.mic-picker .output-picker { align-items: center; flex-wrap: wrap; }
+.mic-picker .output-picker select { padding: .62em .7em; max-width: 100%; color: inherit; }
+.mic-footer { justify-content: flex-end; }
+.mic-setup { overflow-wrap: anywhere; }
+.call-setup .mic-setup { padding: 0; border: 0; }
+@media (max-width: 560px) {
+  .mic-actions { gap: .35em; }
+  .mic-actions .device-action { padding: .37em .55em; }
+  .mic-picker .output-picker label { width: 100%; }
+}

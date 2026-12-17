@@ -1858,6 +1858,15 @@ impl Core for FakeCore {
         Ok(mic)
     }
 
+    async fn mic_setup(&self) -> ApiResult<crate::mic::MicSetup> {
+        Ok(crate::mic::MicSetup::default())
+    }
+    async fn configure_mic(
+        &self,
+        _req: crate::mic::ConfigureMic,
+    ) -> ApiResult<crate::mic::MicSetup> {
+        self.mic_setup().await
+    }
     async fn audio_outputs(&self) -> ApiResult<Vec<crate::mic::AudioOutput>> {
         Ok(vec![crate::mic::AudioOutput {
             id: "demo".into(),

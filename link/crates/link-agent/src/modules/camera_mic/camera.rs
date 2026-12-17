@@ -3,8 +3,8 @@
 //! apps see (`link-vcam`). The local API is `/v1/camera` (API.md section 10).
 //!
 //! Rules:
-//! - The camera follows "Allow peripherals" (`peripherals.rs`, remembered): it is lent only to
-//!   the paired PCs the switch is on for, from the agent's start, with no question per use.
+//! - Each paired computer needs its own saved grant. A specific Camera decision
+//!   takes priority over an older combined "Allow peripherals" setting.
 //!   `PUT /v1/camera` false is the lending PC's Stop (until it is put back on, the switch is
 //!   turned on again for a PC, or the agent starts again). Off is instant: every picture
 //!   stops and the camera closes.
@@ -13,8 +13,8 @@
 //!   whatever "Same network only" says. The check comes before anything is read, and again
 //!   every second while pictures go: unpairing, a dropped link or a path off the home network
 //!   ends them at once.
-//! - The camera is opened only while a call app on the other PC has its virtual camera open,
-//!   and closed (its light off) as soon as it lets go.
+//! - The camera opens only on demand from a permitted preview or virtual camera.
+//!   The last viewer leaving ends capture.
 //! - Nothing is recorded or saved on either PC: each picture is encoded, sent, decoded and
 //!   handed to the virtual camera, and the next one replaces it.
 //! - Windows' camera privacy settings stay in charge on both PCs: a refusal is said plainly,
@@ -500,6 +500,9 @@ struct Bridge {
 #[derive(Default)]
 struct Rx {
     bridge: Option<Bridge>,
+    /// An explicit choice lasts until this agent exits. Losing the selected
+    /// peer must never silently switch a call to another computer's camera.
+    selected: Option<EndpointId>,
     /// A camera is being made (it takes a moment, off the async threads).
     making: bool,
     /// The last camera that couldn't be made: for which PC, why, when and how many tries in a row.
@@ -574,7 +577,7 @@ impl Receiving {
                 name: Some(b.name.clone()),
                 source: sources
                     .iter()
-                    .find(|s| s.name == b.peer_name)
+                    .find(|s| s.id == crate::product::convert::device_id(&b.peer))
                     .cloned()
                     .or_else(|| {
                         Some(api::ScreenPeer {
@@ -586,10 +589,18 @@ impl Receiving {
                 text,
             };
         }
-        let Some(first) = sources.first() else {
+        let Some(first) = sources.iter().find(|source| {
+            rx.selected
+                .is_none_or(|k| crate::product::convert::device_id(&k) == source.id)
+        }) else {
             return api::VirtualCamera {
                 state: V::None,
-                text: "No paired PC on this network lets this PC use its camera.".into(),
+                text: if rx.selected.is_some() {
+                    "The selected camera is unavailable. Choose a different computer for calls."
+                        .into()
+                } else {
+                    "No paired computer on this network is offering a camera.".into()
+                },
                 ..Default::default()
             };
         };
@@ -1089,6 +1100,45 @@ impl Product {
         }
     }
 
+    /// Select only an offered camera, and never change sources during a call.
+    pub(crate) fn api_select_camera(
+        self: &Arc<Self>,
+        id: &api::DeviceId,
+    ) -> api::ApiResult<api::CameraState> {
+        let key =
+            crate::product::convert::endpoint_id(id).ok_or_else(api::ApiError::unknown_peer)?;
+        if self.camera_rx.setup_now().0 != api::CameraSetup::Ready {
+            return Err(api::ApiError::conflict(
+                "conflict",
+                "Set up the virtual camera first.",
+            ));
+        }
+        if !self.camera_sources().iter().any(|(k, _)| *k == key) {
+            return Err(api::ApiError::conflict(
+                "conflict",
+                "This computer is not offering its camera on this network.",
+            ));
+        }
+        {
+            let mut rx = self.camera_rx.rx();
+            if rx
+                .bridge
+                .as_ref()
+                .is_some_and(|b| b.peer != key && b.view.opened.load(Ordering::Acquire))
+            {
+                return Err(api::ApiError::conflict(
+                    "conflict",
+                    "Close the camera in your call app before switching.",
+                ));
+            }
+            rx.selected = Some(key);
+            rx.failed = None;
+        }
+        self.camera_refresh();
+        self.publish_camera();
+        Ok(self.camera_state())
+    }
+
     /// Makes the virtual camera for the first PC that offers its camera (once this PC is set
     /// up), or takes it away when none does. A camera a call app has open stays until the app
     /// lets go (it shows why there are no pictures).
@@ -1097,8 +1147,9 @@ impl Product {
         let setup = self.camera_rx.setup_now();
         let mut rx = self.camera_rx.rx();
         if let Some(b) = &rx.bridge {
-            let offered =
-                setup.0 == api::CameraSetup::Ready && sources.iter().any(|(k, _)| *k == b.peer);
+            let offered = setup.0 == api::CameraSetup::Ready
+                && rx.selected.is_none_or(|k| k == b.peer)
+                && sources.iter().any(|(k, _)| *k == b.peer);
             if offered {
                 b.view.gone_when_closed.store(false, Ordering::Relaxed);
             } else if b.view.opened.load(Ordering::Relaxed) {
@@ -1110,7 +1161,10 @@ impl Product {
         if rx.bridge.is_some() || rx.making || setup.0 != api::CameraSetup::Ready {
             return;
         }
-        let Some((peer, source)) = sources.into_iter().next() else {
+        let Some((peer, source)) = sources
+            .into_iter()
+            .find(|(k, _)| rx.selected.is_none_or(|id| id == *k))
+        else {
             return;
         };
         // It failed for this PC a moment ago: the next try waits (one timer), never again at once.
@@ -1155,8 +1209,16 @@ impl Product {
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
             };
+            let still_offered = me.camera_sources().iter().any(|(k, _)| *k == peer);
             let mut rx = me.camera_rx.rx();
             rx.making = false;
+            if !still_offered || rx.selected.is_some_and(|k| k != peer) {
+                drop(rx);
+                drop(made);
+                me.camera_refresh();
+                me.publish_camera();
+                return;
+            }
             match made {
                 Ok(sink) => {
                     info!("{name} is ready in your call apps.");
@@ -1300,6 +1362,48 @@ impl Product {
         });
     }
 
+    /// The local viewer uses the existing camera-only connection. JPEG works in both
+    /// WebKit and WebView2, even without a virtual camera or hardware decoder.
+    pub(crate) async fn api_camera_stream(
+        self: &Arc<Self>,
+        id: &api::DeviceId,
+    ) -> api::ApiResult<mpsc::Receiver<bytes::Bytes>> {
+        let key =
+            crate::product::convert::endpoint_id(id).ok_or_else(api::ApiError::unknown_peer)?;
+        {
+            let paired = self.paired_list();
+            if paired.refusal().is_some() || !paired.contains(&key) {
+                return Err(api::ApiError::unknown_peer());
+            }
+        }
+        let status = self
+            .node
+            .peer(&key)
+            .ok_or_else(api::ApiError::unknown_peer)?;
+        link_verdict(&status.name, status.state, &status.path).map_err(
+            |(reason, msg)| match reason {
+                RefuseReason::NotPaired => api::ApiError::unknown_peer(),
+                RefuseReason::LinkNotReady => api::ApiError::link_not_ready(msg),
+                _ => api::ApiError::conflict("conflict", msg),
+            },
+        )?;
+        let peer = screen::screen_peer(self, &key);
+        let node = self.node.clone();
+        let dial: Dialer = Arc::new(move || {
+            let node = node.clone();
+            Box::pin(async move { node.dial_camera(&key).await })
+        });
+        let watching = link_screen::watch_fast(dial, &watch_request_for(false))
+            .await
+            .map_err(|e| match e {
+                WatchError::Refused { message, .. } => api::ApiError::conflict("conflict", message),
+                WatchError::Failed(e) => {
+                    api::ApiError::unavailable(format!("The camera could not be reached. {e}"))
+                }
+            })?;
+        Ok(screen::stream_fast(peer, watching, Arc::new(Notify::new())))
+    }
+
     /// `GET /v1/camera`.
     pub(crate) fn api_camera(self: &Arc<Self>) -> api::CameraState {
         // The one-time setup may have just been done.
@@ -1311,16 +1415,13 @@ impl Product {
     /// lends it again, only to the PCs "Allow peripherals" is on for (409 when it is on for
     /// none).
     pub(crate) fn api_set_camera(self: &Arc<Self>, on: bool) -> api::ApiResult<api::CameraState> {
-        if on && !self.any_peripherals_on() {
+        if on && !self.any_media_allowed(api::MediaDevice::Camera) {
             return Err(api::ApiError::conflict(
                 "conflict",
-                "Allow peripherals is off for every paired PC. Turn it on for your other PC first.",
+                "Choose a paired computer before sharing this device.",
             ));
         }
-        let was = self
-            .peripherals
-            .camera_stopped
-            .swap(!on, std::sync::atomic::Ordering::SeqCst);
+        let was = self.peripherals.set_stopped(api::MediaDevice::Camera, !on);
         if was == on {
             info!(
                 "This PC's camera is {} for the PCs Allow peripherals is on for.",

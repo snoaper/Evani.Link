@@ -1384,6 +1384,61 @@ impl Core for ProductCore {
         self.0.api_set_camera(req.sharing)
     }
 
+    async fn select_camera(&self, id: &api::DeviceId) -> ApiResult<api::CameraState> {
+        self.0.api_select_camera(id)
+    }
+
+    async fn camera_stream(
+        &self,
+        id: &api::DeviceId,
+    ) -> ApiResult<tokio::sync::mpsc::Receiver<bytes::Bytes>> {
+        self.0.api_camera_stream(id).await
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn keychain_setup(&self, request: api::KeychainSetup) -> ApiResult<api::KeychainMode> {
+        use api::KeychainMode;
+        let p = &self.0;
+        if link_trust::keystore::OsStore::for_config_dir(&p.dir).scope() != "default"
+            || p.identity.source == link_trust::identity::KeySource::Missing
+            || p.store.is_closed()
+        {
+            return Ok(KeychainMode::Unavailable);
+        }
+        let mut single = p.mac_grouped.lock().await;
+        if *single {
+            return Ok(KeychainMode::Single);
+        }
+        let list = p.paired_list().clone();
+        if list.refusal().is_some() || list.devices().is_empty() {
+            return Ok(KeychainMode::Unavailable);
+        }
+        if request == api::KeychainSetup::Status {
+            return Ok(KeychainMode::Separate);
+        }
+        let agent = p.clone();
+        tokio::task::spawn_blocking(move || {
+            if agent.store.is_closed() {
+                return Err(ApiError::unavailable("Evani.Link is stopping."));
+            }
+            link_trust::paired::mac_keys::combine(&agent.dir, &agent.identity, &list).map_err(
+                |_| {
+                    ApiError::unavailable(
+                        "Keychain could not add the new item. Your existing items are unchanged.",
+                    )
+                },
+            )
+        })
+        .await
+        .map_err(|_| ApiError::unavailable("Keychain setup was interrupted."))??;
+        *single = true;
+        Ok(KeychainMode::Single)
+    }
+
+    async fn set_media(&self, req: api::MediaRequest) -> ApiResult<api::PeripheralsState> {
+        self.0.api_set_media(req).await
+    }
+
     async fn peripherals(&self) -> ApiResult<api::PeripheralsState> {
         Ok(self.0.api_peripherals())
     }
@@ -1401,6 +1456,28 @@ impl Core for ProductCore {
 
     async fn set_mic(&self, req: api::MicRequest) -> ApiResult<api::MicState> {
         self.0.api_set_mic(req.sharing)
+    }
+
+    async fn audio_outputs(&self) -> ApiResult<Vec<api::mic::AudioOutput>> {
+        let outputs = tokio::task::spawn_blocking(link_audio::playback::outputs)
+            .await
+            .map_err(|e| ApiError::unavailable(e.to_string()))?
+            .map_err(ApiError::unavailable)?;
+        Ok(outputs
+            .into_iter()
+            .map(|o| api::mic::AudioOutput {
+                id: o.id,
+                name: o.name,
+            })
+            .collect())
+    }
+
+    async fn listen_mic(
+        &self,
+        id: &api::DeviceId,
+        req: api::mic::ListenRequest,
+    ) -> ApiResult<tokio::sync::mpsc::Receiver<bytes::Bytes>> {
+        self.0.api_listen_mic(id, req.output).await
     }
 
     async fn mic_stream(

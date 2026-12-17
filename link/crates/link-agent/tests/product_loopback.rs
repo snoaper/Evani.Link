@@ -135,10 +135,13 @@ impl Drop for Folder {
     }
 }
 
-/// One running agent.
+// These desktop tests create disposable agents. On a Mac build them only
+// with in-memory keys, even when someone manually runs every ignored test.
+#[cfg(any(not(target_os = "macos"), feature = "isolated-desktop-test"))]
 #[path = "codex/desktop.rs"]
 mod codex_desktop;
 
+/// One running agent.
 struct Agent {
     name: String,
     dir: PathBuf,

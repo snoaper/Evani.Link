@@ -3,7 +3,7 @@
 'use strict'
 
 const macStartCodes = new Set([
-  'mac_setup_access', 'mac_starting', 'mac_identity', 'mac_pairings',
+  'mac_setup_access', 'mac_starting', 'mac_single', 'mac_identity', 'mac_pairings',
   'mac_connecting', 'mac_start_stopped',
 ])
 const macStart = { busy: false, requested: false, repaired: false, error: '' }
@@ -12,10 +12,11 @@ function macStartupContent(code) {
   const access = code === 'mac_setup_access'
   const stopped = code === 'mac_start_stopped'
   const connecting = code === 'mac_connecting'
+  const single = code === 'mac_single'
   const second = code === 'mac_pairings'
   const step = code === 'mac_identity' ? 1 : second ? 2 : 0
   const label = access ? 'Keyboard &amp; mouse' : stopped ? 'Setup paused' :
-    connecting ? 'Finishing setup' : step ? `Keychain · Item ${step} of 2` : 'Mac setup'
+    connecting ? 'Finishing setup' : single ? 'Mac Keychain' : step ? `Keychain · Item ${step} of 2` : 'Mac setup'
   const title = access ? 'Allow keyboard and mouse control' : stopped ? 'Evani.Link stopped during startup' :
     connecting ? 'Connecting to your computers' : second ? 'Checking your paired computers' :
     step ? 'Reading this Mac’s identity' : 'Opening your saved connections'
@@ -45,8 +46,10 @@ function macStartupContent(code) {
     ` : stopped ? `
       <p>If you dismissed a Keychain request, choose <b>Try again</b> when you’re ready. Evani.Link won’t keep asking automatically.</p>
       <button class="btn primary" id="retry-start">Try again</button>
-    ` : connecting ? '<p>Keychain checks finished. Link will open automatically.</p>' : `
-      <p>macOS keeps two items under the same name. Two prompts can appear even when the first password was correct.</p>
+    ` : connecting ? '<p>Keychain checks finished. Link will open automatically.</p>' :
+      single ? '<p>Checking the Keychain item for this Mac and its paired computers.</p>' :
+      !step ? '<p>Evani.Link will open automatically when the Mac finishes checking access.</p>' : `
+      <p>Earlier versions kept two items under the same name. Two prompts can appear even when the first password was correct.</p>
       <ol class="key-steps">
         <li ${step === 1 ? 'aria-current="step"' : ''}><b>1</b> This Mac’s identity</li>
         <li ${step === 2 ? 'aria-current="step"' : ''}><b>2</b> Paired computers</li>

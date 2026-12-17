@@ -694,7 +694,10 @@ impl InputService {
             info!("Share what I copy is on.");
         }
         // Someone may have been disallowed: end their control.
-        if let Some(peer) = lock(&inner.controlled).as_ref().map(|c| c.peer)
+        // Release the slot before checking permissions or sending Stop.
+        // stop_controlled takes this same lock to signal the active session.
+        let current = lock(&inner.controlled).as_ref().map(|c| c.peer);
+        if let Some(peer) = current
             && inner.host.check(&peer, Use::Control).is_err()
         {
             self.stop_controlled(StopReason::Off);

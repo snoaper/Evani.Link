@@ -9,6 +9,12 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/link/target}"
 cd "$root/link"
+# Run the AVFoundation delegate with generated pixels only.
+testdir="$(mktemp -d)"
+trap 'rm -f "$testdir/check-camera"; rmdir "$testdir"' EXIT
+xcrun clang -fobjc-arc -fblocks -framework AVFoundation -framework CoreVideo \
+    -framework CoreMedia -framework Foundation scripts/test-mac-camera.m -o "$testdir/check-camera"
+"$testdir/check-camera"
 args=(--locked --release --target aarch64-apple-darwin --features link-agent/preview
       -p link-cli -p link-codex -p link-tray -p link-agent -p link-jobs)
 cargo build "${args[@]}"
@@ -18,6 +24,12 @@ EVANI_BRIDGE_TEST_EXE="$bin/evani-link-codex" cargo test "${args[@]}" \
     --features link-agent/isolated-desktop-test --test product_loopback codex_desktop -- --ignored --nocapture
 # cargo test also builds binary targets. Restore the shipping feature set.
 cargo build "${args[@]}"
+# The packaged agent must have the normal key store and audio outputs.
+version="$(python3 -c 'import json;print(json.load(open("../plugins/evani-link/plugin.json"))["version"])')"
+test "$("$bin/evani-link-agent" --version)" = "evani-link-agent $version" || {
+    echo 'Refusing to package a test agent or mismatched version.' >&2
+    exit 1
+}
 cd "$root"
 python3 package-macos.py --bin "$bin"
 app="$root/dist/macos/Evani Link/Evani.Link.app"

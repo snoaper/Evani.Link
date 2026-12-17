@@ -60,14 +60,24 @@ impl Launch {
         if let Some(mut out) = child.stdout.take() {
             let progress = step.clone();
             std::thread::spawn(move || {
-                // Only consume the three known markers from our own child.
-                // No child output is displayed, interpreted as text or logged.
+                // Only K3 (single), K123 (legacy) and 123 (isolated) are
+                // valid. Never display arbitrary output from a child process.
                 let mut byte = [0];
-                for expected in *b"123" {
-                    if out.read_exact(&mut byte).is_err() || byte[0] != expected {
+                let mut last = 0;
+                for _ in 0..4 {
+                    if out.read_exact(&mut byte).is_err()
+                        || !matches!(
+                            (last, byte[0]),
+                            (0, b'K' | b'1') | (b'K', b'1' | b'3') | (b'1', b'2') | (b'2', b'3')
+                        )
+                    {
                         break;
                     }
-                    progress.store(expected, Ordering::Relaxed);
+                    last = byte[0];
+                    progress.store(last, Ordering::Relaxed);
+                    if last == b'3' {
+                        break;
+                    }
                 }
             });
         }
@@ -85,6 +95,7 @@ impl Launch {
             match child.try_wait() {
                 Ok(None) => {
                     return Some(match step.load(Ordering::Relaxed) {
+                        b'K' => ("mac_single", "Opening this Mac’s saved connections…"),
                         b'1' => ("mac_identity", "Reading this Mac’s identity from Keychain…"),
                         b'2' => (
                             "mac_pairings",
@@ -243,6 +254,7 @@ mod tests {
         let mut input = child.stdin.take().unwrap();
         assert_eq!(launch.message().unwrap().0, "mac_starting");
         for (byte, code) in [
+            (b'K', "mac_single"),
             (b'1', "mac_identity"),
             (b'2', "mac_pairings"),
             (b'3', "mac_connecting"),

@@ -2,37 +2,52 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Use the Windows or Apple silicon archive for installation. The source checkout needs a build before installing its plugin. Windows builds are unsigned. The Mac app has a local ad hoc signature and has not been notarized. This preview uses the existing preview entitlements.
+Build **0.7.4** puts the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.4 on **both** computers for the new controls. Published releases may lag this source branch.
 
-For the Apple silicon edition see [Mac setup](link/installer/macos/Start%20here.txt) in the source or **Start here.txt** next to the Mac app. Windows and Mac use the same 0.7.0 pairing protocol. Only the computer running Codex needs a plugin.
+## Set up the computers
 
-Control your own paired computers from a central Codex terminal. This Windows and Apple silicon preview includes the native tray app, background agent, command-line client, local MCP bridge and a Codex skill. It runs independently of Evani.App.
+1. Quit the old tray or menu bar app before updating. Keep your pairings and preferences. On Windows x64, extract the whole ZIP and run **Launch Evani Link.cmd**. On an Apple silicon Mac with macOS 14 or later, move the app to Applications and open that copy. See [Mac setup](link/installer/macos/Start%20here.txt) for updates and permissions.
+2. On the same local network, choose **Add computer** on each. Start on one side and join on the other. Compare the fingerprints on both computers before confirming. Already paired computers reconnect automatically.
+3. On Home, pick the other computer by name. Matching names have a short ID. Choose **Share from** to send devices from here, or **Use from** to receive them here. Choosing a computer or direction gives no permissions.
+4. Use **More** for screens, Codex, jobs and settings. Click the Evani.Link name to return Home.
 
-## Start here
+This preview uses the existing preview entitlements. Windows builds are unsigned and use WebView2. The optional installer offers startup and firewall integration. Portable and installed copies share settings. A local Mac build normally has an ad hoc signature and lacks notarization. Verify your source and archive before installing.
 
-1. Extract the complete Windows ZIP on every computer. On the controller, open a terminal in the folder containing this file. Keep that folder for local plugin updates.
-2. Install the plugin on the controller using the two commands below. Open a new Codex chat and ask “Open Evani Link and list my computers.” On each worker double-click **Launch Evani Link.cmd**. The app uses Windows WebView2.
-3. In **Add a computer**, start a pairing on one side and join on the other. Compare the device names and fingerprints and confirm on both computers. All machines must run version 0.7.0. Use the same network for the first connection.
-4. On each worker choose what you want to share. **Screens** enables viewing. **Keyboard & mouse** enables remote input for the computers you tick. Then choose **Codex**, select the controller and click **Allow for 15 minutes**. You can stop a grant with the release hotkey or the yellow banner. To stop viewing too, turn off sharing in Screens. Turn on **Open to jobs** separately for background work.
+## Use one keyboard and mouse
 
-```powershell
+On the computer with the physical keyboard, enable **Keyboard & mouse** under **Share from**. On the other computer, choose **Use from** that computer and enable **Keyboard & mouse** to let it control this one. For bidirectional control repeat with the roles reversed.
+
+Choose **Arrange displays** and put the screens where they sit on your desk. Push the pointer through the facing edge. The default shortcut to return is Ctrl+Alt+Esc (Control+Option+Esc on a Mac). Allow up to 15 seconds for the other computer to retry. Clipboard sharing has its own switch. Use **Copy here** on the receiver, then paste.
+
+Mac setup checks Accessibility and the listener. If macOS shows access enabled after an update but the installed copy still lacks access, **Repair Accessibility** asks before clearing this app’s old decision. Approve access in macOS. A Windows firewall warning describes new inbound connections. **More → Computers** shows connection details. Keep untrusted networks public.
+
+## Share a camera or microphone
+
+Both devices require a paired computer on a direct local network. Grant just the needed device under **Share from**. On a Mac the first grant may request camera or microphone access. A grant is saved for that computer. Capture starts on demand. A visible notice identifies the user of each active device. **Stop sharing** revokes that device for that computer.
+
+On the other computer choose **Use from**, then **Open camera** for live video or **Choose output** and **Start** to listen. Use headphones to prevent feedback. Closing the preview stops video. Closing Home stops both local receivers. A camera open separately in a call app must be closed there. No screen share, Codex grant or plugin is needed for physical sharing.
+
+### Use in a call
+
+Open **Use in Zoom, Discord or other apps** on the receiving computer. When Link detects one matching virtual cable it offers **Send to** that named output. Otherwise use the output picker. Setup links open the providers’ websites only when clicked.
+
+| Receiver | Camera in the call app | Microphone in the call app |
+| --- | --- | --- |
+| Windows 11 | Choose **Set up camera** once and approve the Windows administrator request. Close the preview. If several cameras are available, choose **Use for calls** for the intended computer. Select its named camera in your call app. | With [VB-CABLE](https://vb-audio.com/Cable/) installed, choose **CABLE Input** in Link and **CABLE Output** as the microphone. |
+| Mac | In [OBS](https://obsproject.com/kb/virtual-camera-guide) capture only the **Evani.Link Camera** window, start Virtual Camera and choose **OBS Virtual Camera** in the call app. | With [BlackHole 2ch](https://existential.audio/blackhole/) installed, choose **BlackHole 2ch** in Link and as the microphone in the call app. |
+
+The OBS option also works as an alternative on Windows. The direct Windows camera component requires Windows 11. OBS and virtual audio cables are separate installations. macOS may require approval for [OBS Virtual Camera](https://obsproject.com/kb/virtual-camera-troubleshooting). Keep a physical mic selected as your system input and headphones as your call output. Link uses the default physical microphone and a physical camera. It does not record media.
+
+## Optional Codex control
+
+Only the computer running Codex needs a plugin. On Windows, open PowerShell in the extracted ZIP folder and keep the folder for updates. On Mac follow the instructions in **Start here.txt** next to the app.
+
+~~~powershell
 codex plugin marketplace add .
 codex plugin add evani-link@evani-link-local
-```
+~~~
 
-The optional Windows installer is for computers where you prefer an installed tray app. It offers startup and firewall integration. The portable ZIP works without running the installer. Both use the same local Evani.Link settings. Avoid running older agent versions alongside this release.
-
-## Move a physical mouse from Windows to a Mac
-
-Mac bundle build 0.7.3 uses Link version 0.7.0 so an existing Windows 0.7.0
-computer can stay paired. To update the Mac, quit Link from the menu bar
-before replacing the copy in Applications. See [the Mac update guide](link/installer/macos/Start%20here.txt).
-
-1. Choose **Set up keyboard and mouse** on the Mac. Turn on sharing on both computers. Tick the Windows PC on the Mac to allow input from it.
-2. Approve Accessibility in macOS. After an update, if the switch is on but access is missing, choose **Repair Accessibility**. Confirm clearing only the app's old entry and enable the installed copy. Setup checks the listener automatically.
-3. Look for **Accessibility granted · Listener active**. Allow up to 15 seconds for the other computer to retry. Place the displays as they sit on your desk and push through the Windows edge facing the Mac.
-
-Physical mouse sharing needs no screen share or timed Codex grant. To go the other way, tick the Mac on Windows. The default release shortcut is Ctrl+Alt+Esc. A Windows firewall profile warning concerns new incoming connections. A connected peer can still refuse input independently.
+Open a new Codex chat and ask “Open Evani Link and list my computers.” On an attended worker choose **More → Screens** to allow viewing. For control, allow the controller under **Use from → Keyboard & mouse**. Then choose **More → Codex**, select the controller and click **Allow for 15 minutes**. Stop with the release hotkey or yellow banner. To end viewing, turn off sharing in Screens. Turn on **Open to jobs** separately for background work.
 
 ## Try it in Codex
 

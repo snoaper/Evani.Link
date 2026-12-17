@@ -1,0 +1,324 @@
+// Offline UI logic tests. No Tauri process, network, OS prompts or devices.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import vm from 'node:vm'
+import { readFileSync } from 'node:fs'
+
+const ui = file => readFileSync(new URL('../crates/link-tray/ui/' + file, import.meta.url), 'utf8')
+const home = ui('home.js')
+const app = ui('app.js')
+const esc = app.slice(app.indexOf('function esc('),app.indexOf('function gb('))
+
+function fixture(local='macos', remote='windows') {
+  const calls = []
+  const peer = {id:'123456789',name:remote + ' computer',os:remote,link:'ready'}
+  const status = {device:{os:local,name:'My computer'}}
+  const input = {enabled:true, premium:true, capture_ready:true,
+    peers:[{...peer,side:'left',allowed:true,sharing:{keyboard:true,clipboard:true}}]}
+  const per = {peers:[{...peer,media:{camera:false,mic:false},devices:{}}],supports:{camera:true,mic:true}}
+  const state = {status, peers:[peer],screen:'home'}
+  const rows = {mic:{sharing:false,sources:[peer]}, camera:{sharing:false,sources:[peer],setup:local==='windows'?'not_set_up':'unsupported'}, peripherals:per}
+  const actions = {}
+  const node = {contains:()=>false,querySelectorAll:()=>[]}
+  const received = {}
+  const ctx=vm.createContext({
+    state, dismissed:new Set(), kvm:{input,clip:{peers:[]}},window:{addEventListener(){}},
+    document:{activeElement:null},$:()=>node,show:screen=>{state.screen=screen},toast(){},
+    async api(method,path,body) {
+      if(method!=='GET')calls.push([path,body])
+      if(path==='/v1/setup/keychain')return body.action==='combine'?'single':'separate'
+      if(path==='/v1/peripherals/media'){
+        if(actions.denied)throw new Error('Permission denied')
+        per.peers.find(p=>p.id===body.id).media[body.device]=body.allowed
+        rows[body.device].sharing=body.allowed
+        return per
+      }
+      if(path==='/v1/camera/source'){
+        rows.camera.virtual_camera={name:'Selected camera',state:'ready',source:{id:body.id}}
+        return rows.camera
+      }
+      if(path==='/v1/input')return input
+      if(path==='/v1/mic/outputs')return [{id:'headset',name:'Headphones'}]
+      return rows[path.slice(4)]
+    },
+    TAURI:{core:{invoke:async (name,opts)=>{
+      if(name==='receiving')return received
+      calls.push([name,opts])
+      if(name==='start_media')received[opts.kind]=opts.id
+      if(name==='stop_media')delete received[opts.kind]
+    }}},
+  })
+  vm.runInContext(esc+home+'\nObject.assign(home,{loaded:true});globalThis.model=home',ctx)
+  Object.assign(ctx.model,rows)
+  const click=(action,toggle,on=false)=>ctx.homeClick({dataset:{home:action,toggle},getAttribute:()=>String(on)})
+  return {ctx,model:ctx.model,click,view:()=>ctx.drawHome(),state,peer,input,per,actions,calls:()=>JSON.parse(JSON.stringify(calls))}
+}
+
+for (const local of ['windows','macos']) for (const remote of ['windows','macos']) {
+  test(local+' receiving and lending to '+remote+' uses actual names and never grants on selection',async()=>{
+    const f=fixture(local,remote)
+    const html=f.view()
+    assert.match(html,local==='macos'?/Share from this Mac/:/Share from this PC/)
+    assert.match(html,remote==='macos'?/Use from Mac/:/Use from Windows PC/)
+    assert.equal(html.match(/role="switch"/g).length,4)
+    assert.equal(html.match(/aria-checked="true"/g).length,2)
+    assert.match(html,/Connected/)
+    await f.click('receive')
+    assert.match(f.view(),/Open camera/)
+    assert.match(f.view(),/Choose output/)
+    await f.click('calls')
+    assert.match(f.view(),local==='macos'?/BlackHole/:/VB-CABLE/)
+    assert.equal(f.view().includes('data-home="setup-camera"'),local==='windows')
+    assert.deepEqual(f.calls(),[])
+  })
+}
+
+test('camera, mic, sending keys, receiving control and clipboard make separate requests',async()=>{
+  const f=fixture()
+  f.view()
+  await f.click(null,'mic')
+  assert.deepEqual(f.per.peers[0].media,{mic:true,camera:false})
+  await f.click(null,'camera')
+  await f.click(null,'mic',true)
+  assert.deepEqual(f.per.peers[0].media,{mic:false,camera:true})
+  await f.click(null,'keyboard',true)
+  await f.click(null,'clipboard',true)
+  await f.click('receive')
+  await f.click(null,'control',true)
+  const id=f.peer.id
+  assert.deepEqual(f.calls(),[
+    ['/v1/peripherals/media',{id,device:'mic',allowed:true}],
+    ['/v1/peripherals/media',{id,device:'camera',allowed:true}],
+    ['/v1/peripherals/media',{id,device:'mic',allowed:false}],
+    ...['keyboard','clipboard','control'].map(device=>['/v1/input',{share:{id,device,allowed:false}}]),
+  ])
+})
+
+test('receiving mic requires a chosen output and stopping video leaves mic alone',async()=>{
+  const f=fixture()
+  f.view()
+  await f.click('receive')
+  await f.click('mic')
+  await f.click('play')
+  assert.match(f.view(),/Choose an output first/)
+  assert.deepEqual(f.calls(),[])
+  f.model.output='headset'
+  await f.click('play')
+  await f.click('camera')
+  await f.click('stop-camera')
+  assert.equal(f.model.receiving.mic,f.peer.id)
+  assert.equal(f.model.receiving.camera,undefined)
+  await f.click('stop-mic')
+  assert.deepEqual(f.calls(),[
+    ['start_media',{kind:'mic',id:f.peer.id,output:'headset'}],
+    ['start_media',{kind:'camera',id:f.peer.id,output:null}],
+    ['stop_media',{kind:'camera'}],['stop_media',{kind:'mic'}],
+  ])
+})
+
+test('duplicate names stay distinct, names cannot add HTML, grants target the selected ID',async()=>{
+  const f=fixture('windows','windows')
+  f.peer.name='<b>Studio</b>'
+  const second={...f.peer,id:'1234aa789'}
+  f.state.peers.push(second)
+  f.per.peers.push({...second,media:{camera:false,mic:false}})
+  const html=f.view()
+  assert.doesNotMatch(html,/<b>Studio/)
+  assert.match(html,/123456/)
+  assert.match(html,/1234AA/)
+  f.model.peer=second.id
+  await f.click(null,'camera')
+  assert.equal(f.calls()[0][1].id,second.id)
+  assert.equal(f.per.peers[0].media.camera,false)
+})
+
+test('denial stays off, disconnected or older agents do not trigger broad fallback grants',async()=>{
+  const f=fixture()
+  f.view()
+  f.actions.denied=true
+  await f.click(null,'camera')
+  assert.match(f.view(),/Permission denied/)
+  assert.equal(f.per.peers[0].media.camera,false)
+  f.peer.link='not_linked'
+  assert.match(f.view(),/Offline/)
+  delete f.per.peers[0].media
+  assert.match(f.view(),/data-toggle="camera" disabled/)
+  f.state.peers=[]
+  assert.match(f.view(),/Connect another computer/)
+  assert.equal(f.calls().length,1)
+})
+
+test('a late camera event cannot select or enable a different peer',async()=>{
+  const f=fixture()
+  f.view()
+  f.model.peer='former-peer'
+  await f.click(null,'mic')
+  assert.deepEqual(f.calls(),[])
+  f.model.camera.sources=[]
+  f.view()
+  await f.click('receive')
+  await f.click('camera')
+  assert.deepEqual(f.calls(),[])
+  assert.match(f.view(),/no longer sharing/)
+})
+
+test('the first screen is Home and the camera window can only pull images or report a failed preview',()=>{
+  const index=ui('index.html')
+  assert.match(index,/id="screen-home" class="screen on"/)
+  assert.match(index,/id="more"/)
+  assert.match(index,/data-screen="add"/)
+  assert.match(app,/location.hash \|\| '#home'/)
+  assert.doesNotMatch(home,/['"]\/v1\/peripherals['"]/)
+  assert.deepEqual([...ui('camera.js').matchAll(/\.invoke\('([^']+)'/g)].map(m=>m[1]),['camera_frame','preview_failed'])
+  assert.doesNotMatch(ui('camera.html'),/<input|<button|<iframe|https?:/)
+})
+
+test('Mac Keychain consolidation needs an explicit choice and is offered only once',async()=>{
+  const f=fixture()
+  f.model.keychain='separate'
+  assert.match(f.view(),/Use one Keychain item/)
+  assert.deepEqual(f.calls(),[])
+  await f.ctx.keychainAction('combine')
+  await f.ctx.keychainAction('combine')
+  assert.deepEqual(f.calls(),[['/v1/setup/keychain',{action:'combine'}]])
+  assert.doesNotMatch(f.view(),/Use one Keychain item/)
+  assert.match(f.ctx.keychainCard(true),/one Keychain item/)
+  const windows=fixture('windows')
+  windows.model.keychain='separate'
+  await windows.ctx.keychainAction('combine')
+  assert.deepEqual(windows.calls(),[])
+})
+
+test('Windows call setup picks by paired ID only when asked and never switches on browsing', async () => {
+  const f=fixture('windows','windows')
+  f.model.camera.setup='ready'
+  f.model.camera.virtual_camera={name:'Wrong camera',state:'ready',source:{...f.peer,id:'other'}}
+  f.view()
+  await f.click('receive')
+  await f.click('calls')
+  assert.match(f.view(),/Use for calls/)
+  assert.doesNotMatch(f.view(),/Wrong camera/)
+  assert.deepEqual(f.calls(),[])
+  await f.click('select-camera')
+  assert.deepEqual(f.calls(),[['/v1/camera/source',{id:f.peer.id}]])
+  assert.match(f.view(),/Selected camera/)
+  assert.doesNotMatch(f.view(),/Use for calls/)
+  const mac=fixture('macos','macos')
+  mac.view()
+  await mac.click('select-camera')
+  await mac.click('setup-camera')
+  assert.deepEqual(mac.calls(),[])
+})
+
+test('all scripts on each page share a valid namespace',()=>{
+  for(const name of ['index.html','camera.html','privacy.html','remote.html','notice.html']) {
+    const scripts=[...ui(name).matchAll(/<script[^>]+src="([^"]+)"/g)].map(m=>ui(m[1]))
+    assert.ok(scripts.length>0)
+    new vm.Script(scripts.join('\n;\n'),{filename:name})
+  }
+})
+
+test('camera decode failure releases the image and stops the native stream',async()=>{
+  const calls=[],freed=[]
+  const img={hidden:true,removeAttribute(){},async decode(){throw new Error('bad frame')}}
+  const status={}
+  const ctx=vm.createContext({
+    window:{addEventListener(){},__TAURI__:{core:{invoke:async name=>{
+      calls.push(name)
+      return new Uint8Array([0])
+    }}}},
+    document:{querySelector:selector=>selector==='img'?img:status},Blob,
+    URL:{createObjectURL:()=>'blob:local-picture',revokeObjectURL:url=>freed.push(url)},
+  })
+  await vm.runInContext(ui('camera.js'),ctx)
+  assert.deepEqual(calls,['camera_frame','preview_failed'])
+  assert.deepEqual(freed,['blob:local-picture'])
+  assert.equal(img.hidden,true)
+  assert.equal(status.textContent,'Camera stopped.')
+})
+
+test('capture notice has separate Stop buttons, resists stale state and never requests grants',async()=>{
+  const calls=[]
+  let receive
+  const el=()=>({
+    children:[],attributes:{},
+    append(...items){this.children.push(...items)},
+    replaceChildren(){this.children=[]},
+    setAttribute(k,v){this.attributes[k]=v},
+  })
+  const main=el()
+  const mic={name:'PC',id:'00112233'},camera={name:'PC',id:'33445566'}
+  const ctx=vm.createContext({
+    document:{querySelector:()=>main,createElement:el},
+    window:{__TAURI__:{
+      core:{invoke:async (name,opts)=>{
+        if(name==='active_captures'){
+          receive({payload:{mic,camera}})
+          return {}
+        }
+        calls.push([name,opts])
+      }},
+      event:{listen:async (name,fn)=>{assert.equal(name,'capture-update');receive=fn}},
+    }},
+  })
+  await vm.runInContext(ui('privacy.js'),ctx)
+  assert.equal(main.children.length,2)
+  const buttons=main.children.map(r=>r.children[1])
+  assert.match(buttons[0].attributes['aria-label'],/microphone.*001122/)
+  assert.match(buttons[1].attributes['aria-label'],/camera.*334455/)
+  assert.deepEqual(calls,[])
+  await buttons[1].onclick()
+  receive({payload:{mic}})
+  assert.equal(main.children.length,1)
+  await main.children[0].children[1].onclick()
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[
+    ['stop_sharing',{kind:'camera',id:camera.id}],
+    ['stop_sharing',{kind:'mic',id:mic.id}],
+  ])
+})
+
+for (const [platform,cable] of [['windows','CABLE Input (VB-Audio Virtual Cable)'],['macos','BlackHole 2ch']]) {
+  test(platform+' offers one explicit call route, never default speakers or a duplicate cable',async()=>{
+    const f=fixture(platform,platform)
+    const original=f.ctx.api
+    const outputs=[{id:'built-in',name:'Internal Speakers'},{id:'line',name:cable}]
+    f.ctx.api=async (method,path,body)=>path==='/v1/mic/outputs'?outputs:original(method,path,body)
+    f.view()
+    await f.click('receive')
+    await f.click('calls')
+    assert.match(f.view(),/data-home="call-mic"/)
+    assert.deepEqual(f.calls(),[])
+    outputs.push({id:'line-2',name:cable})
+    assert.doesNotMatch(f.view(),/data-home="call-mic"/)
+    await f.click('call-mic')
+    assert.deepEqual(f.calls(),[])
+    outputs.pop()
+    await f.click('call-mic')
+    assert.deepEqual(f.calls(),[['start_media',{kind:'mic',id:f.peer.id,output:'line'}]])
+    await f.click('stop-mic')
+    outputs.pop()
+    await f.click('calls')
+    assert.doesNotMatch(f.view(),/data-home="call-mic"/)
+    await f.click('call-mic')
+    assert.equal(f.calls().length,2)
+  })
+}
+
+test('cancelling an outstanding permission sends a denial and discards late UI success',async()=>{
+  const f=fixture()
+  f.view()
+  const original=f.ctx.api
+  let resolve
+  f.ctx.api=(method,path,body)=>{
+    if(path==='/v1/peripherals/media' && body.allowed) return new Promise(r=>{resolve=r})
+    return original(method,path,body)
+  }
+  const pending=f.click(null,'camera')
+  assert.match(f.view(),/data-home="cancel-camera"/)
+  await f.click('cancel-camera')
+  assert.deepEqual(f.calls(),[['/v1/peripherals/media',{id:f.peer.id,device:'camera',allowed:false}]])
+  resolve({peers:[{...f.peer,media:{camera:true}}]})
+  await pending
+  assert.equal(f.model.peripherals.peers[0].media.camera,false)
+  assert.doesNotMatch(f.view(),/cancel-camera/)
+})

@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "The Evani.Link window and the full-screen view of another PC: their own commands and events only.",
-  "windows": ["main", "remote", "notice"],
+  "windows": ["main", "remote", "notice", "camera-*"],
   "permissions": ["core:default"]
 }

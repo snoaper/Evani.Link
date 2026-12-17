@@ -4,24 +4,21 @@ On macOS 14 or newer with Xcode command line tools, Rust via rustup and Python 3
 
 For signed upgrades, set `EVANI_MAC_SIGN_IDENTITY` to an installed Apple signing identity before running the build. Use the same team and identifiers across releases. Native signing signs the helpers before the bundle and fails if the requested identity cannot sign. Notarization is separate.
 
-The Mac desktop integration test runs isolated loopback agents with synthetic input and in-memory keys. The build restores the normal agent before packaging. Run `node --test link/scripts/mac-setup.test.mjs` to test the setup screen with simulated states.
+The Mac desktop integration test runs isolated loopback agents with synthetic input and in-memory keys. The build restores the normal agent before packaging. Run `node --test link/scripts/home.test.mjs link/scripts/mac-setup.test.mjs` for offline UI checks. Set `EVANI_LINK_LONG_MEDIA_TEST=1` for a sustained synthetic audio session in the desktop suite.
 
 The Windows and Mac editions share a wire protocol and use version 0.7.0. The optional Mac plugin lives inside the app at `Contents/Resources/Codex`. See [Setup](link/installer/macos/Start%20here.txt) for installation.
 
 # Building the Windows preview
 
-Use the Windows x64 MSVC Rust toolchain, Visual Studio C++ build tools, Windows SDK and WebView2. In PowerShell from the source root, with Cargo's default target directory, run the following.
+Use the Windows x64 MSVC Rust toolchain, Visual Studio C++ build tools with a recent Windows 11 SDK and C++/WinRT headers, and WebView2. Node.js enables the UI tests. From the source root, run the following in PowerShell.
 
 ```powershell
-Push-Location link
-cargo build --locked --release -p link-agent -p link-codex -p link-cli -p link-tray -p link-updater -p link-jobs --features link-agent/preview
-cargo test --locked --release -p link-agent -p link-codex -p link-cli -p link-tray -p link-updater -p link-jobs -p link-api -p link-input --features link-agent/preview --test m4 --test loopback --bin evani-link-codex
-cargo test --locked --release -p link-agent --features link-agent/preview --test product_loopback codex_desktop -- --ignored --nocapture
-Pop-Location
-./package-windows.ps1 -Destination ./dist/evani-link
+./build-windows.ps1 -LongMediaTest
 ```
 
-The desktop integration test starts three isolated agents and uses a generated test picture and a recording input sink. It needs the built bridge alongside the agent. With a custom Cargo target directory set the packaging script's `-Bin` to its release folder. Keep the hidden `.agents` folder when archiving the distribution.
+The script builds locked dependencies, tests the API, audio, input, virtual camera, tray and bridge, then runs the desktop tests with generated video and a tone. The longer test also checks for continuous playback to a silent output over 30 seconds. It runs a read-only camera setup check, restores shipping features, builds a fresh portable ZIP in `dist`, checks its contents including `.agents` and writes a SHA-256 file. Use `-Destination` with a new folder name to change the output. A custom `CARGO_TARGET_DIR` is supported. Building installs no camera component, driver or firewall rule.
+
+The desktop test runs three isolated agents. Two exchange audio and video in both directions. The third is refused until explicitly allowed. Two identical names exercise virtual camera selection by ID. Hardware, OS consent, the actual Windows component and real call apps still need testing on the target machines.
 
 To package the worker installer with NSIS 3, set NSIS_HOME to its installation folder or use the Tauri NSIS cache. Run `./link/installer/windows/build-installer.ps1 -NoBuild`. For an installed controller use the portable bundle's plugin. All binaries must match the release version.
 

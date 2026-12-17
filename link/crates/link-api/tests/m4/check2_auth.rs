@@ -177,6 +177,24 @@ async fn read_only_scoped_token_may_look_but_not_change() {
             .iter()
             .any(|s| s.id == link_api::RouteId::MicStream && s.full_scope_only())
     );
+    for id in [
+        RouteId::SetMedia,
+        RouteId::ListenMic,
+        RouteId::KeychainSetup,
+    ] {
+        let spec = RouteSpec::of(id);
+        let resp = r
+            .client
+            .raw(
+                spec.method,
+                &path_for(spec),
+                RawAuth::Other(ro.clone()),
+                body_for(spec),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status, 403, "{}", spec.label());
+    }
     viewer.mic().await.unwrap();
     r.server.remove_token(&ro);
     assert_eq!(viewer.status().await.unwrap_err().status(), Some(401));

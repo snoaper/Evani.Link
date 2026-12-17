@@ -575,13 +575,13 @@ impl Product {
     /// `PUT /v1/mic`: `false` is the lending PC's Stop; `true` lends it again, only to the PCs
     /// "Allow peripherals" is on for (409 when it is on for none).
     pub(crate) fn api_set_mic(self: &Arc<Self>, on: bool) -> ApiResult<api::MicState> {
-        if on && !self.any_peripherals_on() {
+        if on && !self.any_media_allowed(api::MediaDevice::Mic) {
             return Err(ApiError::conflict(
                 "conflict",
-                "Allow peripherals is off for every paired PC. Turn it on for your other PC first.",
+                "Choose a paired computer before sharing this device.",
             ));
         }
-        let was = self.peripherals.mic_stopped.swap(!on, Ordering::SeqCst);
+        let was = self.peripherals.set_stopped(api::MediaDevice::Mic, !on);
         if was == on {
             info!(
                 "This PC's microphone is {} for the PCs Allow peripherals is on for.",
@@ -605,6 +605,68 @@ impl Product {
         });
         self.publish_peripherals(false);
         Ok(state)
+    }
+
+    /// The receiving user selects a concrete local output. An unplugged
+    /// device must never redirect private audio to the default speakers.
+    pub(crate) async fn api_listen_mic(
+        self: &Arc<Self>,
+        id: &api::DeviceId,
+        output: String,
+    ) -> ApiResult<mpsc::Receiver<Bytes>> {
+        let key = convert::endpoint_id(id).ok_or_else(ApiError::unknown_peer)?;
+        if !self.paired_list().contains(&key) {
+            return Err(ApiError::unknown_peer());
+        }
+        let mut player = tokio::task::spawn_blocking(move || {
+            #[cfg(feature = "isolated-desktop-test")]
+            if output == "isolated-silent" {
+                return Ok(link_audio::playback::Player::silent());
+            }
+            link_audio::playback::open(&output)
+        })
+        .await
+        .map_err(|e| ApiError::unavailable(e.to_string()))?
+        .map_err(|e| ApiError::conflict("conflict", e))?;
+        let mut feed = self.api_mic_stream(id).await?;
+        let (tx, rx) = mpsc::channel::<Bytes>(4);
+        tokio::spawn(async move {
+            // The player consumes the PCM here. Keep the local control
+            // stream alive even during uninterrupted playback.
+            let mut heartbeat = std::time::Instant::now();
+            let error = loop {
+                let bytes = tokio::select! {
+                    _ = tx.closed() => return,
+                    message = player.failed() => break message,
+                    r = feed.recv() => match r { Some(r) => r, None => return }
+                };
+                match api::mic::parse_mic_record(&bytes) {
+                    Ok(Some((api::mic::MicRecord::Audio(a), _))) => {
+                        if let Err(message) = player.push(&a.pcm, a.gap) {
+                            break message;
+                        }
+                        if heartbeat.elapsed() >= std::time::Duration::from_secs(5) {
+                            heartbeat = std::time::Instant::now();
+                            let pulse = api::json_record(&serde_json::json!({"type": "playing"}));
+                            if tx.try_send(Bytes::from(pulse)).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    Ok(Some((api::mic::MicRecord::Json(v), _))) => {
+                        let ended = v["type"] == "ended";
+                        if tx.try_send(bytes).is_err() || ended {
+                            return;
+                        }
+                    }
+                    _ => break "The microphone returned an invalid record.".into(),
+                }
+            };
+            let _ = tx.try_send(Bytes::from(api::json_record(
+                &serde_json::json!({"type":"ended", "reason":"error", "message":error}),
+            )));
+        });
+        Ok(rx)
     }
 
     /// `GET /v1/mic/sources/{id}/stream`: joins this PC's feed of that PC's microphone, or

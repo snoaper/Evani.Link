@@ -26,15 +26,9 @@ use windows::{
     core::PWSTR,
 };
 
-use super::{CAMERA_BLOCKED, CAMERA_BUSY, Capturer, Frame};
+use super::{CAMERA_BLOCKED, CAMERA_BUSY, Capturer, Frame, windows_virtual_camera};
 
 const STREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-
-/// A camera Windows made up (a virtual camera): never shared.
-pub(crate) fn is_virtual(name: &str, link: &str) -> bool {
-    let l = link.to_ascii_lowercase();
-    l.contains("vcamdevapi") || name.to_ascii_lowercase().contains("windows virtual camera")
-}
 
 /// The native size to ask for: 1280 x 720 if the camera has it, else the smallest above it,
 /// else the largest below; a rate of at least 25 a second when there is one.
@@ -152,7 +146,7 @@ unsafe fn open_inner() -> anyhow::Result<(IMFSourceReader, IMFMediaSource, u32, 
                 string(a, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME),
                 string(a, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK),
             );
-            !is_virtual(&name, &link)
+            !windows_virtual_camera(&name, &link)
         });
         let Some(act) = chosen else {
             anyhow::bail!("this PC has no camera");
@@ -266,19 +260,6 @@ impl Capturer for CameraCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn virtual_cameras_are_never_shared() {
-        assert!(is_virtual(
-            "Desk camera Windows Virtual Camera",
-            r"\\?\SWD#VCAMDEVAPI#..."
-        ));
-        assert!(is_virtual("Anything", r"\\?\swd#vcamdevapi#x"));
-        assert!(!is_virtual(
-            "Integrated Camera",
-            r"\\?\USB#VID_04F2&PID_B6DD#..."
-        ));
-    }
 
     #[test]
     fn the_mode_nearest_720p_is_picked() {

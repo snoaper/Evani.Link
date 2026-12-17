@@ -1,8 +1,8 @@
 //! Camera sharing in the local API (`/v1/camera`; `link/docs/API.md` section 10, 0.6.4).
 //!
 //! Both halves are in one answer:
-//! - this PC's camera: "Let my other PC use this PC's camera" (off whenever the agent starts)
-//!   and the paired PC using it now, if any;
+//! - local camera availability, restored grants and the paired computer
+//!   using it now, if any.
 //! - another PC's camera here: the paired PCs on this network that let this PC use theirs, the
 //!   one-time setup of the camera component on this PC, and the virtual camera
 //!   ("<PC name> camera") call apps on this PC see.
@@ -12,6 +12,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::screen::ScreenPeer;
+
+/// Choose a paired source for the local Windows virtual camera without opening it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraSelection {
+    pub id: crate::DeviceId,
+}
 
 /// The one-time setup of the camera component on this PC (needed only to use another PC's
 /// camera here; sharing this PC's own camera needs none).
@@ -76,7 +83,7 @@ pub struct VirtualCamera {
 /// `GET /v1/camera` and `PUT /v1/camera` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CameraState {
-    /// "Let my other PC use this PC's camera" is on. Always off when the agent starts.
+    /// At least one saved camera permission is active and global Stop is off.
     pub sharing: bool,
     /// The paired PC using this PC's camera now (a call app there has it open).
     #[serde(default, skip_serializing_if = "Option::is_none")]

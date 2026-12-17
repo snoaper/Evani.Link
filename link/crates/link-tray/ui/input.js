@@ -15,6 +15,7 @@ const kvm = {
   pasting: null, // peer id while a paste runs
   drag: null, // the monitor being dragged in the arranger
   renderLater: false, // an update came in mid-drag: draw it after the drop
+  advanced: false,
   focusMon: null, // the monitor to focus after the next draw
 }
 
@@ -46,13 +47,16 @@ async function loadInput() {
     kvm.error = e.message
   }
   kvm.loading = false
+  if (state.screen === 'home') renderHome()
   renderInput()
 }
 
 function onInputEvent(ev) {
+  if (typeof home !== 'undefined') home.versions[ev.type] = (home.versions[ev.type] || 0) + 1
   if (ev.type === 'input') kvm.input = ev.input
   if (ev.type === 'clipboard') kvm.clip = ev.clipboard
   if (state.screen === 'input') renderInput()
+  if (state.screen === 'home') renderHome()
   if (ev.type === 'input' && state.screen === 'computers' && state.status?.device.os === 'macos') renderComputers()
 }
 
@@ -66,13 +70,15 @@ async function putInput(patch, okText) {
 async function pasteFrom(id, name) {
   if (kvm.pasting) return
   kvm.pasting = id
-  renderInput()
+  if (state.screen === 'home') renderHome()
+  else renderInput()
   await act(
     () => api('POST', `/v1/clipboard/${id}/paste`, {}),
     (r) => r.text || `What ${name} copied is ready. Press Ctrl+V to paste it.`,
   )
   kvm.pasting = null
-  renderInput()
+  if (state.screen === 'home') renderHome()
+  else renderInput()
 }
 
 // ---------------------------------------------------------------- render
@@ -373,7 +379,7 @@ function peerRow(p, i, n) {
       <p class="small"><b>${here} → ${esc(p.name)}</b><br>${esc(outgoing)}</p>
       <p class="small"><b>${esc(p.name)} → ${here}</b><br>${!p.allowed ? 'Not allowed here' : !i.enabled ? 'Sharing off' : waiting ? 'Allowed, waiting for local access' : p.linked ? 'Allowed here' : 'Allowed, offline'}</p>
       <label class="check"><input type="checkbox" data-allow="${esc(p.id)}" ${p.allowed ? 'checked' : ''}><span>Let ${esc(p.name)} use ${isMac ? 'this Mac' : 'this PC'}
-        <span class="hint">Its mouse and keyboard can work here, and it can paste what you copy here. Untick to stop it at once.</span></span></label>
+        <span class="hint">Its keyboard and mouse can work here. Untick to stop control.</span></span></label>
       <div class="inline field">
         <label class="small" for="switch-${esc(p.id)}">Show ${esc(p.name)} full screen with</label>
         <input type="text" class="hk" id="switch-${esc(p.id)}" data-switch="${esc(p.id)}" value="${esc(p.switch_hotkey || '')}" placeholder="Alt+Shift+${n + 1}" spellcheck="false" autocomplete="off">
@@ -426,7 +432,7 @@ function renderInput() {
   const busy = i.mode === 'controlled' || i.mode === 'controlling'
   const premiumOff = !i.premium
   el.innerHTML = `
-    <h1>Keyboard &amp; mouse</h1>
+    <h1>Arrange displays</h1>
     ${macInputStatus(i)}
     ${
       premiumOff
@@ -434,6 +440,9 @@ function renderInput() {
         : ''
     }
     ${i.mode === 'controlled' && i.other ? `<div class="card warn" id="kvm-controlled"><h3>${esc(i.other.name)} is using this PC</h3><p>${esc(i.text)}</p><div class="row"><button class="btn primary" data-release>Stop it now</button></div></div>` : ''}
+    ${i.peers.length ? arranger(i, false) : '<div class="empty">Add a computer to arrange your displays.</div>'}
+    <details id="kvm-advanced" ${kvm.advanced ? 'open' : ''}>
+    <summary>Keyboard &amp; mouse settings</summary>
     <div class="card">
       <div class="between">
         <div class="grow peer-head"><span class="dot ${modeDot(i)}" aria-hidden="true"></span>
@@ -450,11 +459,11 @@ function renderInput() {
     <section class="panel" aria-label="Your PCs">
       <div class="panel-head">
         <span class="panel-title">Where your PCs sit</span>
-        <span class="muted small">Drag each PC to the side of this screen it's on. Only ticked PCs can use this one.</span>
+        <span class="muted small">Choose who can control this computer. Manage the clipboard separately on Home.</span>
       </div>
       ${
         i.peers.length
-          ? `<div class="kvm-layout">${arranger(i, !i.enabled && !i.clipboard)}<div class="kvm-peers">${i.peers.map((p, n) => peerRow(p, i, n)).join('')}</div></div>`
+          ? `<div class="kvm-layout"><div class="kvm-peers">${i.peers.map((p, n) => peerRow(p, i, n)).join('')}</div></div>`
           : `<div class="card dashed"><h3>No paired PCs yet</h3><p class="small">Pair your other PC on <b>Add a computer</b> first. It shows up here.</p></div>`
       }
     </section>
@@ -492,7 +501,7 @@ function renderInput() {
     <div class="card">
       <div class="between">
         <div class="grow"><h3>Share what I copy</h3>
-          <p class="muted small">What you copy here (text with its formatting, pictures and files) can be pasted on the PCs you ticked straight away. It goes with <b>Share keyboard and mouse</b>; this switch also shares it while that is off. Copied files are fetched as they are pasted.</p></div>
+          <p class="muted small">What you copy here (text with its formatting, pictures and files) can be pasted on the PCs you ticked straight away. Choose which computers can share your clipboard on Home. Copied files are fetched as they are pasted.</p></div>
         <label class="switch"><input type="checkbox" id="clip-switch" ${sharingCopies ? 'checked' : ''} ${premiumOff && !sharingCopies ? 'disabled' : ''} aria-label="Share what I copy"><span>${sharingCopies ? 'On' : 'Off'}</span></label>
       </div>
       ${clip.own ? `<p class="small">You copied ${esc(clip.own.text)} here.</p>` : ''}
@@ -515,8 +524,11 @@ function renderInput() {
     <div class="card kvm-limits">
       <h3>What can't be done yet</h3>
       <ul class="try">${(i.limits || []).map((t) => `<li class="small">${esc(t)}</li>`).join('')}</ul>
-    </div>`
+    </div>
+    </details>`
 
+  const advanced = $('#kvm-advanced')
+  advanced.ontoggle = () => { if (advanced.isConnected) kvm.advanced = advanced.open }
   const sw = $('#kvm-switch')
   for (const id of ['mac-settings', 'mac-repair']) {
     const button = $('#' + id)
@@ -562,7 +574,7 @@ function renderInput() {
       if (e.key === 'Enter') save()
     }
   })
-  wireArranger(el, !i.enabled && !i.clipboard)
+  wireArranger(el, false)
   el.querySelectorAll('[data-side]').forEach((s) => {
     s.onchange = () => putInput({ peers: [{ id: s.dataset.side, side: s.value }] }, 'Saved.')
   })
@@ -585,6 +597,6 @@ if (state.screen === 'input') render()
 
 // Returning from System Settings must work even if an event was missed.
 window.addEventListener('focus', () => {
-  if (state.screen === 'input' && state.status?.device.os === 'macos') loadInput()
+  if (['input','home'].includes(state.screen) && state.status?.device.os === 'macos') loadInput()
 })
 if (state.status?.device.os === 'macos') checkMacSetup()

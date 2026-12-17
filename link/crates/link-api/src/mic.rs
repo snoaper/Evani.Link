@@ -27,6 +27,20 @@ pub const AUDIO_HEADER_LEN: usize = 26;
 /// Flags bit 0: sound was lost or dropped just before this record.
 pub const AUDIO_FLAG_GAP: u8 = 1;
 
+/// A local audio output. IDs are local to the receiver and never advertised to peers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioOutput {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListenRequest {
+    pub output: String,
+}
+
 /// `GET /v1/mic` and `PUT /v1/mic` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MicState {

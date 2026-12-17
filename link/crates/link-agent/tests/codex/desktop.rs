@@ -312,3 +312,283 @@ async fn paired_console() {
     }
     println!("Completed two targeted jobs and retrieved both results.");
 }
+
+// Two simultaneous directions with no physical sensors, system drivers,
+// input grants, saved personal keys or real peer connections.
+#[cfg(any(not(target_os = "macos"), feature = "isolated-desktop-test"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Runs with the isolated desktop integration suite"]
+async fn media_both_ways() {
+    use link_api::{MediaDevice, MediaRequest, ScreenRecord, mic::MicRecord};
+    let mut env = vec![
+        ("EVANI_LINK_TEST_INPUT", "synthetic"),
+        ("EVANI_LINK_TEST_SCREEN", "pattern:640x360"),
+        ("EVANI_LINK_TEST_CAMERA", "pattern"),
+        ("EVANI_LINK_TEST_VCAM", "ready"),
+        ("EVANI_LINK_TEST_MIC", "tone:440"),
+        ("EVANI_LINK_TEST_NO_TRAY", "1"),
+    ];
+    let (mut fa, mut fb, mut fc) = (Folder::new("one"), Folder::new("two"), Folder::new("three"));
+    if cfg!(all(target_os = "macos", feature = "isolated-desktop-test")) {
+        env.push(("EVANI_LINK_TEST_EPHEMERAL_KEYS", "1"));
+        for f in [&mut fa, &mut fb, &mut fc] {
+            f.ephemeral_keys = true;
+        }
+    }
+    let a = Agent::start("One", &fa, &env).await;
+    let b = Agent::start("Two", &fb, &env).await;
+    // Identical user-visible names must not make the virtual camera pick the wrong machine.
+    let c = Agent::start("Two", &fc, &env).await;
+    pair(&a, &b).await;
+    let (ia, ib) = both_ready(&a, &b).await;
+    pair(&a, &c).await;
+    let (_, ic) = both_ready(&a, &c).await;
+    let grant = |id: &DeviceId, device, allowed| MediaRequest {
+        id: id.clone(),
+        device,
+        allowed,
+    };
+    assert!(a.c.camera_stream(&ib).await.is_err());
+    assert!(a.c.mic_stream(&ib).await.is_err());
+    assert!(
+        b.c.set_media(&grant(&ic, MediaDevice::Camera, true))
+            .await
+            .is_err()
+    );
+    for (owner, id) in [(&a, &ib), (&b, &ia)] {
+        let p = owner
+            .c
+            .set_media(&grant(id, MediaDevice::Mic, true))
+            .await
+            .unwrap();
+        let access = p.peers.iter().find(|p| &p.id == id).unwrap();
+        assert!(!access.chosen && !access.allowed && access.devices.mic);
+        assert!(!access.devices.camera && !access.devices.input && !access.devices.screen);
+        owner
+            .c
+            .set_media(&grant(id, MediaDevice::Camera, true))
+            .await
+            .unwrap();
+        assert!(!owner.c.screen_share().await.unwrap().sharing);
+        assert!(!owner.c.input().await.unwrap().enabled);
+    }
+    assert!(c.c.camera_stream(&ia).await.is_err());
+    assert!(c.c.mic_stream(&ia).await.is_err());
+    for (viewer, source) in [(&a, &ib), (&b, &ia)] {
+        wait_until!(
+            Duration::from_secs(12),
+            "camera and microphone announced only to the intended peer",
+            viewer
+                .c
+                .camera()
+                .await
+                .unwrap()
+                .sources
+                .iter()
+                .any(|x| &x.id == source)
+                && viewer
+                    .c
+                    .mic()
+                    .await
+                    .unwrap()
+                    .sources
+                    .iter()
+                    .any(|x| &x.id == source)
+        );
+    }
+    assert!(c.c.camera().await.unwrap().sources.is_empty());
+    assert!(c.c.mic().await.unwrap().sources.is_empty());
+    let mut av = a.c.camera_stream(&ib).await.unwrap();
+    let mut bv = b.c.camera_stream(&ia).await.unwrap();
+    let mut am = a.c.mic_stream(&ib).await.unwrap();
+    let mut bm = b.c.mic_stream(&ia).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        for video in [&mut av, &mut bv] {
+            assert!(matches!(video.next().await, Some(Ok(ScreenRecord::Json(v))) if v["codec"]=="jpeg"));
+            let mut n = 0;
+            while n < 4 {
+                match video.next().await.unwrap().unwrap() {
+                    ScreenRecord::Picture(h, bytes) => {
+                        assert!(bytes.starts_with(&[255,216]) && bytes.ends_with(&[255,217]));
+                        assert_eq!((h.width,h.height),(1280,720));
+                        n += 1;
+                    }
+                    ScreenRecord::Json(v) => assert_ne!(v["type"], "ended", "{v}"),
+                }
+            }
+        }
+        for sound in [&mut am, &mut bm] {
+            assert!(matches!(sound.next().await, Some(Ok(MicRecord::Json(v))) if v["sample_rate"]==48000));
+            let mut n = 0;
+            while n < 8 {
+                match sound.next().await.unwrap().unwrap() {
+                    MicRecord::Audio(a) => {
+                        assert_eq!(a.pcm.len(), 1920);
+                        assert!(a.pcm.iter().any(|x| *x != 0));
+                        n += 1;
+                    }
+                    MicRecord::Json(v) => assert_ne!(v["type"], "ended", "{v}"),
+                    _ => {}
+                }
+            }
+        }
+    }).await.expect("bidirectional camera and microphone");
+    println!("Received 720p JPEG and 48 kHz PCM in both directions. Third peer refused.");
+    a.c.set_media(&grant(&ib, MediaDevice::Camera, false))
+        .await
+        .unwrap();
+    wait_until!(
+        Duration::from_secs(5),
+        "revoked camera closed",
+        a.c.camera().await.unwrap().in_use_by.is_none()
+    );
+    assert!(a.c.mic().await.unwrap().in_use_by.is_some());
+    assert!(b.c.camera().await.unwrap().in_use_by.is_some());
+    assert!(b.c.camera_stream(&ia).await.is_err());
+    a.c.set_media(&grant(&ib, MediaDevice::Mic, false))
+        .await
+        .unwrap();
+    wait_until!(
+        Duration::from_secs(5),
+        "revoked microphone closed",
+        a.c.mic().await.unwrap().in_use_by.is_none()
+    );
+    assert!(b.c.mic_stream(&ia).await.is_err());
+    drop((av, bv, am, bm));
+    wait_until!(
+        Duration::from_secs(8),
+        "viewer close ends both captures",
+        b.c.camera().await.unwrap().in_use_by.is_none()
+            && b.c.mic().await.unwrap().in_use_by.is_none()
+    );
+    println!("Stopping one device left the others alone. Closing the viewer stopped capture.");
+
+    #[cfg(feature = "isolated-desktop-test")]
+    {
+        assert!(a.c.listen_mic(&ib, String::new()).await.is_err());
+        let mut playback = a.c.listen_mic(&ib, "isolated-silent".into()).await.unwrap();
+        assert!(
+            matches!(playback.next().await, Some(Ok(MicRecord::Json(v))) if v["type"]=="started")
+        );
+        assert!(b.c.mic().await.unwrap().in_use_by.is_some());
+        if std::env::var("EVANI_LINK_LONG_MEDIA_TEST").as_deref() == Ok("1") {
+            let start = std::time::Instant::now();
+            let mut pulses = 0;
+            tokio::time::timeout(Duration::from_secs(50), async {
+                while start.elapsed() < Duration::from_secs(32) {
+                    let record = playback
+                        .next()
+                        .await
+                        .expect("playback open")
+                        .expect("playback healthy");
+                    match record {
+                        MicRecord::Json(v) if v["type"] == "playing" => pulses += 1,
+                        other => panic!("unexpected local playback response {other:?}"),
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert!(pulses >= 6);
+            println!(
+                "Sustained playback for {:?} with {pulses} heartbeats and no PCM in UI.",
+                start.elapsed()
+            );
+        }
+        drop(playback);
+        wait_until!(
+            Duration::from_secs(8),
+            "controller disconnect closes the listening session",
+            b.c.mic().await.unwrap().in_use_by.is_none()
+        );
+    }
+    use link_api::{InputChoice, InputDevice, InputPatch};
+    let patch = |device, allowed| InputPatch {
+        share: Some(InputChoice {
+            id: ib.clone(),
+            device,
+            allowed,
+        }),
+        ..Default::default()
+    };
+    let only_mic = b.c.peripherals().await.unwrap();
+    let changed =
+        a.c.set_input(&patch(InputDevice::Clipboard, true))
+            .await
+            .unwrap();
+    assert!(changed.sharing_copies && !changed.enabled);
+    assert!(!changed.peers.iter().any(|p| p.allowed));
+    let changed =
+        a.c.set_input(&patch(InputDevice::Keyboard, true))
+            .await
+            .unwrap();
+    assert!(changed.enabled && !changed.peers.iter().any(|p| p.allowed));
+    let third = changed.peers.iter().find(|p| p.id == ic).unwrap();
+    assert_eq!(third.sharing, Some(link_api::InputSharing::default()));
+    let changed =
+        a.c.set_input(&patch(InputDevice::Control, true))
+            .await
+            .unwrap();
+    assert!(changed.peers.iter().find(|p| p.id == ib).unwrap().allowed);
+    assert!(!changed.peers.iter().find(|p| p.id == ic).unwrap().allowed);
+    let after = b.c.peripherals().await.unwrap();
+    assert_eq!(only_mic.peers[0].media, after.peers[0].media);
+    assert!(!a.c.screen_share().await.unwrap().sharing);
+    assert!(!a.c.mic().await.unwrap().sharing);
+    assert!(!a.c.camera().await.unwrap().sharing);
+    println!("Clipboard, sending, and control choices stayed separate across three agents.");
+
+    assert!(a.c.select_camera(&ic).await.is_err(), "not yet offered");
+    c.c.set_media(&grant(&ia, MediaDevice::Camera, true))
+        .await
+        .unwrap();
+    wait_until!(
+        Duration::from_secs(8),
+        "two offers with the same name",
+        a.c.camera().await.unwrap().sources.len() == 2
+    );
+    let sources = a.c.camera().await.unwrap().sources;
+    assert_eq!(sources[0].name, sources[1].name);
+    assert_ne!(sources[0].id, sources[1].id);
+    for id in [&ib, &ic, &ib, &ic] {
+        let state = a.c.select_camera(id).await.unwrap();
+        assert_eq!(&state.virtual_camera.source.unwrap().id, id);
+        wait_until!(
+            Duration::from_secs(8),
+            "camera selection is bound by ID",
+            a.c.camera()
+                .await
+                .unwrap()
+                .virtual_camera
+                .source
+                .is_some_and(|s| &s.id == id)
+        );
+    }
+    assert!(b.c.camera().await.unwrap().in_use_by.is_none());
+    assert!(c.c.camera().await.unwrap().in_use_by.is_none());
+    c.c.set_media(&grant(&ia, MediaDevice::Camera, false))
+        .await
+        .unwrap();
+    wait_until!(
+        Duration::from_secs(8),
+        "selected source disappeared, no substitution",
+        {
+            let state = a.c.camera().await.unwrap();
+            state.sources.len() == 1
+                && state.sources[0].id == ib
+                && state.virtual_camera.source.is_none()
+        }
+    );
+    assert!(a.c.select_camera(&ic).await.is_err());
+    assert_eq!(
+        a.c.select_camera(&ib)
+            .await
+            .unwrap()
+            .virtual_camera
+            .source
+            .unwrap()
+            .id,
+        ib
+    );
+    println!("Identical camera names stayed separate and losing one never switched to the other.");
+}

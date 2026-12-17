@@ -869,7 +869,7 @@ fn fast_started_record(s: &link_screen::FastStarted, peer: &api::ScreenPeer) -> 
 /// second, `stalled` while the connection is made again and `resumed` (or `started`
 /// again, when the picture's size or encoding changed) when it is back. Picture
 /// numbers and times keep going up across a reconnection.
-fn stream_fast(
+pub(crate) fn stream_fast(
     peer: api::ScreenPeer,
     mut watching: FastWatching,
     key_asked: Arc<Notify>,

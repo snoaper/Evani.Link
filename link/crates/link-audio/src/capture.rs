@@ -69,6 +69,9 @@ pub enum CaptureError {
 }
 
 /// The plain sentence for a privacy refusal.
+#[cfg(target_os = "macos")]
+pub const BLOCKED_TEXT: &str = "Allow Evani.Link in System Settings > Privacy & Security > Microphone on the Mac that is sharing.";
+#[cfg(not(target_os = "macos"))]
 pub const BLOCKED_TEXT: &str = "Windows' microphone privacy settings don't let Evani.Link use the microphone. On that PC, open Settings, Privacy & security, Microphone, and turn on \"Let desktop apps access your microphone\".";
 
 /// The plain sentence when another app holds the microphone on its own.
@@ -120,7 +123,43 @@ pub fn has_microphone(source: &MicSource) -> bool {
 #[cfg(any(windows, target_os = "macos"))]
 fn default_input_present() -> bool {
     use cpal::traits::HostTrait;
-    cpal::default_host().default_input_device().is_some()
+    cpal::default_host()
+        .default_input_device()
+        .as_ref()
+        .is_some_and(physical_input)
+}
+
+// Do not send the received PC's audio back as if it were this computer's
+// microphone. Some WASAPI drivers describe cables as ordinary microphones.
+#[cfg(any(windows, target_os = "macos"))]
+fn physical_input(device: &cpal::Device) -> bool {
+    use cpal::traits::DeviceTrait;
+    device.description().is_ok_and(|d| {
+        d.device_type() != cpal::DeviceType::Virtual
+            && !matches!(
+                d.interface_type(),
+                cpal::InterfaceType::Virtual | cpal::InterfaceType::Aggregate
+            )
+            && !is_cable(d.name())
+    })
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+fn is_cable(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "blackhole",
+        "vb-audio",
+        "vb-cable",
+        "cable output",
+        "virtual audio cable",
+        "loopback audio",
+        "stereo mix",
+        "what u hear",
+        "evani.link microphone",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -278,6 +317,11 @@ fn open_microphone(
     tx: mpsc::Sender<Captured>,
     stop: Arc<AtomicBool>,
 ) -> Result<Capture, CaptureError> {
+    // A remote request cannot make a privacy dialog appear on the lending Mac.
+    #[cfg(target_os = "macos")]
+    if !link_screen::capture::media_authorized(false) {
+        return Err(CaptureError::Blocked(BLOCKED_TEXT.into()));
+    }
     // The device lives on a thread of its own for as long as the capture runs (cpal's
     // streams aren't moved between threads on every platform).
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<String, CaptureError>>(1);
@@ -313,6 +357,12 @@ fn mic_thread(
         let _ = ready.send(Err(CaptureError::Failed(NO_MIC_TEXT.into())));
         return;
     };
+    if !physical_input(&device) {
+        let _ = ready.send(Err(CaptureError::Failed(
+            "Select a physical microphone as the system input on the sharing computer.".into(),
+        )));
+        return;
+    }
     let name = device
         .description()
         .map(|d| d.name().to_string())
@@ -330,10 +380,8 @@ fn mic_thread(
     let on_error = {
         let failed = failed.clone();
         move |e: cpal::Error| {
-            // A route change is followed by the default device on its own.
-            if e.kind() != cpal::ErrorKind::DeviceChanged {
-                *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(plain(&e));
-            }
+            // Stop on a default route change. A new endpoint may be a loopback cable.
+            *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(plain(&e));
         }
     };
     use cpal::SampleFormat as F;
@@ -408,6 +456,25 @@ fn open_microphone(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejects_known_loopback_inputs_without_opening_a_device() {
+        for name in [
+            "BlackHole 2ch",
+            "CABLE Output (VB-Audio Virtual Cable)",
+            "STEREO MIX",
+            "Loopback Audio",
+        ] {
+            assert!(super::is_cable(name));
+        }
+        for name in [
+            "MacBook Pro Microphone",
+            "Microphone (Realtek Audio)",
+            "USB Mic",
+        ] {
+            assert!(!super::is_cable(name));
+        }
+    }
+
     use super::*;
 
     fn frames(rx: &mut mpsc::Receiver<Captured>) -> Vec<Frame> {

@@ -59,7 +59,7 @@ const state = {
   pairingMode: null, // 'offer' | 'join' | null
   macStartup: null,
   down: null, // a sentence while the agent can't be reached
-  screen: 'computers',
+  screen: 'home',
   adapters: null, // GET /v1/adapters (Settings)
   unknown: [], // fingerprints of computers that aren't paired and knocked (robustness 7)
   refusals: [], // recent link_refused sentences (robustness 9)
@@ -133,7 +133,8 @@ async function loadAll() {
       api('GET', '/v1/stats/connections'),
     ])
     Object.assign(state, { status, peers: peers.peers, jobs, settings, stats, down: null, macStartup: null })
-    if (TAURI && status.device.os === 'macos' && typeof checkMacSetup === 'function') {
+    refreshHome()
+    if (state.screen !== 'home' && TAURI && status.device.os === 'macos' && typeof checkMacSetup === 'function') {
       checkMacSetup()
     }
     // The adapter list is only for Settings; an older agent may not have it.
@@ -211,6 +212,11 @@ function onEvent(ev) {
         .slice(0, 3)
       break
     }
+    case 'peripherals':
+    case 'camera':
+    case 'mic':
+      homeUpdate(ev.type, ev[ev.type])
+      return
     case 'screen_share':
     case 'screen_sources':
       // Screen sharing lives in screens.js.
@@ -230,6 +236,10 @@ function onEvent(ev) {
 async function followEvents() {
   if (TAURI) {
     await TAURI.event.listen('link-event', (e) => onEvent(e.payload))
+    await TAURI.event.listen('media-changed', ({payload}) => {
+      refreshReceiving()
+      if (payload?.message) toast(payload.message)
+    })
     await TAURI.event.listen('mac-startup', ({ payload: [code, message] }) => {
       if (!macStartCodes.has(code)) return
       state.macStartup = code
@@ -277,14 +287,29 @@ async function followEvents() {
 
 function show(screen) {
   if (state.screen === 'screens' && screen !== 'screens' && typeof leaveScreens === 'function') leaveScreens()
+  if (!document.getElementById('screen-' + screen)) return
   state.screen = screen
+  $('#more').open = false
+  $('#back-home').hidden = screen === 'home'
+  document.body.classList.toggle('at-home', screen === 'home')
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.screen === screen))
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === `screen-${screen}`))
+  if (screen !== 'home') home.panel = null
+  window.scrollTo(0, 0)
   if (location.hash !== `#${screen}`) history.replaceState(null, '', `#${screen}`)
   render()
 }
 
-document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.screen)))
+document.querySelectorAll('[data-screen]').forEach((b) => b.addEventListener('click', () => show(b.dataset.screen)))
+document.addEventListener('click', (e) => {
+  if (!$('#more').contains(e.target)) $('#more').open = false
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('#more').open) {
+    $('#more').open = false
+    $('#more summary').focus()
+  }
+})
 
 // ---------------------------------------------------------------- top bar
 
@@ -644,7 +669,7 @@ function renderAdd() {
     </div>`
   } else if (p.state === 'paired') {
     body = `<div class="card note"><h2 style="margin-top:0">Paired${p.peer ? ` with ${esc(p.peer.name)}` : ''}</h2>
-      <p>${esc(p.text)}</p><div class="row"><button class="btn primary" id="pair-done">See my computers</button></div></div>`
+      <p>${esc(p.text)}</p><div class="row"><button class="btn primary" id="pair-done">Choose what to share</button></div></div>`
   } else if (['failed', 'cancelled', 'expired'].includes(p.state)) {
     body = `<div class="card bad"><h2 style="margin-top:0">Not paired</h2>
       <p>${esc((p.error && p.error.message) || p.text)}</p>
@@ -691,8 +716,11 @@ function renderAdd() {
     resetPairing()
   })
   on('pair-done', () => {
+    const selected = state.pairing?.peer?.id
     resetPairing()
-    show('computers')
+    if (selected) home.peer = selected
+    show('home')
+    loadAll()
   })
   on('pair-again', resetPairing)
   on('copy-ticket', () => copyText(p.ticket || '', 'The ticket was copied.'))
@@ -833,6 +861,7 @@ function renderSettings() {
   const servers = (s.introductions && s.introductions.servers) || []
   el.innerHTML = `
     <h1>Settings</h1>
+    ${keychainCard(true)}
     <div class="card">
       <h3>Open to jobs</h3>
       <p class="muted small">When this is on, your other computers can run jobs here, within these limits.</p>
@@ -888,6 +917,8 @@ function renderSettings() {
         <input type="number" id="s-speed" min="0" value="${s.speed_limit_bytes_per_sec ? Math.round(s.speed_limit_bytes_per_sec / 1e6) : ''}" placeholder="none"> MB/s</div>
       <div class="row"><button class="btn primary" id="save-more">Save</button></div>
     </div>`
+  const single = el.querySelector('[data-keys="combine"]')
+  if (single) single.onclick = () => keychainAction('combine')
   const num = (id) => {
     const v = $(id).value.trim()
     return v === '' ? null : Number(v)
@@ -1025,7 +1056,7 @@ function renderAbout() {
   el.innerHTML = `
     <h1>About Evani.Link</h1>
     <div class="card">
-      ${s ? `<p>Version ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
+      ${s ? `<p>App build 0.7.4 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
       <p class="muted small">${esc(s.introductions.text)}</p>` : ''}
       ${state.stats ? `<p class="muted small">Connection record: ${esc(state.stats.text)}</p>` : ''}
       <p class="small">Evani.Link uses Iroh (n0-computer), https://github.com/n0-computer/iroh, MIT OR Apache-2.0.</p>
@@ -1080,6 +1111,8 @@ function render() {
   renderTop()
   if (renderMacStartup()) return
   switch (state.screen) {
+    case 'home':
+      return renderHome()
     case 'computers':
       return renderComputers()
     case 'add':
@@ -1101,9 +1134,11 @@ function render() {
   }
 }
 
-const start = (location.hash || '#computers').slice(1)
-show(['computers', 'add', 'jobs', 'screens', 'input', 'codex', 'settings', 'about'].includes(start) ? start : 'computers')
-loadAll()
-followEvents()
-// A slow refresh as a safety net (the events carry the changes).
-setInterval(loadAll, 30000)
+window.addEventListener('DOMContentLoaded', () => {
+  const start = (location.hash || '#home').slice(1)
+  show(['home', 'computers', 'add', 'jobs', 'screens', 'input', 'codex', 'settings', 'about'].includes(start) ? start : 'home')
+  loadAll()
+  followEvents()
+  // The events carry changes. Refresh on a timer as a safety net.
+  setInterval(loadAll, 30000)
+})

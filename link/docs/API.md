@@ -52,7 +52,7 @@ Authorization: Bearer 3a7c...64 hex characters...e1
 
 A missing, wrong or cut-off token, a token from another settings folder, or any scheme other than `Bearer` gets **401** with `{"error":{"code":"unauthorized",...}}` and `WWW-Authenticate: Bearer realm="evani-link"`, **before** the route is even looked at. Nothing is changed.
 
-**Scoped tokens (room for Evani.App, M15).** The agent can accept extra tokens with a scope. A `read_only` token may call `GET` routes (including `/v1/events`), except `GET /v1/mic/sources/{id}/stream` (0.6.4: listening to another PC's microphone needs the full token); any other route answers 403 `read_only_token`. How Evani.App gets its own token is decided in M15. From 0.6.0 the agent also writes **`<settings folder>/api-token-app`** (same format, same protection): a scope-`app` token for Evani.App's sync client, which may call only `/v1/app/*`, `GET /v1/peers`, `GET /v1/status` and `GET /v1/events` (section 9); any other route answers 403 `forbidden`.
+**Scoped tokens (room for Evani.App, M15).** The agent can accept extra tokens with a scope. A `read_only` token may call `GET` routes (including `/v1/events`), except `GET /v1/mic/outputs`, `GET /v1/mic/sources/{id}/stream` and `GET /v1/camera/sources/{id}/stream`, which require the full token; any other route answers 403 `read_only_token`. How Evani.App gets its own token is decided in M15. From 0.6.0 the agent also writes **`<settings folder>/api-token-app`** (same format, same protection): a scope-`app` token for Evani.App's sync client, which may call only `/v1/app/*`, `GET /v1/peers`, `GET /v1/status` and `GET /v1/events` (section 9); any other route answers 403 `forbidden`.
 
 ### 1.3 Checking the server before talking to it
 
@@ -509,6 +509,10 @@ Answer: `{ "paused": true, "text": "Evani.Link is paused. Your computers stay pa
 
 The Settings screen's "Clear cache". No body. Added for M10. Answer: `{ "freed_bytes": 1500000000, "text": "Cleared the cache (1.5 GB freed)." }`.
 
+### `POST /v1/setup/keychain`
+
+Requires the full local token. The Mac app sends `{"action":"status"}` to check the running agent’s mode without reading any secrets. The response is the JSON string `"separate"`, `"single"` or `"unavailable"`. Only an explicit local choice sends `{"action":"combine"}`. This asks the agent to add one item in the user’s Mac Keychain with the two independent keys it already used to open a verified pairing list. It keeps both original items for rollback. There are no passwords or keys in a request or response. A marker called `keychain-v1.enabled` is empty. The next launch reads the combined item once. A missing expected item, damaged item or cancelled request stops startup without falling back to the original two prompts. The app’s existing explicit purge removes all three items. Test folders, Windows and unpaired Macs have no conversion option.
+
 ### `POST /v1/quit`
 
 The tray's "Quit": the agent says goodbye (`quitting`) to every computer and stops after answering. No body. Added for M10. Answer: `{ "ok": true, "text": "Evani.Link is stopping." }`.
@@ -840,6 +844,9 @@ Errors: 400 `bad_request` (bad ID), 404 `unknown_peer` (not paired), 409 `confli
 
 ## 7. Shared keyboard and mouse, and Paste from
 
+The Home view in build 0.7.4 uses a single change per `PUT /v1/input`, for example `{"share":{"id":"<paired computer ID>","device":"keyboard","allowed":true}}`. The choices are `keyboard` to send local input to the selected computer, `control` to allow that computer to control this one, and `clipboard` to allow automatic clipboard exchange with it. These requests cannot contain other patch fields. A peer’s `sharing.keyboard` and `sharing.clipboard` describe the active outgoing choices. Its `allowed` and the local `enabled` switch govern incoming control. The first per-computer change keeps the other active choices and leaves inactive grants off. Newly paired computers then start with both outgoing switches off. Older agents lack `sharing`. The legacy global controls below remain available under More.
+
+
 One mouse and keyboard work across paired computers: push the pointer through the shared edge and it carries on on the other computer; push it back and it returns. What was copied on one computer can be pasted on another. Everything travels on the paired Evani.Link connection (`link-input`; pointer moves as datagrams, everything else on a reliable stream).
 
 Both switches start **off** on every computer and need Evani Premium (`premium_needed` otherwise). A paired computer may control this one, or paste what was copied here, only when it is ticked (`allowed`) **on this computer**. The release hotkey (default `Ctrl+Alt+Esc`) works on both computers. Nothing is injected while the screen is locked or a secure screen is up; Ctrl+Alt+Delete is never sent; every key is let go after about a second of silence or when the link drops. Windows running as administrator and the lock screen can't be controlled yet.
@@ -1133,16 +1140,18 @@ Cancels it if under way (the other computer is told), deletes a received file an
 - Messages: one two-way stream per delivery round (stream kind `7`, `App`), opened by the sender, with a priority between job streams and transfers. Frames (`link_proto::app::AppFrame`, at most 263,168 bytes): `Msg { channel, id, seq, sent_unix_ms, body }` one at a time, oldest first; the receiver answers each with `Ack { seq, outcome }` once it is on its disk: `stored`, `duplicate`, `later` (inbox, quota, disk, channel limit or rate: the sender keeps it and backs off from 2 s to 30 s) or `refused` (a bad channel or body: dropped). For every message the receiver checks that the computer is still paired and the link still ready on an allowed path.
 - Files: a transfer with purpose `AppFile { channel, id, sha256 }` and one file named `<id>`; the transfer ID comes from (to, channel, id), so a send after a restart resumes. A refusal carries the reason `not_expected`.
 
-## 10. Camera sharing (0.6.4): the contract for Evani.App
+## 10. Camera sharing
 
-Either PC can let the other use its camera in calls. On the PC that uses it, a virtual camera named "<PC name> camera" appears in ordinary call apps (Teams, Zoom, Meet in a browser, Discord, the Camera app). Windows 11, one camera, 1280 x 720 at 30 a second, one PC at a time, home network only. Microphones are not part of it.
+From build 0.7.4, both Windows and macOS can send and preview cameras in either direction, including two computers on the same OS. Home uses a separate permission for each camera and paired computer. The preview needs no camera component on the receiver. On macOS, AVFoundation uses a built-in or connected physical camera. Only a local grant can ask for camera permission. Remote requests cannot trigger the Mac permission dialog. For use in other apps, the Windows 11 component below or a separate OS-compatible virtual camera is required.
+
+On Windows 11, the optional virtual camera appears as “<computer name> camera” in call apps. It uses one remote camera at a time on the home network, up to 1280 × 720 at 30 fps. Microphone permission is independent.
 
 Rules the agents enforce:
 
-- **The camera follows "Allow peripherals"** (section 11): it is lent only to the paired PCs the switch is on for, from the agent's start (the switch is remembered), with no question per use. With the switch on for no PC the camera isn't lent and `PUT /v1/camera {"sharing": true}` is refused (409 `conflict`). `PUT /v1/camera {"sharing": false}` is the lending PC's **Stop**: it holds until `PUT /v1/camera {"sharing": true}`, until the switch is turned on again for a PC, or until the agent starts again.
+- The selected peer needs camera access under section 11. The older combined switch supplies the default until a separate decision is saved.
 - **Off is instant** (Stop, or the switch turned off for that PC): every picture stops and the camera is closed (its light goes off) at once. The pictures also end at once when the link drops, leaves the home network, or the PCs are unpaired: the sharing agent asks its trust gate again every second while pictures go.
 - **Only paired PCs on the home network**: the asking PC must be on the paired list (checked before anything is read) and linked `Ready` on `Direct, same network` (or `Direct, this computer` in tests). Never over the internet or a relay, whatever "Same network only" says; there is no internet switch for the camera in this version.
-- **The camera is opened only while a call app on the other PC has the virtual camera open**, and closed as soon as it lets go.
+- Capture starts only when a peer with permission opens a preview or a call app opens its Windows virtual camera. Closing the viewer or revoking permission ends the stream.
 - **Nothing is recorded or saved** on either PC: each picture is encoded, sent on a camera connection of its own (`evani-link-camera/1`), decoded, handed to the virtual camera, and replaced by the next one.
 - **H.264 when both PCs can, else pictures**: the lending PC encodes H.264 on its graphics card; the using PC decodes it with Windows' own Media Foundation decoder (on its graphics card where it can, else on the processor). When the lending PC's card has no H.264 encoder, or the using PC has no H.264 decoder (a Windows "N" edition without its Media Feature Pack), the camera goes as JPEG pictures (picture mode), decoded by Windows' own image decoder. Evani.Link carries no video library of its own.
 - **Windows' camera privacy settings stay in charge** on both PCs and are never changed. When they block the camera, the answer says so plainly (`blocked`), and the virtual camera shows "BLOCKED BY WINDOWS CAMERA PRIVACY" in big letters instead of a black picture; with nothing to show it says "NO SIGNAL", "CAMERA SWITCHED OFF" or "CAMERA IN USE ON THE OTHER PC".
@@ -1173,6 +1182,14 @@ Both halves in one answer. No body.
 - `setup`: the camera component on this PC: `ready`, `not_set_up`, `update_needed` (an older copy), `unsafe` (the registration or file isn't safe to use: it points elsewhere, or the user could change it; never used until set up again) or `unsupported` (Windows 10 or not Windows). `setup_text` is the plain sentence.
 - `virtual_camera`: what call apps on this PC see. `state`: `none` (no PC offers its camera), `needs_setup`, `ready` ("<PC> camera is ready in your call apps."), `in_use` (a call app has it open and pictures come), `no_picture` (a call app has it open but there are no pictures; `text` says why, such as Windows' privacy settings on the other PC, or it was switched off there), `failed` (`text` says why). `name` is the camera's name in call apps ("Omen camera"), `source` the PC it shows, `pictures` how many were shown since a call app opened it (a count only).
 
+### `PUT /v1/camera/source`
+
+Send `{"id":"<device ID>"}` with the full local token to select an offered source for the Windows 11 virtual camera until the agent exits. Returns the camera state. The paired ID identifies the source even when names match. Selection does not open the camera. Close the camera in the call app before switching. An unavailable source or a change during use returns 409. Loss of a selected source never redirects the call to another camera.
+
+### `GET /v1/camera/sources/{id}/stream`
+
+Requires the full token. Starts a camera-only preview from a paired, directly linked computer on the home network. The same framing as section 6 carries JPEG pictures. The camera has its own encrypted connection and consent check. Closing the response stops watching. There is no screen fallback.
+
 ### `PUT /v1/camera`
 
 Body `{"sharing": true}` or `{"sharing": false}`. Answers as `GET /v1/camera`. `true` lends it again to the PCs "Allow peripherals" is on for and tells them at once (their `sources` and virtual camera update). `false` (Stop) ends the pictures at once: the other PC's virtual camera shows "CAMERA SWITCHED OFF" (`no_picture`). Errors: 400 `bad_request`, 409 `conflict` (`true` while the switch is on for no PC), 403 `read_only_token`.
@@ -1188,13 +1205,13 @@ Body `{"sharing": true}` or `{"sharing": false}`. Answers as `GET /v1/camera`. `
 
 ## 11. Allow peripherals (0.6.4): the contract for Evani.App
 
-One switch per paired PC: "Allow peripherals" lets that PC use this PC's keyboard and mouse, screen, camera and microphone together. Each PC's agent decides only for its own devices; Evani.App keeps the two PCs' switches the same (its app channel `evani.peripherals`, section 9) and shows a notice on both. Streams still start only when someone views or uses them.
+The combined “Allow peripherals” switch is retained for existing clients. Build 0.7.4 uses the narrower `media` permissions below. A peer can have camera or microphone access without screen or input access. Read `media.camera` and `media.mic` for saved choices and `devices` for availability on the current link.
 
 Rules the agent enforces:
 
 - **Remembered** in `peripherals.json` in the settings folder, so it holds from the agent's start, before Evani.App runs. A file that can't be read or trusted counts as off for every PC (fail closed, `text` says so) until a `PUT` sets it again; the damaged file is then kept as `peripherals.json.damaged`. Unpairing a PC forgets its switch.
 - **Stops**: `PUT /v1/camera` and `PUT /v1/mic` with `false` stop that one device for every PC (not remembered); turning the switch on for a PC lends both again.
-- **Not chosen yet** (`chosen: false`, as after the update to 0.6.4): `allowed` is `false`, the camera and microphone aren't lent to that PC, and keyboard and mouse and the screen keep their own switches for it exactly as before (sections 6 and 7). Nothing is widened by the update. Evani.App puts its remembered value once it sees `chosen: false`.
+- If the combined switch has never been chosen, `chosen` and `allowed` are false. Explicit media choices still apply. Keyboard, mouse and screen retain their own switches.
 - **On** ticks that PC in Keyboard & mouse (and turns sharing on), lends it the screen, the camera and the microphone. **Off** unticks it in Keyboard & mouse and ends every stream of that PC at once (`sharing_stopped`); its own switches can't let it back in while it is off.
 - **Older peer**: a PC on another Evani.Link version is `update_needed` and gets nothing new (its link isn't `Ready`, so no device is lent to it at all); `text` says which PC needs the update.
 - The camera and microphone are lent on the home network only (`not_home_network` otherwise); the release hotkey and pairing are never touched.
@@ -1212,6 +1229,10 @@ Rules the agent enforces:
 
 `state`: `ready`, `update_needed`, `not_home_network`, `not_linked`. `devices`: what that PC may use on this PC right now. `supports`: what this PC can lend (`input` is false without Evani Premium, `camera` off Windows, `mic` with no microphone).
 
+### `PUT /v1/peripherals/media`
+
+Use `{"id":"<paired computer ID>","device":"camera","allowed":true}` for the camera and `"device":"mic"` for the microphone. This updates only that device for that computer. It never grants keyboard, mouse, clipboard or screen access. The response has the same shape as `GET /v1/peripherals`. Each peer's `media` object shows the two independent switches. `devices` shows current availability. An older agent without `media` must be updated to use individual switches. The older combined switch replaces individual choices for the named computer.
+
 ### `PUT /v1/peripherals`
 
 Body `{"peers": [{"id": "a1a1...a1", "allowed": true}]}` (1 to 64 PCs, each once; no per-device fields). Answers as `GET /v1/peripherals`. Errors: 400 `bad_request`, 404 `unknown_peer` (a PC isn't paired: nothing changes), 403 `read_only_token`. An agent before 0.6.4 answers 404 `not_found`: fall back to `PUT /v1/input` and `PUT /v1/screen/share`, and hide the camera and microphone.
@@ -1222,7 +1243,7 @@ Body `{"peers": [{"id": "a1a1...a1", "allowed": true}]}` (1 to 64 PCs, each once
 
 ## 12. Microphone sharing (0.6.4): the contract for Evani.App
 
-A paired PC on the home network can listen to this PC's microphone inside Evani.App (dictation, calls inside Evani). Other apps don't see it as a microphone (that needs a virtual microphone driver, which reads this same stream). The microphone follows "Allow peripherals" (section 11), is opened only while someone listens, and closes the moment the last listener stops, the link drops or leaves the home network, the PCs are unpaired or the switch goes off. Windows' microphone privacy settings stay in charge: a refusal is `blocked` with a plain sentence, never worked around. Nothing is recorded.
+A paired computer on the home network can listen to the physical microphone from another Mac or Windows PC. The sender opens the default physical input only while a listener is present. The receiver can use a specific output such as headphones or a separately installed virtual audio cable for calls. Link records no media. Readers get 48 kHz mono PCM. A virtual cable should never be the default physical input.
 
 ### `GET /v1/mic`
 
@@ -1236,7 +1257,15 @@ A paired PC on the home network can listen to this PC's microphone inside Evani.
 
 ### `PUT /v1/mic`
 
-Body `{"sharing": false}`: the lending PC's **Stop** (the listener gets `ended` `sharing_stopped`). `{"sharing": true}` lends it again, only to the PCs "Allow peripherals" is on for (409 `conflict` when it is on for none). Errors: 400 `bad_request`, 403 `read_only_token`.
+Body `{"sharing": false}`: the lending PC's **Stop** (the listener gets `ended` `sharing_stopped`). `{"sharing": true}` lends it again, only to computers with permission for this device (409 `conflict` when it is on for none). Errors: 400 `bad_request`, 403 `read_only_token`.
+
+### `GET /v1/mic/outputs`
+
+The full local token can list the receiver’s audio outputs. Each entry has an opaque `id` and a display `name`. Device IDs stay local.
+
+### `POST /v1/mic/sources/{id}/listen`
+
+Send `{"output":"<local output ID>"}` to play a shared microphone on that output, including an installed virtual audio cable. Uses the same permission gate and stream as the raw microphone route. Only framed JSON status records return to the window. Closing the response stops playback. A missing output is an error and never redirects audio to another device.
 
 ### `GET /v1/mic/sources/{id}/stream`
 

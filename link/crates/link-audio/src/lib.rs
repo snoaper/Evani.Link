@@ -19,6 +19,7 @@
 
 pub mod capture;
 pub mod listen;
+pub mod playback;
 pub mod proto;
 pub mod share;
 

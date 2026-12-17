@@ -22,5 +22,10 @@ keyring.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Same Keychain backend and secret-buffer clearing crate already in Cargo.lock.
+security-framework = "3.7.0"
+zeroize = "1.9.1"
+
 [lints]
 workspace = true

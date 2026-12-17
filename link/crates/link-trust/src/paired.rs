@@ -22,6 +22,9 @@ use std::{
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
 
+#[cfg(target_os = "macos")]
+pub mod mac_keys;
+
 use crate::keystore::{
     Ensured, Patience, SecretStore, StoreError, ensure_kept, get_expected, set_kept,
 };

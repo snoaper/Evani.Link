@@ -969,6 +969,22 @@ impl ResourcesSummary {
     }
 }
 
+/// Only the local, full-token setup interface may combine existing items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum KeychainSetup {
+    Status,
+    Combine,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeychainMode {
+    Unavailable,
+    Separate,
+    Single,
+}
+
 /// One paired computer (`GET /v1/peers`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Peer {

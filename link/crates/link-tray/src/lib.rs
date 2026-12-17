@@ -373,6 +373,16 @@ pub fn allowed_request(method: &str, path: &str) -> Result<(), String> {
     if path.starts_with("/v1/events") {
         return Err("Events reach the window through the tray app.".into());
     }
+    if (path.starts_with("/v1/mic/sources/") || path.starts_with("/v1/camera/sources/"))
+        && path.split('?').next().is_some_and(|p| {
+            matches!(
+                p.trim_end_matches('/').rsplit('/').next(),
+                Some("stream" | "listen")
+            )
+        })
+    {
+        return Err("Use the dedicated camera and microphone controls for media streams.".into());
+    }
     if is_screen_stream(path) {
         return Err("Pictures reach the window through the tray app's screen_watch.".into());
     }
@@ -855,6 +865,10 @@ mod tests {
         assert!(allowed_request("GET", "/v1/screen/sources").is_ok());
         assert!(allowed_request("PUT", "/v1/screen/share").is_ok());
         assert!(allowed_request("GET", "/v1/screen/sources/abcd/stream?codec=jpeg").is_err());
+        assert!(allowed_request("GET", "/v1/camera/sources/abcd/stream").is_err());
+        assert!(allowed_request("GET", "/v1/mic/sources/abcd/stream?foo").is_err());
+        assert!(allowed_request("POST", "/v1/mic/sources/abcd/listen").is_err());
+        assert!(allowed_request("PUT", "/v1/camera/source").is_ok());
     }
 
     /// A stand-in agent that ends at once with a crash code, started hidden.

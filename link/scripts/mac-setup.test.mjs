@@ -124,3 +124,9 @@ test('no startup action can launch an extra child while the agent is busy', asyn
   await Promise.all([ui.macStartupAction('retry'), ui.macStartupAction('retry')])
   assert.deepEqual(calls, [['retry_mac_startup', undefined]])
 })
+
+test('combined Keychain startup asks for no second item or app password',()=>{
+  const {ui}=startScreen('mac_single')
+  assert.match(ui.macStartupContent('mac_single'),/Mac Keychain/)
+  assert.doesNotMatch(ui.macStartupContent('mac_single'),/Item [12] of 2|two items|<input|retry-start/)
+})

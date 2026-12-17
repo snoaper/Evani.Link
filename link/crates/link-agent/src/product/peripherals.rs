@@ -25,7 +25,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -70,6 +70,17 @@ pub(crate) enum Choice {
 struct SavedFile {
     version: u32,
     peers: Vec<SavedPeer>,
+    // Omit when unused. Older agents reject an unknown field, never falling
+    // back to a broader grant when a specific permission has been revoked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    media: Vec<SavedMedia>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedMedia {
+    id: api::DeviceId,
+    access: api::MediaAccess,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +96,7 @@ struct SavedPeer {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Book {
     peers: HashMap<EndpointId, (bool, u64)>,
+    media: HashMap<EndpointId, api::MediaAccess>,
     /// The file couldn't be read or trusted: the plain sentence. Every PC is Off.
     refused: Option<String>,
 }
@@ -101,6 +113,23 @@ impl Book {
         }
     }
 
+    fn media_access(&self, key: &EndpointId) -> api::MediaAccess {
+        if self.refused.is_some() {
+            return api::MediaAccess::default();
+        }
+        let combined = self.choice(key) == Choice::On;
+        self.media.get(key).copied().unwrap_or(api::MediaAccess {
+            camera: combined,
+            mic: combined,
+        })
+    }
+
+    fn set_media(&mut self, key: EndpointId, device: api::MediaDevice, allowed: bool) {
+        let mut access = self.media_access(&key);
+        access.set(device, allowed);
+        self.media.insert(key, access);
+    }
+
     fn changed_at(&self, key: &EndpointId) -> u64 {
         self.peers.get(key).map(|(_, t)| *t).unwrap_or(0)
     }
@@ -108,6 +137,7 @@ impl Book {
     fn refused(why: &str) -> Book {
         Book {
             peers: HashMap::new(),
+            media: HashMap::new(),
             refused: Some(format!(
                 "Evani.Link couldn't use its Allow peripherals settings ({why}), so they are off for every PC until they are set again."
             )),
@@ -141,8 +171,18 @@ fn parse(text: &str) -> Book {
             return Book::refused("the file names a PC twice");
         }
     }
+    let mut media = HashMap::new();
+    for entry in file.media {
+        let Some(key) = convert::endpoint_id(&entry.id) else {
+            return Book::refused("a media permission has an invalid computer ID");
+        };
+        if media.insert(key, entry.access).is_some() {
+            return Book::refused("a media permission names a computer twice");
+        }
+    }
     Book {
         peers,
+        media,
         refused: None,
     }
 }
@@ -161,9 +201,19 @@ fn save(dir: &Path, book: &Book) -> std::io::Result<()> {
         })
         .collect();
     peers.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    let mut media: Vec<_> = book
+        .media
+        .iter()
+        .map(|(key, access)| SavedMedia {
+            id: convert::device_id(key),
+            access: *access,
+        })
+        .collect();
+    media.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
     let file = SavedFile {
         version: FILE_VERSION,
         peers,
+        media,
     };
     let text = serde_json::to_string_pretty(&file).map_err(std::io::Error::other)? + "\n";
     let tmp = path.with_extension("json.tmp");
@@ -174,6 +224,10 @@ fn save(dir: &Path, book: &Book) -> std::io::Result<()> {
 /// The switches and the per-device stops that sit beside them.
 pub(crate) struct Peripherals {
     book: Mutex<Book>,
+    // Tickets belong to the device, never to a particular dialog. A later
+    // Stop makes an earlier grant stale while the OS sheet is still open.
+    camera_ticket: AtomicU64,
+    mic_ticket: AtomicU64,
     /// The owner's own "Share this screen" (off at every start): what the screen does for a PC
     /// the switch isn't chosen for.
     pub(crate) share_screen: AtomicBool,
@@ -195,12 +249,36 @@ impl Peripherals {
         }
         Peripherals {
             book: Mutex::new(book),
+            camera_ticket: AtomicU64::new(0),
+            mic_ticket: AtomicU64::new(0),
             share_screen: AtomicBool::new(false),
             camera_stopped: AtomicBool::new(false),
             mic_stopped: AtomicBool::new(false),
             last: Mutex::new(None),
             mic_look: super::slow::SlowLook::new(MIC_LOOK_FRESH),
         }
+    }
+
+    fn ticket(&self, device: api::MediaDevice) -> &AtomicU64 {
+        match device {
+            api::MediaDevice::Camera => &self.camera_ticket,
+            api::MediaDevice::Mic => &self.mic_ticket,
+        }
+    }
+
+    fn invalidate_pending(&self) {
+        self.camera_ticket.fetch_add(1, Ordering::SeqCst);
+        self.mic_ticket.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn set_stopped(&self, device: api::MediaDevice, stopped: bool) -> bool {
+        let _guard = self.book();
+        self.ticket(device).fetch_add(1, Ordering::SeqCst);
+        let flag = match device {
+            api::MediaDevice::Camera => &self.camera_stopped,
+            api::MediaDevice::Mic => &self.mic_stopped,
+        };
+        flag.swap(stopped, Ordering::SeqCst)
     }
 
     fn book(&self) -> std::sync::MutexGuard<'_, Book> {
@@ -318,30 +396,32 @@ impl Product {
         }
     }
 
-    /// Whether this camera is lent to `key`: only when the switch is on for it.
     pub(crate) fn camera_lend(&self, key: &EndpointId) -> Result<(), String> {
-        match self.peripherals_choice(key) {
-            Choice::On => Ok(()),
-            Choice::Off => Err(self.turned_off_for(key)),
-            Choice::NotChosen => Err(format!(
-                "{} doesn't lend its camera to {}. Turn on Allow peripherals for it.",
-                self.device_name,
-                self.peer_name(key)
-            )),
+        if self.peripherals.book().media_access(key).camera {
+            return Ok(());
         }
+        Err(format!(
+            "On {}, turn on Camera for {}.",
+            self.device_name,
+            self.peer_name(key)
+        ))
     }
 
-    /// Whether this microphone is lent to `key`: only when the switch is on for it.
     pub(crate) fn mic_lend(&self, key: &EndpointId) -> Result<(), String> {
-        match self.peripherals_choice(key) {
-            Choice::On => Ok(()),
-            Choice::Off => Err(self.turned_off_for(key)),
-            Choice::NotChosen => Err(format!(
-                "{} doesn't lend its microphone to {}. Turn on Allow peripherals for it.",
-                self.device_name,
-                self.peer_name(key)
-            )),
+        if self.peripherals.book().media_access(key).mic {
+            return Ok(());
         }
+        Err(format!(
+            "On {}, turn on Microphone for {}.",
+            self.device_name,
+            self.peer_name(key)
+        ))
+    }
+
+    pub(crate) fn any_media_allowed(&self, device: api::MediaDevice) -> bool {
+        let keys = self.paired_list().keys();
+        let book = self.peripherals.book();
+        keys.iter().any(|k| book.media_access(k).allows(device))
     }
 
     /// Wiring done once at start, before any link: who each device is lent to, and the
@@ -393,8 +473,10 @@ impl Product {
     pub(crate) fn apply_peripherals(&self) -> (bool, bool, bool) {
         let any_on = self.any_peripherals_on();
         let screen_on = self.peripherals.share_screen.load(Ordering::SeqCst) || any_on;
-        let camera_on = any_on && !self.peripherals.camera_stopped.load(Ordering::SeqCst);
-        let mic_on = any_on && !self.peripherals.mic_stopped.load(Ordering::SeqCst);
+        let camera_on = self.any_media_allowed(api::MediaDevice::Camera)
+            && !self.peripherals.camera_stopped.load(Ordering::SeqCst);
+        let mic_on = self.any_media_allowed(api::MediaDevice::Mic)
+            && !self.peripherals.mic_stopped.load(Ordering::SeqCst);
         let changed = (
             self.screen.set_sharing(screen_on),
             self.camera.set_sharing(camera_on),
@@ -475,11 +557,12 @@ impl Product {
         }
     }
 
-    /// This PC can lend a camera: Windows, or the test pattern.
     fn camera_supported(&self) -> bool {
-        cfg!(windows)
-            || !camera::source_from_hook(std::env::var(camera::TEST_CAMERA_ENV).ok().as_deref())
-                .is_camera()
+        cfg!(any(windows, target_os = "macos"))
+            || matches!(
+                camera::source_from_hook(std::env::var(camera::TEST_CAMERA_ENV).ok().as_deref()),
+                link_screen::Source::TestCamera { .. }
+            )
     }
 
     /// This PC has a microphone (or the test tone), looked at every half minute at most (off the
@@ -514,6 +597,7 @@ impl Product {
                     allowed: choice == Choice::On,
                     chosen: choice != Choice::NotChosen,
                     changed_unix_ms: book.changed_at(k),
+                    media: Some(book.media_access(k)),
                     state: link,
                     devices: if link == api::PeripheralsLink::UpdateNeeded {
                         api::Devices::default()
@@ -578,7 +662,9 @@ impl Product {
     pub(crate) fn peripherals_forget(&self, key: &EndpointId) {
         let saved = {
             let mut book = self.peripherals.book();
-            if book.refused.is_none() && book.peers.remove(key).is_some() {
+            self.peripherals.invalidate_pending();
+            let media_removed = book.media.remove(key).is_some();
+            if book.refused.is_none() && (book.peers.remove(key).is_some() || media_removed) {
                 Some(save(&self.dir, &book))
             } else {
                 None
@@ -594,6 +680,111 @@ impl Product {
     /// `GET /v1/peripherals`.
     pub(crate) fn api_peripherals(&self) -> api::PeripheralsState {
         self.peripherals_state()
+    }
+
+    /// A narrow grant never calls peripherals_to_input, touches screen sharing
+    /// or enables a different peer. A global Stop remains in force for others.
+    pub(crate) async fn api_set_media(
+        self: &Arc<Self>,
+        req: api::MediaRequest,
+    ) -> ApiResult<api::PeripheralsState> {
+        let key = convert::endpoint_id(&req.id).ok_or_else(ApiError::unknown_peer)?;
+        if !self.paired_list().contains(&key) {
+            return Err(ApiError::unknown_peer());
+        }
+        let ticket = {
+            let book = self.peripherals.book();
+            if let Some(message) = &book.refused {
+                return Err(ApiError::conflict("conflict", message.clone()));
+            }
+            self.peripherals
+                .ticket(req.device)
+                .fetch_add(1, Ordering::SeqCst)
+                .wrapping_add(1)
+        };
+        if req.allowed {
+            self.check_media_permission(req.device).await?;
+        }
+        {
+            // Recheck the pairing after any OS dialog. Lock order matches peripherals_state.
+            let paired = self.paired_list();
+            if !paired.contains(&key) || paired.refusal().is_some() {
+                return Err(ApiError::unknown_peer());
+            }
+            let mut book = self.peripherals.book();
+            if let Some(message) = &book.refused {
+                return Err(ApiError::conflict("conflict", message.clone()));
+            }
+            if self.peripherals.ticket(req.device).load(Ordering::SeqCst) != ticket {
+                return Err(ApiError::conflict(
+                    "conflict",
+                    "A newer sharing choice replaced this request.",
+                ));
+            }
+            let stopped = match req.device {
+                api::MediaDevice::Camera => &self.peripherals.camera_stopped,
+                api::MediaDevice::Mic => &self.peripherals.mic_stopped,
+            };
+            let mut next = book.clone();
+            next.media.retain(|id, _| paired.contains(id));
+            if req.allowed && stopped.load(Ordering::SeqCst) {
+                for other in paired.keys() {
+                    if other != key && next.media_access(&other).allows(req.device) {
+                        next.set_media(other, req.device, false);
+                    }
+                }
+            }
+            next.set_media(key, req.device, req.allowed);
+            save(&self.dir, &next).map_err(|e| {
+                ApiError::unavailable(format!("Could not save your device choice. {e}"))
+            })?;
+            *book = next;
+            if req.allowed {
+                stopped.store(false, Ordering::SeqCst);
+            }
+        }
+        self.apply_peripherals();
+        self.announce_lending();
+        self.publish_camera();
+        self.publish_mic();
+        Ok(self.publish_peripherals(true))
+    }
+
+    async fn check_media_permission(&self, device: api::MediaDevice) -> ApiResult<()> {
+        match device {
+            api::MediaDevice::Camera if !self.camera_supported() => {
+                return Err(ApiError::conflict(
+                    "conflict",
+                    "This computer cannot share a camera.",
+                ));
+            }
+            api::MediaDevice::Mic if !self.mic_supported() => {
+                return Err(ApiError::conflict(
+                    "conflict",
+                    "Connect a microphone to this computer first.",
+                ));
+            }
+            _ => {}
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let video = device == api::MediaDevice::Camera;
+            let real = if video {
+                camera::source_from_hook(std::env::var(camera::TEST_CAMERA_ENV).ok().as_deref())
+                    == link_screen::Source::Camera
+            } else {
+                self.mic.source().is_microphone()
+            };
+            if real {
+                tokio::task::spawn_blocking(move || {
+                    link_screen::capture::request_media_access(video)
+                })
+                .await
+                .map_err(|e| ApiError::unavailable(e.to_string()))?
+                .map_err(|e| ApiError::conflict("conflict", e))?;
+            }
+        }
+        Ok(())
     }
 
     /// `PUT /v1/peripherals`: every PC named must be paired (else nothing changes). On ticks it
@@ -637,16 +828,29 @@ impl Product {
                     turned.push((*key, was, is));
                 }
                 // Each PUT is on record with its time, even when the value is the same.
+                // A background replay of an old combined On must never
+                // silently undo a later camera or mic denial.
+                if !*allowed || was != is {
+                    next.media.remove(key);
+                }
                 next.peers.insert(*key, (*allowed, now));
             }
             // Forget PCs that are no longer paired.
             next.peers.retain(|k, _| paired.contains(k));
+            next.media.retain(|k, _| paired.contains(k));
             save(&self.dir, &next).map_err(|e| {
                 ApiError::unavailable(format!(
                     "The Allow peripherals settings couldn't be saved: {e}."
                 ))
             })?;
+            self.peripherals.invalidate_pending();
             *book = next;
+            if turned.iter().any(|(_, _, is)| *is == Choice::On) {
+                self.peripherals
+                    .camera_stopped
+                    .store(false, Ordering::SeqCst);
+                self.peripherals.mic_stopped.store(false, Ordering::SeqCst);
+            }
         }
         for (key, was, is) in &turned {
             info!(
@@ -659,14 +863,6 @@ impl Product {
                     Choice::NotChosen => "not set",
                 }
             );
-        }
-        let any_turned_on = turned.iter().any(|(_, _, is)| *is == Choice::On);
-        if any_turned_on {
-            // A new grant lends the camera and microphone again after a Stop.
-            self.peripherals
-                .camera_stopped
-                .store(false, Ordering::SeqCst);
-            self.peripherals.mic_stopped.store(false, Ordering::SeqCst);
         }
         self.peripherals_to_input(&turned);
         self.apply_peripherals();
@@ -742,6 +938,52 @@ mod tests {
             .prefix(&format!("{tag}-"))
             .tempdir_in(root)
             .unwrap()
+    }
+
+    #[test]
+    fn a_stop_invalidates_a_pending_os_grant_for_that_device_only() {
+        let dir = folder("late-grant");
+        let p = Peripherals::open(dir.path());
+        let camera = api::MediaDevice::Camera;
+        let mic = api::MediaDevice::Mic;
+        let pending = p.ticket(camera).fetch_add(1, Ordering::SeqCst) + 1;
+        p.set_stopped(mic, true);
+        assert_eq!(p.ticket(camera).load(Ordering::SeqCst), pending);
+        p.set_stopped(camera, true);
+        assert_ne!(p.ticket(camera).load(Ordering::SeqCst), pending);
+        assert!(p.camera_stopped.load(Ordering::SeqCst));
+        assert_eq!(p.book().media_access(&key(1)), api::MediaAccess::default());
+    }
+
+    #[test]
+    fn each_media_decision_is_local_and_narrow_even_after_reloading() {
+        let d = folder("media-roundtrip");
+        let mut b = Book::default();
+        b.peers.insert(key(1), (true, 5));
+        assert!(b.media_access(&key(1)).mic && b.media_access(&key(1)).camera);
+        b.set_media(key(1), api::MediaDevice::Camera, false);
+        b.set_media(key(2), api::MediaDevice::Camera, true);
+        save(d.path(), &b).unwrap();
+        let back = load(d.path());
+        assert_eq!(back, b);
+        assert!(back.media_access(&key(1)).mic && !back.media_access(&key(1)).camera);
+        assert!(back.media_access(&key(2)).camera && !back.media_access(&key(2)).mic);
+        assert_eq!(back.choice(&key(2)), Choice::NotChosen);
+        assert_eq!(back.media_access(&key(3)), api::MediaAccess::default());
+    }
+
+    #[test]
+    fn invalid_or_duplicate_media_grants_fail_closed() {
+        let row = serde_json::json!({"id":convert::device_id(&key(1)),"access":{"mic":false,"camera":true}});
+        for media in [
+            serde_json::json!([row, row]),
+            serde_json::json!([{"id":"invalid","access":{"mic":true,"camera":true}}]),
+            serde_json::json!([{"id":convert::device_id(&key(1)), "access":{"camera":true}}]),
+        ] {
+            let b = parse(&serde_json::json!({"version":1,"peers":[],"media":media}).to_string());
+            assert!(b.refused.is_some());
+            assert_eq!(b.media_access(&key(1)), api::MediaAccess::default());
+        }
     }
 
     #[test]

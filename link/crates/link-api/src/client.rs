@@ -713,11 +713,43 @@ impl Client {
     /// `GET /v1/mic/sources/{id}/stream`: listens to a PC's microphone. Drop the stream to
     /// stop listening.
     pub async fn mic_stream(&self, id: &DeviceId) -> Result<MicStream, ClientError> {
-        let path = format!("/v1/mic/sources/{}/stream", id.as_str());
+        self.audio_stream(
+            "GET",
+            format!("/v1/mic/sources/{}/stream", id.as_str()),
+            None,
+        )
+        .await
+    }
+
+    pub async fn audio_outputs(&self) -> Result<Vec<crate::mic::AudioOutput>, ClientError> {
+        self.call("GET", "/v1/mic/outputs", None).await
+    }
+
+    pub async fn listen_mic(
+        &self,
+        id: &DeviceId,
+        output: String,
+    ) -> Result<MicStream, ClientError> {
+        let body = serde_json::to_vec(&crate::mic::ListenRequest { output })
+            .map_err(ClientError::protocol)?;
+        self.audio_stream(
+            "POST",
+            format!("/v1/mic/sources/{}/listen", id.as_str()),
+            Some(body),
+        )
+        .await
+    }
+
+    async fn audio_stream(
+        &self,
+        method: &str,
+        path: String,
+        body: Option<Vec<u8>>,
+    ) -> Result<MicStream, ClientError> {
         let fut = async {
             let (mut sender, task) = self.open().await?;
             let token = self.token(false)?;
-            let req = Self::build("GET", &path, Self::bearer(&token), None)?;
+            let req = Self::build(method, &path, Self::bearer(&token), body)?;
             let resp = sender.send_request(req).await.map_err(ClientError::io)?;
             let status = resp.status().as_u16();
             if status != 200 {
@@ -801,6 +833,34 @@ impl Client {
             id.as_str(),
             query.to_query()
         );
+        self.picture_stream(path).await
+    }
+
+    /// Select a virtual camera source for the running agent.
+    pub async fn select_camera(&self, id: &DeviceId) -> Result<crate::CameraState, ClientError> {
+        self.call(
+            "PUT",
+            "/v1/camera/source",
+            Some(&crate::CameraSelection { id: id.clone() }),
+        )
+        .await
+    }
+
+    /// Camera-only JPEG stream. No screen access is requested.
+    pub async fn camera_stream(&self, id: &DeviceId) -> Result<ScreenStream, ClientError> {
+        self.picture_stream(format!("/v1/camera/sources/{}/stream", id.as_str()))
+            .await
+    }
+
+    /// A single media grant. This never updates input or screen permissions.
+    pub async fn set_media(
+        &self,
+        req: &crate::MediaRequest,
+    ) -> Result<crate::PeripheralsState, ClientError> {
+        self.call("PUT", "/v1/peripherals/media", Some(req)).await
+    }
+
+    async fn picture_stream(&self, path: String) -> Result<ScreenStream, ClientError> {
         let fut = async {
             let (mut sender, task) = self.open().await?;
             let token = self.token(false)?;

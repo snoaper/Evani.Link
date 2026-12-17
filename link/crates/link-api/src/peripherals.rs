@@ -42,6 +42,46 @@ pub struct Devices {
     pub mic: bool,
 }
 
+/// A media grant is independent of permission to control a computer or see its screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaAccess {
+    pub camera: bool,
+    pub mic: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaDevice {
+    Camera,
+    Mic,
+}
+
+impl MediaAccess {
+    pub fn set(&mut self, device: MediaDevice, allowed: bool) {
+        match device {
+            MediaDevice::Camera => self.camera = allowed,
+            MediaDevice::Mic => self.mic = allowed,
+        }
+    }
+
+    pub fn allows(&self, device: MediaDevice) -> bool {
+        match device {
+            MediaDevice::Camera => self.camera,
+            MediaDevice::Mic => self.mic,
+        }
+    }
+}
+
+/// One local decision for exactly one paired computer and one media device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaRequest {
+    pub id: DeviceId,
+    pub device: MediaDevice,
+    pub allowed: bool,
+}
+
 /// One paired PC in `GET /v1/peripherals`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeripheralsPeer {
@@ -49,9 +89,8 @@ pub struct PeripheralsPeer {
     pub name: String,
     /// That PC may use this PC's keyboard and mouse, screen, camera and microphone.
     pub allowed: bool,
-    /// The switch was set for that PC (by `PUT`). While `false`, `allowed` is `false`, the
-    /// camera and microphone aren't lent to it, and keyboard and mouse and screen keep their
-    /// own switches for it exactly as before 0.6.4.
+    /// The legacy group switch was explicitly set for this computer. An
+    /// independent camera or microphone decision does not change this field.
     pub chosen: bool,
     /// When the switch was last set, in milliseconds since 1970 (0 when never).
     #[serde(default)]
@@ -61,13 +100,16 @@ pub struct PeripheralsPeer {
     pub text: String,
     /// What it may use on this PC right now.
     pub devices: Devices,
+    /// Absent on older agents, which offered only the combined switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaAccess>,
 }
 
 /// `GET /v1/peripherals` and `PUT /v1/peripherals` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeripheralsState {
     pub peers: Vec<PeripheralsPeer>,
-    /// What this PC can lend: `input` false without Evani Premium, `camera` false off Windows,
+    /// What this PC can lend: `input` false without Evani Premium, `camera` true on macOS and Windows,
     /// `mic` false with no microphone.
     pub supports: Devices,
     /// A plain sentence for the whole.
@@ -131,6 +173,7 @@ mod tests {
                 state: PeripheralsLink::UpdateNeeded,
                 text: "Omen needs the latest Evani.App for Allow peripherals.".into(),
                 devices: Devices::default(),
+                media: None,
             }],
             supports: Devices {
                 input: true,

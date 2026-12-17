@@ -584,6 +584,30 @@ async fn not_allowed_unpaired_and_no_premium_are_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoking_control_mid_crossing_returns_the_pointer_without_blocking() {
+    let p = ready_pair().await;
+    cross(&p).await;
+    assert!(p.a.source.grabbed());
+    p.b.host.allowed.store(false, Ordering::SeqCst);
+    let svc = p.b.svc.clone();
+    let (done, rx) = tokio::sync::oneshot::channel();
+    let handle = tokio::runtime::Handle::current();
+    std::thread::spawn(move || {
+        let _enter = handle.enter();
+        svc.set_config(svc.config());
+        let _ = done.send(());
+    });
+    tokio::time::timeout(Duration::from_secs(3), rx)
+        .await
+        .expect("revocation blocked on the active input lock")
+        .unwrap();
+    until("controller stopped and pointer returned", 3000, || {
+        !p.a.source.grabbed() && !matches!(p.b.svc.status().mode, Mode::Controlled(_))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn crossing_moves_types_and_comes_back() {
     let p = pair().await;
     turn_on(&p);

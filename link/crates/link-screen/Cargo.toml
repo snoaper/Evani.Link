@@ -50,6 +50,9 @@ objc2-core-graphics.workspace = true
 objc2-core-foundation.workspace = true
 block2.workspace = true
 
+[build-dependencies]
+cc.workspace = true
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 

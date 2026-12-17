@@ -357,6 +357,8 @@ pub struct Product {
     pub device_name: String,
     pub app_version: String,
     pub identity: Identity,
+    #[cfg(target_os = "macos")]
+    mac_grouped: tokio::sync::Mutex<bool>,
     store: Arc<Closable<Arc<dyn SecretStore>>>,
     /// This computer's key when the key store keeps it (not a key made for this run
     /// only, until "Remove all pairings" keeps it): checked while the agent runs and
@@ -458,7 +460,7 @@ impl std::fmt::Debug for Product {
     }
 }
 
-/// The Mac tray owns this child's stdout during setup. These three fixed bytes
+/// The Mac tray owns this child's stdout during setup. These fixed markers
 /// identify the operation in progress, never a secret or an approval result.
 /// An absent tray or closed pipe must not affect agent startup.
 #[cfg(target_os = "macos")]
@@ -476,6 +478,24 @@ impl Product {
         let dirs = agent.dirs().clone();
         let dir = dirs.settings.clone();
         let mut store: Arc<dyn SecretStore> = Arc::new(OsStore::for_config_dir(&dir));
+        // Only the installed user's store is eligible. A denial is final for
+        // this start and never falls through to the legacy Keychain entries.
+        #[cfg(target_os = "macos")]
+        let mac_grouped = if OsStore::for_config_dir(&dir).scope() == "default" {
+            mac_setup_step(b'K');
+            let d = dir.clone();
+            if let Some(keys) =
+                tokio::task::spawn_blocking(move || link_trust::paired::mac_keys::open(&d))
+                    .await??
+            {
+                store = Arc::new(keys);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         // Desktop tests create three throwaway identities. The agent and test
         // harness have different signatures, so cross-process Keychain cleanup
         // would ask the developer for access to each test key.
@@ -500,7 +520,9 @@ impl Product {
         // Closed when the agent stops: nothing is written after that ([`Product::stop`]).
         let store = Arc::new(Closable::new(store));
         #[cfg(target_os = "macos")]
-        mac_setup_step(b'1');
+        if !mac_grouped {
+            mac_setup_step(b'1');
+        }
         let identity = {
             let (d, s) = (dir.clone(), store.clone());
             tokio::task::spawn_blocking(move || identity::load_or_create(&d, s.as_ref())).await??
@@ -521,7 +543,9 @@ impl Product {
             PairedList::refused(&dir, &e)
         } else {
             #[cfg(target_os = "macos")]
-            mac_setup_step(b'2');
+            if !mac_grouped {
+                mac_setup_step(b'2');
+            }
             let (d, s) = (dir.clone(), store.clone());
             match tokio::task::spawn_blocking(move || PairedList::load(&d, s.as_ref())).await? {
                 Ok(l) => l,
@@ -683,6 +707,8 @@ impl Product {
                 (identity.source != KeySource::Missing).then(|| identity.secret.clone()),
             ),
             identity,
+            #[cfg(target_os = "macos")]
+            mac_grouped: tokio::sync::Mutex::new(mac_grouped),
             store,
             paired,
             settings: Mutex::new(settings),
@@ -1405,7 +1431,10 @@ impl AgentHooks for ProductHooks {
 pub fn forget_secrets(config_dir: &Path) -> Result<(), link_trust::keystore::StoreError> {
     let store = OsStore::for_config_dir(config_dir);
     identity::forget(&store)?;
-    store.delete(link_trust::paired::SEAL_KEY)
+    store.delete(link_trust::paired::SEAL_KEY)?;
+    #[cfg(target_os = "macos")]
+    link_trust::paired::mac_keys::purge(config_dir)?;
+    Ok(())
 }
 
 #[cfg(test)]

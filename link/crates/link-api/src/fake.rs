@@ -54,6 +54,7 @@ pub struct FakeState {
     pub camera_sharing: bool,
     /// "Allow peripherals" per paired (fake) computer, once set (0.6.4).
     pub peripherals: Vec<(DeviceId, bool, u64)>,
+    pub media: Vec<(DeviceId, crate::MediaAccess)>,
     /// This (fake) computer's microphone is lent (0.6.4).
     pub mic_sharing: bool,
     /// Paired computers sharing their screen (none until a test adds one).
@@ -246,6 +247,7 @@ impl FakeCore {
                 screen_sharing: false,
                 camera_sharing: false,
                 peripherals: Vec::new(),
+                media: Vec::new(),
                 mic_sharing: false,
                 screen_sources: Vec::new(),
                 input: crate::input::InputSettings::default(),
@@ -338,6 +340,7 @@ impl FakeCore {
             s.input_screen = vec![mb(0, 0, 2880, 1800, 200)];
             s.input.peers = vec![
                 crate::input::InputPeerSetting {
+                    sharing: None,
                     id: fake_device_id(0xa1),
                     side: crate::input::ScreenSide::Right,
                     // Nobody is allowed until the owner ticks it (M4 check 1).
@@ -352,6 +355,7 @@ impl FakeCore {
                     switch_hotkey: None,
                 },
                 crate::input::InputPeerSetting {
+                    sharing: None,
                     id: fake_device_id(0xb2),
                     side: crate::input::ScreenSide::Left,
                     allowed: false,
@@ -502,12 +506,22 @@ impl FakeCore {
                     _ => PeripheralsLink::NotLinked,
                 };
                 let ready = state == PeripheralsLink::Ready && allowed;
+                let access = s
+                    .media
+                    .iter()
+                    .find(|(id, _)| id == &p.id)
+                    .map(|(_, m)| *m)
+                    .unwrap_or(crate::MediaAccess {
+                        camera: allowed,
+                        mic: allowed,
+                    });
                 PeripheralsPeer {
                     id: p.id.clone(),
                     name: p.name.clone(),
                     allowed,
                     chosen,
                     changed_unix_ms: at,
+                    media: Some(access),
                     state,
                     text: match (state, allowed) {
                         (PeripheralsLink::UpdateNeeded, _) => format!(
@@ -520,8 +534,10 @@ impl FakeCore {
                     devices: Devices {
                         input: ready,
                         screen: ready,
-                        camera: ready,
-                        mic: ready,
+                        camera: state == PeripheralsLink::Ready
+                            && access.camera
+                            && s.camera_sharing,
+                        mic: state == PeripheralsLink::Ready && access.mic && s.mic_sharing,
                     },
                 }
             })
@@ -1077,6 +1093,7 @@ impl FakeCore {
                     os: p.os.clone(),
                     side: set.side,
                     allowed: set.allowed,
+                    sharing: Some(s.input.sharing_for(&set)),
                     linked,
                     state: state.into(),
                     text,
@@ -1706,6 +1723,79 @@ impl Core for FakeCore {
         Ok(camera)
     }
 
+    async fn set_media(&self, req: crate::MediaRequest) -> ApiResult<crate::PeripheralsState> {
+        let mut access = self
+            .peripherals_state()
+            .peers
+            .into_iter()
+            .find(|p| p.id == req.id)
+            .and_then(|p| p.media)
+            .ok_or_else(ApiError::unknown_peer)?;
+        access.set(req.device, req.allowed);
+        {
+            let mut s = self.lock();
+            s.media.retain(|(id, _)| id != &req.id);
+            s.media.push((req.id, access));
+            let unmodified = s
+                .peripherals
+                .iter()
+                .any(|(id, on, _)| *on && !s.media.iter().any(|(k, _)| k == id));
+            s.camera_sharing = unmodified || s.media.iter().any(|(_, a)| a.camera);
+            s.mic_sharing = unmodified || s.media.iter().any(|(_, a)| a.mic);
+        }
+        let state = self.peripherals_state();
+        self.bus.publish(Event::Peripherals {
+            peripherals: Box::new(state.clone()),
+        });
+        Ok(state)
+    }
+
+    async fn select_camera(&self, id: &DeviceId) -> ApiResult<crate::CameraState> {
+        let p = self
+            .peripherals_state()
+            .peers
+            .into_iter()
+            .find(|p| &p.id == id)
+            .ok_or_else(ApiError::unknown_peer)?;
+        if !p.devices.camera {
+            return Err(ApiError::conflict("conflict", "This camera is off."));
+        }
+        let mut state = self.camera().await?;
+        state.virtual_camera.source = Some(crate::ScreenPeer {
+            id: p.id,
+            name: p.name,
+        });
+        Ok(state)
+    }
+
+    async fn camera_stream(&self, id: &DeviceId) -> ApiResult<mpsc::Receiver<Bytes>> {
+        let peer = self
+            .peripherals_state()
+            .peers
+            .into_iter()
+            .find(|p| &p.id == id)
+            .ok_or_else(ApiError::unknown_peer)?;
+        if !peer.devices.camera {
+            return Err(ApiError::conflict("conflict", "This camera is off."));
+        }
+        let (tx, rx) = mpsc::channel(2);
+        let started = serde_json::json!({"type": "started", "codec": "jpeg", "width": 320, "height": 180, "fps": 15, "source": {"id": peer.id, "name": peer.name}});
+        let _ = tx.try_send(Bytes::from(json_record(&started)));
+        let header = PictureHeader {
+            key: true,
+            width: 320,
+            height: 180,
+            seq: 1,
+            pts_us: 0,
+            captured_unix_ms: 0,
+        };
+        let _ = tx.try_send(Bytes::from(picture_record(
+            &header,
+            &demo_picture(320, 180, 1),
+        )));
+        Ok(rx)
+    }
+
     async fn peripherals(&self) -> ApiResult<crate::peripherals::PeripheralsState> {
         Ok(self.peripherals_state())
     }
@@ -1728,6 +1818,7 @@ impl Core for FakeCore {
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0);
             for c in &req.peers {
+                s.media.retain(|(id, _)| id != &c.id);
                 s.peripherals.retain(|(id, _, _)| id != &c.id);
                 s.peripherals.push((c.id.clone(), c.allowed, now));
             }
@@ -1765,6 +1856,35 @@ impl Core for FakeCore {
             mic: Box::new(mic.clone()),
         });
         Ok(mic)
+    }
+
+    async fn audio_outputs(&self) -> ApiResult<Vec<crate::mic::AudioOutput>> {
+        Ok(vec![crate::mic::AudioOutput {
+            id: "demo".into(),
+            name: "Test output".into(),
+        }])
+    }
+
+    async fn listen_mic(
+        &self,
+        id: &DeviceId,
+        req: crate::mic::ListenRequest,
+    ) -> ApiResult<mpsc::Receiver<Bytes>> {
+        if req.output != "demo" {
+            return Err(ApiError::bad_request("Output not found."));
+        }
+        let mut feed = self.mic_stream(id).await?;
+        let (tx, rx) = mpsc::channel(2);
+        tokio::spawn(async move {
+            while let Some(record) = feed.recv().await {
+                if record.get(4) == Some(&crate::screen::RECORD_JSON)
+                    && tx.send(record).await.is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Ok(rx)
     }
 
     async fn mic_stream(&self, id: &DeviceId) -> ApiResult<mpsc::Receiver<Bytes>> {
@@ -1952,6 +2072,10 @@ impl Core for FakeCore {
     ) -> ApiResult<crate::input::InputState> {
         {
             let mut s = self.lock();
+            if let Some(change) = &req.share {
+                let paired: Vec<_> = s.peers.iter().map(|p| p.id.clone()).collect();
+                s.input.choose(&paired, change)?;
+            }
             if let Some(v) = req.enabled {
                 s.input.enabled = v;
             }

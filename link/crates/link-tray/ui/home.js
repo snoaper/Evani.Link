@@ -1,0 +1,565 @@
+// Home uses the authenticated local API and native receiver windows. Merely
+// selecting a computer, switching direction or opening help never grants access.
+'use strict'
+
+const home = {
+  keychain: null, granting: {},
+  peer: null, direction: 'send', panel: null, pending: new Set(),
+  camera: null, mic: null, peripherals: null, receiving: {}, outputs: null, output: '',
+  versions: {}, receiverVersion: 0, error: '', loaded: false, lastView: null,
+}
+const deviceNames = { keyboard: 'Keyboard & mouse', clipboard: 'Clipboard', mic: 'Microphone', camera: 'Camera' }
+
+function homeIcon(kind) {
+  const shape = {
+    keyboard: '<rect x="1.5" y="6" width="21" height="12" rx="2.5"/><path d="M5 9.5h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12.2h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M9 15h6"/>',
+    clipboard: '<path d="M9 4.5H6.5a2 2 0 0 0-2 2V20a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2H15"/><rect x="9" y="2" width="6" height="4" rx="2"/>',
+    mic: '<rect x="8.5" y="1.7" width="7" height="13" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22"/>',
+    camera: '<rect x="1.5" y="5.8" width="15" height="12.4" rx="2.2"/><path d="m16.5 10 5.7-3.8v11.6L16.5 14"/>',
+    arrange: '<rect x="9" y="9" width="14" height="10" rx="1.8"/><path d="M6 14H3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2"/>',
+    down: '<path d="m5 9 7 7 7-7"/>',
+  }
+  return `<svg class="home-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24">${shape[kind]}</svg>`
+}
+
+function deviceDrawing(os, id) {
+  const mac = os === 'macos'
+  const windows = os === 'windows'
+  const mark = mac ? `<g transform="translate(57 35) scale(1.58)" fill="currentColor">
+      <path d="M17.3 1c.1 1.6-.6 3.2-1.6 4.3-1 1.1-2.6 1.9-4 1.8-.2-1.4.5-3 1.6-4.1 1-1.1 2.7-1.9 4-2Z"/>
+      <path d="M20.5 9.8c-2.1 1.4-2.8 3.5-2.1 5.6.4 1.4 1.4 2.6 2.9 3.2-.6 1.9-1.7 3.6-3 5.1-1.1 1.3-2.3 1.5-3.8.9-1.4-.7-3-.8-4.7 0-1.4.6-2.4.3-3.5-.8C3.4 20.7 1.5 15.3 3 11.3c1.2-3.4 4.4-5.1 7.4-3.9 1.2.5 1.7.7 2.9.2 2.9-1.2 5.5-.6 7.2 2.2Z"/>
+    </g>` : windows ? '<path fill="#0984fa" d="m57 34 15-2.1v15H57zm17-2.4 18-2.5v17.8H74zM57 49h15v14.8l-15-2zm17 0h18v17.5L74 64z"/>' :
+    '<g fill="currentColor"><circle cx="64" cy="48" r="3"/><circle cx="75" cy="48" r="3"/><circle cx="86" cy="48" r="3"/></g>'
+  const frame = mac ? `<path d="M16 93V25q0-9 9-9h100q9 0 9 9v68" fill="url(#${id})"/>
+    <path d="M3 93h144q-1 10-10 10H13Q4 103 3 93Z" fill="var(--card)"/>` :
+    `<rect x="4" y="4" width="142" height="86" rx="7" fill="url(#${id})"/>
+    <path d="M69 90h12v13H69z" fill="currentColor"/><path d="M46 104h58"/>`
+  return `<svg class="computer-drawing" viewBox="0 0 150 108" aria-hidden="true">
+      <defs><linearGradient id="${id}" x1="0" x2="1" y1="0" y2="1">
+        <stop stop-color="var(--screen-top)"/><stop offset="1" stop-color="var(--screen-base)"/>
+      </linearGradient></defs>
+      <g stroke="currentColor" stroke-width="4.3" stroke-linejoin="round" stroke-linecap="round">${frame}</g>${mark}
+    </svg>`
+}
+
+function homePeerName(peer, all) {
+  const label = p => {
+    const name = p.name?.trim()
+    if (name && !/^(?:macos|windows|linux) computer$/i.test(name)) return name
+    return ({ macos: 'Mac', windows: 'Windows PC', linux: 'Linux PC' })[p.os] || name || 'Computer'
+  }
+  const name = label(peer)
+  const duplicate = all.some(other => other.id !== peer.id && label(other).toLowerCase() === name.toLowerCase())
+  if (!duplicate) return name
+  // Use only as much of the paired ID as needed to disambiguate equal names.
+  let n = 4
+  while (n < peer.id.length && all.some(p => p.id !== peer.id && p.id.slice(0,n) === peer.id.slice(0,n))) n += 2
+  return name + ' · ' + peer.id.slice(0,n).toUpperCase()
+}
+
+function selectedComputer() {
+  const all = state.peers
+  return all.find(p => p.id === home.peer) || all.find(p => p.link === 'ready') || all[0]
+}
+
+function diagram(peer, name, local, input) {
+  const others = state.peers.map(p => `<option value="${esc(p.id)}" ${p.id === peer.id ? 'selected' : ''}>${esc(homePeerName(p, state.peers))} · ${p.link === 'ready' ? 'Connected' : 'Offline'}</option>`).join('')
+  const there = `<div class="drawn-peer">
+    ${deviceDrawing(peer.os || input?.os, 'other-display')}
+    <label class="computer-label choose-peer" title="${esc(name)}">
+      <span>${esc(name)}</span>${homeIcon('down')}
+      <select aria-label="Choose computer" id="home-peer">${others}<option value="+">Add computer…</option></select>
+    </label>
+  </div>`
+  const here = `<div class="drawn-peer">
+    ${deviceDrawing(state.status.device.os, 'own-display')}
+    <span class="computer-label" title="${esc(state.status.device.name)}">${local}</span>
+  </div>`
+  const linked = peer.link === 'ready' && !state.status.paused
+  const txt = state.status.paused ? 'Paused' : linked ? 'Connected' : peer.link === 'connecting' ? 'Connecting' : 'Offline'
+  const remoteFirst = input?.side !== 'right' && input?.side !== 'below'
+  return `<div class="diagram">
+    ${remoteFirst ? there : here}
+    <button class="connection ${linked ? 'online' : ''}" data-home="computers" title="Connection details" aria-label="${txt}. Show connection details"><i></i>${txt}</button>
+    ${remoteFirst ? here : there}
+  </div>`
+}
+
+// Ignore stale refreshes after a newer stream event or a local change.
+function homeUpdate(key, data) {
+  home.versions[key] = (home.versions[key] || 0) + 1
+  if (key === 'input') kvm.input = data
+  else if (key === 'clipboard') kvm.clip = data
+  else home[key] = data
+  if (key === 'camera' || key === 'mic') renderMediaActive()
+  if (state.screen === 'home') renderHome()
+}
+async function refreshReceiving() {
+  if (!TAURI) return
+  const version = ++home.receiverVersion
+  const result = await TAURI.core.invoke('receiving').catch(() => null)
+  if (version !== home.receiverVersion || !result) return
+  home.receiving = result
+  renderMediaActive()
+  if (state.screen === 'home') renderHome()
+}
+
+async function refreshHome() {
+  if (state.status?.device.os === 'macos' && TAURI && state.peers.length && home.keychain !== 'single') {
+    // Status reads only the running agent's mode, never Keychain itself.
+    api('POST','/v1/setup/keychain',{action:'status'}).then(mode => {
+      if (home.keychain !== 'single' && mode !== home.keychain) {
+        home.keychain = mode
+        if (state.screen === 'settings') render()
+        else renderHome()
+      }
+    }).catch(() => {})
+  }
+  const keys = ['input', 'clipboard', 'peripherals', 'mic', 'camera']
+  await Promise.all(keys.map(async key => {
+    const version = home.versions[key] = (home.versions[key] || 0) + 1
+    try {
+      const data = await api('GET', '/v1/' + key)
+      if (home.versions[key] === version) homeUpdate(key, data)
+    } catch (e) {
+      if (home.versions[key] !== version) return
+      if (key === 'peripherals') home.peripherals = null
+      if (key === 'input') home.error = e.message
+    }
+  }))
+  home.loaded = true
+  if (TAURI) refreshReceiving()
+  renderMediaActive()
+  if (state.screen === 'home') renderHome()
+}
+
+function renderMediaActive() {
+  const bar = $('#media-active')
+  let rows = ''
+  for (const kind of ['mic','camera']) {
+    const source = home[kind]?.in_use_by
+    const owner = source && state.peers.find(p => p.id === source.id)
+    if (source) rows += `<div><span>${homeIcon(kind)}${esc(owner ? homePeerName(owner, state.peers) : source.name)} is using your ${deviceNames[kind].toLowerCase()}</span><button class="btn" data-revoke="${kind}" data-id="${esc(source.id)}">Stop sharing</button></div>`
+    const id = home.receiving[kind]
+    const peer = state.peers.find(p => p.id === id)
+    if (id) rows += `<div><span>${homeIcon(kind)}${deviceNames[kind]} from ${esc(peer ? homePeerName(peer, state.peers) : 'paired computer')}</span><button class="btn" data-stop="${kind}">Stop</button></div>`
+  }
+  if (rows === bar.lastView) return
+  bar.lastView = rows
+  bar.hidden = !rows
+  bar.innerHTML = rows
+  for (const button of bar.querySelectorAll('button')) {
+    button.onclick = () => {
+      const {revoke, stop, id} = button.dataset
+      if (stop) endMedia(stop)
+      else if (TAURI) saveChoice('revoke-' + revoke + '-' + id, async () => {
+        await TAURI.core.invoke('stop_sharing', {kind: revoke, id})
+        await refreshHome()
+      })
+      else setMedia(id, revoke, false)
+    }
+  }
+}
+
+function homeRow(kind, action, note = '') {
+  return `<div class="home-row">
+    ${homeIcon(kind)}<div class="device-label"><strong>${esc(deviceNames[kind])}</strong>${note ? `<small>${esc(note)}</small>` : ''}</div>
+    ${action}</div>`
+}
+
+function homeSwitch(kind, on, label, disabled = false) {
+  return `<button class="home-switch" role="switch" aria-label="${esc(label)}" aria-checked="${!!on}" data-toggle="${kind}" ${disabled || home.pending.has(kind) ? 'disabled' : ''}><span></span></button>`
+}
+function homeAction(action, label, disabled = false) {
+  return `<button class="btn device-action" data-home="${action}" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`
+}
+function mediaAvailable(kind, id) {
+  return !!home[kind]?.sources?.some(p => p.id === id)
+}
+
+function shareRows(peer, name, input, mobile) {
+  const receive = home.direction === 'receive'
+  const role = receive ? 'control' : 'keyboard'
+  const narrow = !!input?.sharing
+  const on = receive ? kvm.input?.enabled && input?.allowed : input?.sharing?.keyboard
+  const unavailable = !narrow || !kvm.input?.premium
+  const waiting = input?.state === 'refused' && !receive && on && kvm.input?.mode !== 'controlled'
+  const label = receive ? 'Allow ' + name + ' to control this computer' : 'Send keyboard and mouse to ' + name
+  const hint = unavailable ? (narrow ? 'Requires Evani Premium' : 'Update Evani.Link on this computer') :
+    waiting ? 'On ' + name + ', allow this computer under Use from.' :
+    receive ? 'Allow ' + name + ' to control this computer.' : ''
+  let rows = homeRow('keyboard', homeSwitch(role, on, label, unavailable && !on), hint)
+  const copied = kvm.clip?.peers?.find(x => x.peer.id === peer.id)
+  if (receive) {
+    rows += homeRow('clipboard', homeAction('paste', 'Copy here', !copied || !!kvm.pasting), copied?.text || 'Nothing shared yet')
+  } else {
+    rows += homeRow('clipboard', homeSwitch('clipboard', input?.sharing?.clipboard, 'Share clipboard with ' + name, unavailable && !input?.sharing?.clipboard))
+  }
+  for (const kind of ['mic','camera']) {
+    const item = deviceNames[kind].toLowerCase()
+    const active = home.receiving[kind]
+    if (receive) {
+      const available = mediaAvailable(kind, peer.id)
+      const action = active === peer.id ? homeAction('stop-' + kind, 'Stop') :
+        active ? homeAction('stop-' + kind, 'Stop other') :
+        !available ? homeAction('help-' + kind, 'Set up') :
+        homeAction(kind, kind === 'mic' ? 'Choose output' : 'Open camera', home.pending.has(kind))
+      const note = active && active !== peer.id ? 'In use from another computer' :
+        active ? 'Connected' : available ? 'Available' : mobile ? 'Use the same local network' : 'Off on ' + name
+      rows += homeRow(kind, action, note)
+    } else {
+      const granted = home.peripherals?.peers?.find(p => p.id === peer.id)?.media?.[kind]
+      const old = typeof granted !== 'boolean'
+      const supported = home.peripherals?.supports?.[kind] !== false
+      const enabled = granted && home[kind]?.sharing !== false
+      const pending = home.granting[kind]
+      if (pending?.id === peer.id && !pending.cancelled) {
+        rows += homeRow(kind, homeAction('cancel-' + kind, 'Cancel'), 'Waiting for permission…')
+        continue
+      }
+      const note = old ? 'Update Evani.Link on this computer' :
+        enabled && home[kind]?.in_use_by?.id === peer.id ? 'In use' :
+        !supported ? 'Connect a physical ' + item : mobile ? 'Local network only' : ''
+      rows += homeRow(kind, homeSwitch(kind, enabled, 'Share ' + item + ' with ' + name, old || (!supported && !enabled)), note)
+    }
+  }
+  return rows
+}
+
+function outputPanel() {
+  const outputs = home.outputs
+  return `<div class="device-panel"><label for="listen-output">Play the microphone through</label>
+    <div class="output-picker">
+      <select id="listen-output">
+      <option value="">${!outputs ? 'Loading…' : outputs.length ? 'Select an output' : 'Connect an audio output'}</option>
+      ${(outputs || []).map(o => `<option value="${esc(o.id)}" ${home.output === o.id ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}
+      </select>
+      ${homeAction('play', 'Start', !home.output || home.pending.has('mic'))}
+      ${homeAction('mic', 'Refresh')}
+    </div>
+    <p>Use headphones to listen privately. For a call, choose a virtual cable and select its other end as the microphone in your call app.</p>
+  </div>`
+}
+// The only suggested outputs are recognized virtual cables. Headphones,
+// speakers and ambiguous names always need the full output picker.
+function callCable(windows) {
+  const pattern = windows ? /^cable input(?:\s*\(vb-audio virtual cable\))?$/i : /^blackhole\s+2ch$/i
+  const cables = (home.outputs || []).filter(o => pattern.test(o.name.trim()))
+  return cables.length === 1 ? cables[0] : null
+}
+function callSetup(peer, name) {
+  const windows = state.status.device.os === 'windows'
+  const cable = callCable(windows)
+  const driver = windows ? 'VB-CABLE' : 'BlackHole 2ch'
+  const callMic = windows ? 'CABLE Output' : 'BlackHole 2ch'
+  let mic = ''
+  if (home.receiving.mic) {
+    mic = home.receiving.mic === peer.id ?
+      'If Link is playing through the virtual cable, choose <b>' + callMic + '</b> as your call microphone.' :
+      'Stop listening to the other computer before switching.'
+  } else if (!mediaAvailable('mic', peer.id)) {
+    mic = 'Turn on Microphone on <b>' + esc(name) + '</b> to use it here.'
+  } else if (home.pending.has('call-outputs')) {
+    mic = 'Checking audio outputs…'
+  } else if (cable) {
+    mic = 'Choose <b>' + callMic + '</b> as your call microphone. Keep a physical mic as the system input.' +
+      '<div>' + homeAction('call-mic','Send to ' + cable.name,home.pending.has('mic')) + '</div>'
+  } else {
+    mic = 'Choose <b>' + (windows ? 'CABLE Input' : driver) + '</b> as the output in Link, then <b>' +
+      callMic + '</b> as your call microphone. Keep a physical mic as the system input.' +
+      '<div>' + homeAction('guide-audio', 'Get ' + driver + ' ↗') + homeAction('mic','Choose output') + '</div>'
+  }
+
+  const camera = home.camera
+  const native = camera?.virtual_camera
+  const setup = windows && ['update_needed','not_set_up','unsafe'].includes(camera?.setup)
+  const ready = windows && camera?.setup === 'ready'
+  const chosen = native?.source?.id === peer.id
+  const offered = mediaAvailable('camera', peer.id)
+  const busy = native?.state === 'in_use' || native?.state === 'no_picture'
+  let video = ''
+  if (!offered) {
+    video = 'Turn on Camera on <b>' + esc(name) + '</b> to use it here.'
+  } else if (setup) {
+    video = 'Windows 11 can add a camera to your call apps. Windows will ask for administrator approval.' +
+      '<div>' + homeAction('setup-camera', home.pending.has('setup') ? 'Checking setup…' : 'Set up camera', home.pending.has('setup')) + '</div>'
+  } else if (ready && !chosen) {
+    video = busy ? 'Close the camera in your call app before switching.' :
+      'Use <b>' + esc(name) + '</b> for calls on this PC until Evani.Link quits.' +
+      '<div>' + homeAction('select-camera', 'Use for calls', home.pending.has('select-camera')) + '</div>'
+  } else if (ready) {
+    video = native.name && !['failed','no_picture'].includes(native.state) ?
+      'Close the preview, then select <b>' + esc(native.name) + '</b> in your call app.' :
+      esc(native.text || 'Check camera access on ' + name + '.')
+  } else {
+    video = 'Open the camera here. In OBS, capture only the <b>Evani.Link Camera</b> window and start Virtual Camera. In your call app choose <b>OBS Virtual Camera</b>.' +
+      '<div>' + homeAction('guide-video','OBS setup guide ↗') + '</div>'
+  }
+  return '<div class="device-panel call-setup"><strong>Microphone</strong><div>' + mic +
+    '</div><strong>Camera</strong><div>' + video +
+    '</div><p class="muted">Use headphones to prevent feedback. Virtual cables and OBS are separate downloads.</p></div>'
+}
+
+function homePanel(peer, name) {
+  if (home.direction !== 'receive') return ''
+  const help = home.panel?.startsWith('help-') && deviceNames[home.panel.slice(5)]
+  let panel = ''
+  if (help) panel = `<div class="device-panel">On <b>${esc(name)}</b>, open Evani.Link and select this computer. Under <b>Share from</b>, turn on <b>${help}</b> and allow access if asked. Keep both computers on the same local network.</div>`
+  if (home.panel === 'outputs' && mediaAvailable('mic', peer.id)) panel = outputPanel()
+  if (home.panel === 'calls') panel = callSetup(peer, name)
+  return panel + `<button class="home-link call-link" data-home="calls" aria-expanded="${home.panel === 'calls'}">Use in Zoom, Discord or other apps ${homeIcon('down')}</button>`
+}
+
+function keychainCard(inSettings = false) {
+  if (state.status?.device.os !== 'macos') return ''
+  if (inSettings && home.keychain === 'single') {
+    return '<div class="card"><h3>Mac Keychain</h3><p>Link will read your saved connections from one Keychain item at startup.</p></div>'
+  }
+  if (home.keychain !== 'separate' || (!inSettings && dismissed.has('keychain-choice'))) return ''
+  return `<div class="card keychain-choice">
+    <h3>Reduce Keychain prompts</h3>
+    <p>Save both connection keys in one new Mac Keychain item. Link will read it once at startup. The two original items stay available for older versions.</p>
+    <div class="row"><button class="btn primary" data-keys="combine" ${home.pending.has('keys') ? 'disabled' : ''}>Use one Keychain item</button>
+    ${inSettings ? '' : '<button class="btn" data-keys="later">Not now</button>'}</div>
+  </div>`
+}
+async function keychainAction(action) {
+  if (action === 'later') return dismiss('keychain-choice')
+  if (action !== 'combine' || home.keychain !== 'separate' || state.status?.device.os !== 'macos') return
+  await saveChoice('keys',async () => {
+    const mode = await api('POST','/v1/setup/keychain',{action:'combine'})
+    if (mode !== 'single') throw new Error('Keychain setup is unavailable. Your original items are unchanged.')
+    home.keychain = mode
+    toast('Saved. Evani.Link will use one Keychain item next time.')
+  })
+  if (state.screen === 'settings') {
+    const card=$('#screen-settings .keychain-choice')
+    if (card && home.keychain === 'single') card.outerHTML=keychainCard(true)
+  }
+}
+
+function drawHome() {
+  if (state.down) return ''
+  if (!state.status || !home.loaded) return '<div class="empty" role="status">Connecting…</div>'
+  if (state.status.pairings_refused) return '<div class="home-empty"><h1>Check your paired computers</h1><p>Evani.Link paused access because the saved pairing list could not be verified.</p>' + homeAction('computers','Review connections') + '</div>'
+  const peer = selectedComputer()
+  if (!peer) {
+    home.peer = null
+    return `<div class="home-empty">${deviceDrawing(state.status.device.os, 'own-display')}
+      <h1>Connect another computer</h1>
+      <p>Use one keyboard and mouse, share your clipboard or borrow a camera and microphone.</p>
+      <button class="btn primary" data-home="add">Add computer</button></div>`
+  }
+  if (home.peer !== peer.id) {
+    home.peer = peer.id
+    home.panel = null
+    home.output = ''
+  }
+  const input = kvm.input?.peers?.find(p => p.id === peer.id)
+  const info = home.peripherals?.peers?.find(p => p.id === peer.id)
+  const name = homePeerName(peer,state.peers)
+  const mac = state.status.device.os === 'macos'
+  const local = mac ? 'This Mac' : 'This PC'
+  const receive = home.direction === 'receive'
+  const setup = mac && kvm.input?.enabled && kvm.input.premium && kvm.input.capture_ready === false
+  let notice = ''
+  if (setup) notice = `<div class="home-warning"><span>${kvm.input.accessibility_trusted ? 'Keyboard and mouse listener is starting' : 'Allow keyboard and mouse in Accessibility'}</span>${homeAction('input','Finish setup')}</div>`
+  else if (info?.state === 'update_needed') notice = `<div class="home-warning">${esc(info.text)}${homeAction('computers','Details')}</div>`
+  else if (peer.link !== 'ready' && state.status.firewall?.fix_available) notice = '<div class="home-warning">Windows may be blocking new connections.' + homeAction('computers', 'Check firewall') + '</div>'
+  else if (peer.link !== 'ready' && !state.status.paused) notice = `<div class="home-warning">Open Evani.Link on ${esc(name)}.${homeAction('computers','Details')}</div>`
+  else if (kvm.input?.other && ['controlled','controlling'].includes(kvm.input.mode)) {
+    const controller = state.peers.find(p => p.id === kvm.input.other.id)
+    const other = esc(controller ? homePeerName(controller, state.peers) : kvm.input.other.name)
+    notice = `<div class="home-warning">${kvm.input.mode === 'controlled' ? other + ' is controlling this computer' : 'Controlling ' + other}${homeAction('release','Stop control')}</div>`
+  }
+  return `${diagram(peer, name, local, input)}
+    ${notice}
+    ${keychainCard()}
+    ${home.error ? `<div class="home-error" role="alert"><span>${esc(home.error)}</span>${homeAction('dismiss','Dismiss')}</div>` : ''}
+    <section class="share-card" aria-label="Share devices">
+      <div class="direction" role="group" aria-label="Sharing direction">
+        <button data-home="send" aria-pressed="${!receive}">Share from ${mac ? 'this Mac' : 'this PC'}</button>
+        <button data-home="receive" aria-pressed="${receive}" title="Use from ${esc(name)}">Use from ${esc(name)}</button>
+      </div>
+      ${shareRows(peer, name, input, info?.state === 'not_home_network')}
+      ${homePanel(peer,name)}
+    </section>
+    <button class="home-link arrange-link" data-home="input">${homeIcon('arrange')}Arrange displays</button>`
+}
+
+function renderHome() {
+  if (state.screen !== 'home' || state.macStartup) return
+  const el = $('#screen-home')
+  const html = drawHome()
+  if (home.lastView === html) return
+  const current = el.contains(document.activeElement) ? document.activeElement : null
+  const focus = current?.id ? '#' + current.id :
+    current?.dataset.home ? '[data-home="' + current.dataset.home + '"]' :
+    current?.dataset.toggle ? '[data-toggle="' + current.dataset.toggle + '"]' : null
+  home.lastView = html
+  el.innerHTML = html
+  if (focus) el.querySelector(focus)?.focus({ preventScroll: true })
+}
+
+async function saveChoice(key, action) {
+  if (home.pending.has(key)) return
+  home.pending.add(key)
+  home.error = ''
+  renderHome()
+  try {
+    await action()
+  } catch (e) {
+    home.error = e.message || String(e)
+    if (state.screen !== 'home') toast(home.error)
+  } finally {
+    home.pending.delete(key)
+    renderHome()
+  }
+}
+
+function setMedia(id, kind, allowed) {
+  // A stop must remain available while another OS authorization is pending.
+  if (allowed && home.pending.has(kind)) return
+  const request = allowed ? {id, cancelled: false} : null
+  if (request) home.granting[kind] = request
+  else if (home.granting[kind]?.id === id) home.granting[kind].cancelled = true
+  return saveChoice(allowed ? kind : 'revoke-' + kind + '-' + id, async () => {
+    try {
+      const changed = await api('PUT', '/v1/peripherals/media', { id, device: kind, allowed })
+      if (request?.cancelled) return
+      homeUpdate('peripherals', changed)
+      const version = home.versions[kind]
+      const current = await api('GET', '/v1/' + kind)
+      if (home.versions[kind] === version) homeUpdate(kind, current)
+    } catch (e) {
+      if (!request?.cancelled) throw e
+    } finally {
+      if (request && home.granting[kind] === request) delete home.granting[kind]
+    }
+  })
+}
+function setInputChoice(id, kind, allowed) {
+  return saveChoice(kind, async () => {
+    const result = await api('PUT', '/v1/input', { share: { id, device: kind, allowed } })
+    homeUpdate('input', result)
+  })
+}
+function endMedia(kind) {
+  return saveChoice('stop-' + kind, async () => {
+    await TAURI.core.invoke('stop_media', {kind})
+    await refreshReceiving()
+  })
+}
+function startMedia(id, kind) {
+  return saveChoice(kind, async () => {
+    if (!TAURI) throw new Error('Open the Evani.Link desktop app to use this device.')
+    if (!mediaAvailable(kind, id)) throw new Error('The other computer is no longer sharing this device.')
+    if (kind === 'mic' && !home.outputs?.some(o => o.id === home.output)) throw new Error('Choose an output first.')
+    await TAURI.core.invoke('start_media', {kind, id, output: kind === 'mic' ? home.output : null})
+    if (home.peer === id) home.panel = null
+    await refreshReceiving()
+  })
+}
+
+async function homeClick(button) {
+  const {home: action, toggle} = button.dataset
+  if (['add','computers','input'].includes(action)) return show(action)
+  if (action === 'dismiss') { home.error = ''; renderHome(); return }
+  const peer = selectedComputer()
+  if (!peer || peer.id !== home.peer || state.down) return
+  const {id} = peer
+  if (toggle) {
+    const allowed = button.getAttribute('aria-checked') !== 'true'
+    if (toggle === 'mic' || toggle === 'camera') return setMedia(id, toggle, allowed)
+    return setInputChoice(id, toggle, allowed)
+  }
+  if (action === 'send' || action === 'receive') {
+    home.direction = action
+    home.panel = null
+    home.output = ''
+    home.error = ''
+  } else if (action === 'calls') {
+    home.panel = home.panel === 'calls' ? null : 'calls'
+    home.outputs = null
+    home.output = ''
+    if (home.panel && mediaAvailable('mic', id) && !home.receiving.mic) {
+      return saveChoice('call-outputs', async () => {
+        const outputs = await api('GET', '/v1/mic/outputs')
+        if (home.panel === 'calls') home.outputs = outputs
+      })
+    }
+  } else if (action === 'call-mic') {
+    const cable = callCable(state.status.device.os === 'windows')
+    if (home.panel !== 'calls' || !cable || home.receiving.mic) return
+    home.output = cable.id
+    return startMedia(id, 'mic')
+  } else if (action === 'guide-audio' || action === 'guide-video') {
+    if (home.panel !== 'calls' || !TAURI) return
+    return saveChoice('guide', () => TAURI.core.invoke('open_media_guide', {topic: action.slice(6)}))
+  } else if (action === 'mic') {
+    home.panel = 'outputs'
+    home.outputs = null
+    home.output = ''
+    return saveChoice('outputs', async () => {
+      const outputs = await api('GET', '/v1/mic/outputs')
+      if (home.peer === id && home.panel === 'outputs') home.outputs = outputs
+    })
+  } else if (action === 'cancel-camera' || action === 'cancel-mic') {
+    const kind = action.slice(7)
+    if (home.granting[kind]?.id === id) return setMedia(id, kind, false)
+  } else if (action === 'play') return startMedia(id, 'mic')
+  else if (action === 'camera') return startMedia(id, 'camera')
+  else if (action === 'stop-camera' || action === 'stop-mic') return endMedia(action.slice(5))
+  else if (action === 'select-camera') {
+    if (state.status.device.os !== 'windows' || !mediaAvailable('camera', id)) return
+    return saveChoice(action, async () => {
+      homeUpdate('camera', await api('PUT', '/v1/camera/source', {id}))
+    })
+  } else if (action === 'setup-camera') {
+    if (state.status.device.os !== 'windows' || !TAURI) return
+    return saveChoice('setup', async () => {
+      await TAURI.core.invoke('setup_camera')
+      // The agent caches the read-only Windows component check for five seconds.
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const version = home.versions.camera
+        const camera = await api('GET', '/v1/camera')
+        if (version === home.versions.camera) homeUpdate('camera', camera)
+        if (camera.setup === 'ready') {
+          toast('Windows camera setup finished.')
+          return
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+      throw new Error('Windows has not confirmed the camera setup. Close the call app and check again.')
+    })
+  } else if (action === 'paste') {
+    await pasteFrom(id, peer.name)
+  } else if (action === 'release') {
+    return saveChoice(action, async () => homeUpdate('input', await api('POST','/v1/input/release')))
+  } else home.panel = action === home.panel ? null : action
+  renderHome()
+}
+window.addEventListener('DOMContentLoaded', () => {
+  const el = $('#screen-home')
+  el.addEventListener('click', e => {
+    const target = e.target.closest('button')
+    if (target?.dataset.keys) return keychainAction(target.dataset.keys)
+    if (target && !target.disabled) homeClick(target)
+  })
+  el.addEventListener('change', e => {
+    if (e.target.id === 'home-peer') {
+      if (e.target.value === '+') {
+        e.target.value = home.peer
+        return show('add')
+      }
+      home.peer = e.target.value
+      home.output = ''
+      home.panel = null
+      home.error = ''
+      renderHome()
+    } else if (e.target.id === 'listen-output') {
+      home.output = e.target.value
+      renderHome()
+    }
+  })
+})

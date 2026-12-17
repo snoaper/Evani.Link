@@ -15,6 +15,7 @@
 
 #[cfg(target_os = "macos")]
 mod mac_setup;
+mod media;
 
 #[cfg(windows)]
 use std::path::Path;
@@ -69,6 +70,8 @@ impl Options {
 struct Shared {
     #[cfg(target_os = "macos")]
     launch: Arc<Mutex<mac_setup::Launch>>,
+    media: Arc<Mutex<media::Sessions>>,
+    lending: Arc<Mutex<media::Lending>>,
     opts: Options,
     client: Option<Client>,
     view: Arc<Mutex<TrayView>>,
@@ -128,6 +131,8 @@ impl Shared {
                     .map(|c| mac_setup::Launch::initial(c.endpoint().settings_dir()))
                     .unwrap_or_default(),
             )),
+            media: Default::default(),
+            lending: Default::default(),
             opts,
             client,
             view: Arc::new(Mutex::new(TrayView::agent_down("starting"))),
@@ -156,13 +161,26 @@ struct ApiAnswer {
 /// The window's one way to the agent: a request to the local API.
 #[tauri::command]
 async fn api(
+    window: WebviewWindow,
     state: tauri::State<'_, Shared>,
     method: String,
     path: String,
     body: Option<serde_json::Value>,
 ) -> Result<ApiAnswer, String> {
+    if window.label() != "main" && (method != "GET" || window.label() != REMOTE_WINDOW) {
+        return Err("Use the main Evani.Link window.".into());
+    }
     allowed_request(&method, &path)?;
     let client = state.client()?;
+    // Only the explicit local grant may have to wait for a macOS privacy sheet.
+    let extended;
+    let client = if cfg!(target_os = "macos") && method == "PUT" && path == "/v1/peripherals/media"
+    {
+        extended = client.clone().with_timeout(Duration::from_secs(100));
+        &extended
+    } else {
+        client
+    };
     let bytes = match body {
         Some(v) if !v.is_null() => Some(serde_json::to_vec(&v).map_err(|e| e.to_string())?),
         _ => None,
@@ -201,11 +219,15 @@ async fn api(
 /// number for `screen_unwatch`.
 #[tauri::command]
 async fn screen_watch(
+    window: WebviewWindow,
     state: tauri::State<'_, Shared>,
     id: String,
     query: String,
     on_record: Channel<InvokeResponseBody>,
 ) -> Result<u64, String> {
+    if !matches!(window.label(), "main" | REMOTE_WINDOW) {
+        return Err("Use Screens in Evani.Link.".into());
+    }
     let client = state.client()?.clone();
     let id = DeviceId::parse(&id).map_err(|e| e.message.clone())?;
     let query = StreamQuery::parse(Some(&query)).map_err(|e| e.message.clone())?;
@@ -418,7 +440,10 @@ fn screen_unwatch(state: tauri::State<'_, Shared>, watch: u64) {
 }
 
 #[tauri::command]
-async fn fix_firewall() -> Result<String, String> {
+async fn fix_firewall(window: WebviewWindow) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Use the main Evani.Link window.".into());
+    }
     #[cfg(windows)]
     {
         let helper = next_to_me("evani-link-firewall.exe")?;
@@ -579,7 +604,10 @@ fn retry_mac_startup(window: WebviewWindow, state: tauri::State<'_, Shared>) {
 
 /// "Open the result": shows a job's result folder.
 #[tauri::command]
-async fn open_folder(path: String) -> Result<(), String> {
+async fn open_folder(window: WebviewWindow, path: String) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Use the main Evani.Link window.".into());
+    }
     let p = PathBuf::from(&path);
     if !p.is_dir() {
         return Err("That folder isn't there any more.".into());
@@ -1122,10 +1150,15 @@ async fn follow(app: AppHandle) {
                     .unwrap_or_else(|p| p.into_inner())
                     .started(Instant::now());
                 refresh_tray(&app, &client).await;
+                media::refresh_lending(&app, &client).await;
                 while let Some(item) = stream.next().await {
                     let Ok(ev) = item else { break };
                     if let Ok(v) = serde_json::to_value(&ev) {
-                        let _ = app.emit("link-event", v);
+                        let _ = app.emit_to("main", "link-event", v);
+                    }
+                    media::observe(&app, &ev);
+                    if matches!(ev, Event::Lagged { .. }) {
+                        media::refresh_lending(&app, &client).await;
                     }
                     if let Event::Input { input } = &ev {
                         sync_remote_view(&app, input);
@@ -1318,6 +1351,15 @@ fn main() {
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             api,
+            media::start_media,
+            media::stop_media,
+            media::active_captures,
+            media::stop_sharing,
+            media::receiving,
+            media::camera_frame,
+            media::preview_failed,
+            media::setup_camera,
+            media::open_media_guide,
             open_accessibility,
             check_mac_accessibility,
             retry_mac_startup,
@@ -1381,6 +1423,19 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+            ) {
+                media::closing(window.app_handle(), window.label());
+            }
+            // The capture indicator stays visible until capture ends.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "privacy"
+            {
+                api.prevent_close();
+                show_window(window.app_handle(), Some("home"));
+            }
             // Closing the window keeps Evani.Link in the tray.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && (window.label() == "main"

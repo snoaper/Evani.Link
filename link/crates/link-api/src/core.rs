@@ -105,6 +105,40 @@ pub trait Core: Send + Sync + 'static {
         &self,
         req: crate::camera::CameraRequest,
     ) -> impl Future<Output = ApiResult<crate::camera::CameraState>> + Send;
+    fn select_camera(
+        &self,
+        _id: &DeviceId,
+    ) -> impl Future<Output = ApiResult<crate::CameraState>> + Send {
+        std::future::ready(Err(crate::ApiError::unavailable(
+            "Virtual camera unavailable.",
+        )))
+    }
+    /// Full token required. A camera never falls back to the computer's screen.
+    fn camera_stream(
+        &self,
+        _id: &DeviceId,
+    ) -> impl Future<Output = ApiResult<mpsc::Receiver<Bytes>>> + Send {
+        std::future::ready(Err(crate::ApiError::unavailable(
+            "Camera preview is unavailable.",
+        )))
+    }
+    /// Mac setup can report the mode or request an add-only Keychain item.
+    /// No response ever includes a credential.
+    fn keychain_setup(
+        &self,
+        _request: crate::KeychainSetup,
+    ) -> impl Future<Output = ApiResult<crate::KeychainMode>> + Send {
+        std::future::ready(Ok(crate::KeychainMode::Unavailable))
+    }
+    /// Changes only the selected peer and media device.
+    fn set_media(
+        &self,
+        _req: crate::MediaRequest,
+    ) -> impl Future<Output = ApiResult<crate::PeripheralsState>> + Send {
+        std::future::ready(Err(crate::ApiError::unavailable(
+            "Separate media switches are unavailable.",
+        )))
+    }
     /// `GET /v1/peripherals` (0.6.4): "Allow peripherals" for each paired PC.
     fn peripherals(
         &self,
@@ -125,6 +159,14 @@ pub trait Core: Send + Sync + 'static {
         &self,
         req: crate::mic::MicRequest,
     ) -> impl Future<Output = ApiResult<crate::mic::MicState>> + Send;
+    fn audio_outputs(&self)
+    -> impl Future<Output = ApiResult<Vec<crate::mic::AudioOutput>>> + Send;
+    /// Plays through the named output only while the response stays open.
+    fn listen_mic(
+        &self,
+        id: &DeviceId,
+        req: crate::mic::ListenRequest,
+    ) -> impl Future<Output = ApiResult<mpsc::Receiver<Bytes>>> + Send;
     /// `GET /v1/mic/sources/{id}/stream`: listens to that PC's microphone; each item is one
     /// record (`screen::json_record`, `mic::audio_record`). Dropping the receiver stops
     /// listening (the other PC closes its microphone once nobody here listens).

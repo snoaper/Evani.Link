@@ -5,32 +5,51 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Evani.Link</title>
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="home.css">
 </head>
 <body>
   <header class="top">
-    <div class="brand">
-      <span class="dot" id="brand-dot" aria-hidden="true"></span>
+    <button class="brand" data-screen="home" aria-label="Evani.Link home">
+      <svg viewBox="0 0 32 32" width="38" height="38" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3.6" aria-hidden="true">
+        <g transform="rotate(-39 16 16)">
+          <path d="M11 22H8a6 6 0 0 1 0-12h6a6 6 0 0 1 6 6"/>
+          <path d="M21 10h3a6 6 0 0 1 0 12h-6a6 6 0 0 1-6-6"/>
+        </g>
+      </svg>
       <span class="name">Evani.Link</span>
-      <span class="sub" id="brand-sub">Starting…</span>
+      <span id="brand-dot" hidden></span><span class="sr" id="brand-sub">Starting…</span>
+    </button>
+    <div class="home-actions">
+      <button data-screen="add" class="add-computer">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 3v14M3 10h14"/></svg>
+        Add computer
+      </button>
+      <details id="more">
+        <summary>More <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 6 6 6-6"/></svg></summary>
+        <nav class="tabs" aria-label="More features">
+          <button data-screen="home">Home</button>
+          <button data-screen="computers">Computers</button>
+          <button data-screen="input">Keyboard &amp; mouse</button>
+          <button data-screen="screens">Screens</button>
+          <button data-screen="codex">Codex</button>
+          <button data-screen="jobs">Jobs</button>
+          <button data-screen="settings">Settings</button>
+          <button data-screen="about">About</button>
+        </nav>
+      </details>
     </div>
-    <nav class="tabs" role="tablist">
-      <button role="tab" data-screen="computers" class="on">Computers</button>
-      <button role="tab" data-screen="codex">Codex</button>
-      <button role="tab" data-screen="add">Add a computer</button>
-      <button role="tab" data-screen="jobs">Jobs</button>
-      <button role="tab" data-screen="screens">Screens</button>
-      <button role="tab" data-screen="input">Keyboard &amp; mouse</button>
-      <button role="tab" data-screen="settings">Settings</button>
-      <button role="tab" data-screen="about">About</button>
-    </nav>
   </header>
 
   <div id="banner" class="banner" hidden></div>
   <div id="codex-active" role="status" hidden><span></span><button class="btn" id="codex-end">Stop control</button></div>
 
+  <div id="media-active" role="status" hidden></div>
+
   <main>
+    <button id="back-home" class="link" data-screen="home" hidden>‹ Home</button>
     <section id="mac-startup" aria-label="Mac setup" aria-live="polite" hidden></section>
-    <section id="screen-computers" class="screen on" aria-label="Computers"></section>
+    <section id="screen-home" class="screen on" aria-label="Device sharing"></section>
+    <section id="screen-computers" class="screen" aria-label="Computers"></section>
     <section id="screen-codex" class="screen" aria-label="Codex access"></section>
     <section id="screen-add" class="screen" aria-label="Add a computer"></section>
     <section id="screen-jobs" class="screen" aria-label="Jobs"></section>
@@ -44,6 +63,7 @@
 
   <script src="qr.js"></script>
   <script src="mac-startup.js"></script>
+  <script src="home.js"></script>
   <script src="app.js"></script>
   <script src="screens.js"></script>
   <script src="input.js"></script>

@@ -1,11 +1,11 @@
-Evani Link 0.7.0     •     Mac build 0.7.3     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.4     •     Apple silicon     •     macOS 14+
 
 Updating an existing Mac installation
 
 1. Choose Quit from Evani Link's menu bar icon. Closing the window alone
    leaves the old agent running. Keep your existing pairing and settings.
 2. In Finder, drag Evani.Link.app to Applications and choose Replace.
-   Open the copy in Applications. Keep Windows on Link 0.7.0.
+   Open the copy in Applications.
 3. If keyboard sharing was on, Link checks Accessibility before starting
    the agent. Enable the installed Evani.Link in System Settings and return
    to Link. If it already appears on after an update, Repair Accessibility
@@ -18,50 +18,58 @@ Updating an existing Mac installation
    once. If you trust this copy, Always Allow remembers this build for
    that item. An ad hoc update can prompt again. After cancelling, use
    Try again when ready.
-5. Look for Accessibility granted and Listener active. Tick the Windows PC
-   on this Mac to allow input from it. Give Windows up to 15 seconds to
-   retry. Push through the edge facing the Mac in the Windows layout.
-   Ctrl+Alt+Esc brings the pointer back. Windows must allow the Mac
-   separately to use the Mac's mouse on Windows.
+5. Once your paired computers appear, choose Use one Keychain item on
+   Home or in More → Settings if you want a single read at next startup.
+   Link adds both connection keys to one new Keychain item and leaves
+   the originals in place. Apple controls the password prompts.
 
-The Codex plugin does not need to be reinstalled. You can also build from
-the updated source on your Mac by following BUILD.md if you prefer.
+New installation or a second Mac
 
-Pair your MacBook with your Windows PC
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.4
+   on both computers for the new controls. A plugin is optional.
+2. Connect to the same local network. Choose Add computer on both.
+   Start on one computer and join from the other. Check the names and
+   fingerprints on both computers before confirming. Skip this if paired.
+3. Pick the other computer by name on Home. Two Macs, two Windows PCs,
+   or a Mac and a Windows PC can share in either direction.
 
-1. Drag Evani.Link.app to Applications on your Mac. Open it there. The app
-   also appears in the menu bar. Use the same Wi-Fi or wired home network
-   as your PC. Allow Local Network access if prompted.
+Keyboard and mouse
 
-2. On Windows open Evani Link for Codex from Start. Choose Add a computer,
-   then Add my other computer. On the Mac choose Add a computer, then
-   Join my other computer and enter the code from the PC. Check the names
-   and fingerprints. When they match, choose Pair on both. Look for
-   your PC's name on the Mac and your Mac's name on the PC.
+1. On the computer with the keyboard, use Share from → Keyboard & mouse.
+   On the receiving computer, enable Use from → Keyboard & mouse for it.
+   Approve macOS Accessibility when asked. Finish setup shows the actual
+   listener state. Repeat in reverse for two-way control.
+2. Choose Arrange displays. Move through the facing edge. Give the
+   connection up to 15 seconds to retry. Control+Option+Esc on Mac or
+   Ctrl+Alt+Esc on Windows returns the pointer by default.
+3. Turn on Clipboard separately if wanted. Use Copy here on the other
+   computer and paste. Screen sharing and Codex access are separate.
 
-3. For a physical mouse and keyboard, turn on Keyboard & mouse on both.
-   Choose Set up keyboard and mouse on the Mac, enable sharing and tick
-   the PC. Approve Accessibility in macOS. The listener starts automatically.
-   Place the computers as they sit on your desk. Cross the matching edge.
-   Physical mouse sharing needs no Codex grant or screen sharing.
+Microphone and camera
 
-4. To view your Mac from Windows, enable Share this screen in Screens on
-   the Mac. Approve Screen Recording when macOS asks. To control it too,
-   enable Keyboard & mouse on the Mac, allow the PC, then use the Codex tab
-   in Link to allow your PC for 15 minutes. Approve Accessibility if
-   requested. Quit Link and reopen it if macOS asks. Permissions can be
-   reviewed at System Settings > Privacy & Security.
+1. Under Share from, enable only the device you need for that computer.
+   Approve macOS access in the system dialog. The choice is remembered.
+   Capture starts when the other computer opens that device.
+2. On the receiver, choose Use from → Open camera or Choose output.
+   For sound, select headphones and press Start. For calls, open Use in
+   Zoom, Discord or other apps. Keep a physical mic as the system input.
+3. On a receiving Mac, send sound to BlackHole 2ch and choose it as the
+   call microphone. Capture only the Evani.Link Camera window in OBS,
+   start Virtual Camera, then select OBS Virtual Camera in the call app.
+   These tools are separate installations. See existential.audio/blackhole/
+   and obsproject.com/kb/virtual-camera-guide.
+4. On a receiving Windows 11 PC, Set up camera adds a named camera after
+   administrator approval. Close the preview before selecting it in calls.
+   For a mic with VB-CABLE installed, send to CABLE Input and choose
+   CABLE Output in the call. See vb-audio.com/Cable/.
+5. Stop sharing in the capture notice revokes the named computer's
+   permission for that device. Close the preview or stop listening to
+   end a receive session. Link does not save audio or video.
 
-5. In a new Codex chat on the PC ask “List my paired computers and show me
-   the MacBook's shared screen.” Try a harmless click in a blank document.
-   Stop control using the yellow banner. Turn off screen sharing separately.
-   Reverse the roles and give permission on Windows to work the other way.
-   A pairing alone does not grant control. Turn on Open to jobs separately.
-
-6. To test a transfer, ask Codex to send a small text file. Check the
-   receiver's Codex tab for the transfer ID and inbox path. Incoming files
-   are stored under that ID. Screen snapshots you ask Codex to inspect may
-   be processed by the model provider.
+Use More for Screens, Codex, Jobs and Settings. For attended Codex control,
+allow the controller under Use from → Keyboard & mouse, share the screen,
+then allow a 15-minute session under More → Codex on the computer it uses.
+Screen snapshots sent to Codex may be processed by the model provider.
 
 Optional • Use Codex on the Mac as a controller
 
@@ -78,4 +86,4 @@ for a Mac app, Ctrl+S for Windows. Text entry uses US keyboard positions.
 This preview has a local ad hoc signature. Apple has not notarized
 it. If macOS prevents opening it, verify the source and ZIP checksum first.
 Do not disable Gatekeeper. An identified Developer ID build requires the
-owner's signing and notarization setup. Both computers need Link 0.7.0.
+owner's signing and notarization setup. This build keeps Link protocol 0.7.0.

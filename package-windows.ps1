@@ -15,7 +15,7 @@ foreach($entry in @('.agents','plugins','Launch Evani Link.cmd','README.md','LIC
 }
 $Plugin=Join-Path $Dest 'plugins\evani-link'
 $Tools=New-Item (Join-Path $Plugin 'bin') -ItemType Directory
-foreach($exe in @('evani-link','evani-link-codex','evani-link-agent','evani-link-tray','evani-link-firewall','evani-link-jobhost','evani-link-updater')){
+foreach($exe in @('evani-link','evani-link-codex','evani-link-agent','evani-link-tray','evani-link-firewall','evani-link-camera-setup','evani-link-jobhost','evani-link-updater')){
     Copy-Item -LiteralPath (Join-Path $Bin "$exe.exe") -Destination $Tools.FullName
 }
 $notices=New-Item (Join-Path $Tools.FullName 'licences') -ItemType Directory
@@ -23,6 +23,7 @@ foreach($doc in @('CREDITS.md','THIRD-PARTY-NOTICES.md','third-party','notices')
     Copy-Item -LiteralPath (Join-Path $Link $doc) -Destination $notices.FullName -Recurse
 }
 Copy-Item -LiteralPath (Join-Path $Link 'CHANGELOG.md') -Destination $Dest
+if ((& (Join-Path $Tools.FullName 'evani-link-agent.exe') --version) -ne "evani-link-agent $Version") {throw 'Refusing to package a test agent or mismatched version.'}
 if ((& (Join-Path $Tools.FullName 'evani-link-codex.exe') --version) -notlike "*$Version") {throw 'Build version mismatch'}
 if ((& (Join-Path $Tools.FullName 'evani-link.exe') --version) -notlike "*$Version*") {throw 'Agent version mismatch'}
 Write-Output "Evani Link $Version packaged in $Dest"

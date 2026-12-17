@@ -103,13 +103,42 @@ fn hundred() -> u32 {
     100
 }
 
+/// The two independent switches under “Share from this computer”.
+/// Keyboard sends local input. Clipboard allows automatic exchange with this peer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputSharing {
+    pub keyboard: bool,
+    pub clipboard: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputDevice {
+    Keyboard,
+    Control,
+    Clipboard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputChoice {
+    pub id: DeviceId,
+    pub device: InputDevice,
+    pub allowed: bool,
+}
+
 /// One paired computer's place and permission, as saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputPeerSetting {
     pub id: DeviceId,
     #[serde(default)]
     pub side: ScreenSide,
-    /// This computer lets that one control it and paste what was copied here.
+    /// Absent in older files. The first per-peer choice preserves the existing
+    /// active selections without granting anything new to the other computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<InputSharing>,
+    /// This computer lets that one control it (also clipboard in legacy files).
     /// (Never synced: each computer decides who may use it.)
     #[serde(default)]
     pub allowed: bool,
@@ -128,6 +157,9 @@ pub struct InputPeerSetting {
 /// The saved settings (`shared-input.json` in the settings folder).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputSettings {
+    /// After narrowing permissions, newly paired computers start with both switches off.
+    #[serde(default)]
+    pub by_peer: bool,
     /// "Share keyboard and mouse". Off by default.
     #[serde(default)]
     pub enabled: bool,
@@ -169,6 +201,7 @@ fn yes() -> bool {
 impl Default for InputSettings {
     fn default() -> Self {
         InputSettings {
+            by_peer: false,
             enabled: false,
             clipboard: false,
             clipboard_with_input: true,
@@ -198,12 +231,63 @@ impl InputSettings {
             .cloned()
             .unwrap_or(InputPeerSetting {
                 id: id.clone(),
+                sharing: self.by_peer.then(InputSharing::default),
                 side: ScreenSide::Right,
                 allowed: false,
                 switch_hotkey: None,
                 saved: None,
                 screen: Vec::new(),
             })
+    }
+
+    pub fn sharing_for(&self, peer: &InputPeerSetting) -> InputSharing {
+        let flags = peer.sharing.unwrap_or_else(|| {
+            if self.by_peer {
+                InputSharing::default()
+            } else {
+                InputSharing {
+                    keyboard: true,
+                    clipboard: peer.allowed,
+                }
+            }
+        });
+        InputSharing {
+            keyboard: self.enabled && flags.keyboard,
+            clipboard: self.shares_copies() && flags.clipboard,
+        }
+    }
+
+    /// Update one direction atomically. Enabling a previously disabled master
+    /// switch cannot restore latent grants to other peers, even after a restart.
+    pub fn choose(&mut self, paired: &[DeviceId], choice: &InputChoice) -> Result<(), ApiError> {
+        if !paired.contains(&choice.id) {
+            return Err(ApiError::unknown_peer());
+        }
+        let mut enabled = false;
+        let mut clipboard = false;
+        let mut peers = Vec::with_capacity(paired.len());
+        for id in paired {
+            let mut p = self.peer(id);
+            let mut flags = self.sharing_for(&p);
+            p.allowed &= self.enabled;
+            if id == &choice.id {
+                match choice.device {
+                    InputDevice::Keyboard => flags.keyboard = choice.allowed,
+                    InputDevice::Clipboard => flags.clipboard = choice.allowed,
+                    InputDevice::Control => p.allowed = choice.allowed,
+                }
+            }
+            enabled |= flags.keyboard || p.allowed;
+            clipboard |= flags.clipboard;
+            p.sharing = Some(flags);
+            peers.push(p);
+        }
+        self.peers = peers;
+        self.enabled = enabled;
+        self.clipboard = clipboard;
+        self.clipboard_with_input = false;
+        self.by_peer = true;
+        Ok(())
     }
 
     /// The latest save among every pair this computer is in, by time (each pair
@@ -232,7 +316,10 @@ pub struct InputPeer {
     /// `windows`, `macos` ...
     pub os: String,
     pub side: ScreenSide,
-    /// This computer allows it (to control this one and paste from it).
+    /// Effective switches for this peer. Absent on agents with only the combined setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<InputSharing>,
+    /// This computer allows it to control this one.
     pub allowed: bool,
     pub linked: bool,
     /// `off`, `offline`, `connecting`, `ready`, `refused`, `controlling`,
@@ -406,6 +493,9 @@ pub struct InputPeerPatch {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputPatch {
+    /// Set only one home-screen switch, leaving other active choices alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<InputChoice>,
     #[serde(default)]
     pub enabled: Option<bool>,
     /// "Share what I copy": `false` also stops the clipboard going with "Share
@@ -430,6 +520,17 @@ pub struct InputPatch {
 
 impl InputPatch {
     pub fn validate(&self) -> Result<(), ApiError> {
+        if let Some(change) = &self.share {
+            let only = Self {
+                share: Some(change.clone()),
+                ..Default::default()
+            };
+            if *self != only {
+                return Err(ApiError::bad_request(
+                    "Change one sharing switch at a time.",
+                ));
+            }
+        }
         if let Some(h) = &self.hotkey
             && (h.trim().is_empty() || h.len() > 64)
         {
@@ -545,6 +646,85 @@ pub fn input_limits() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_choices_do_not_enable_other_devices_or_other_computers() {
+        let a = DeviceId::from_bytes(&[1; 32]);
+        let b = DeviceId::from_bytes(&[2; 32]);
+        let peers = [a.clone(), b.clone()];
+        let mut s = InputSettings::default();
+        let mut saved = s.peer(&b);
+        saved.allowed = true; // inactive legacy permission
+        s.peers.push(saved);
+        let change = |device, allowed| InputChoice {
+            id: a.clone(),
+            device,
+            allowed,
+        };
+        s.choose(&peers, &change(InputDevice::Clipboard, true))
+            .unwrap();
+        assert!(!s.enabled && !s.peer(&a).allowed && s.sharing_for(&s.peer(&a)).clipboard);
+        s.choose(&peers, &change(InputDevice::Keyboard, true))
+            .unwrap();
+        assert!(s.enabled && !s.peer(&a).allowed && !s.peer(&b).allowed);
+        assert_eq!(s.sharing_for(&s.peer(&b)), InputSharing::default());
+        s.choose(&peers, &change(InputDevice::Control, true))
+            .unwrap();
+        s.choose(&peers, &change(InputDevice::Keyboard, false))
+            .unwrap();
+        assert!(s.enabled && s.peer(&a).allowed && !s.sharing_for(&s.peer(&a)).keyboard);
+        s.choose(&peers, &change(InputDevice::Control, false))
+            .unwrap();
+        assert!(!s.enabled && s.shares_copies());
+        let reload: InputSettings =
+            serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(reload, s);
+        assert!(s.choose(&[], &change(InputDevice::Keyboard, true)).is_err());
+        assert_eq!(reload, s);
+    }
+
+    #[test]
+    fn existing_active_choices_survive_migration_and_new_pairings_start_off() {
+        let a = DeviceId::from_bytes(&[1; 32]);
+        let b = DeviceId::from_bytes(&[2; 32]);
+        let c = DeviceId::from_bytes(&[3; 32]);
+        let mut s = InputSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        let mut saved = s.peer(&b);
+        saved.allowed = true;
+        s.peers.push(saved);
+        s.choose(
+            &[a.clone(), b.clone()],
+            &InputChoice {
+                id: a.clone(),
+                device: InputDevice::Keyboard,
+                allowed: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            s.sharing_for(&s.peer(&b)),
+            InputSharing {
+                keyboard: true,
+                clipboard: true
+            }
+        );
+        assert!(s.peer(&b).allowed);
+        assert_eq!(s.sharing_for(&s.peer(&c)), InputSharing::default());
+        assert_eq!(s.sharing_for(&s.peer(&a)), InputSharing::default());
+        let bad = InputPatch {
+            share: Some(InputChoice {
+                id: a,
+                device: InputDevice::Clipboard,
+                allowed: true,
+            }),
+            enabled: Some(true),
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+    }
 
     #[test]
     fn settings_default_to_off_and_read_old_files() {

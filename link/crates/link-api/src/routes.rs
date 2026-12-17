@@ -57,11 +57,17 @@ pub enum RouteId {
     AppDeleteFile,
     Camera,
     SetCamera,
+    SelectCamera,
     Peripherals,
     SetPeripherals,
     Mic,
     SetMic,
     MicStream,
+    CameraStream,
+    SetMedia,
+    KeychainSetup,
+    AudioOutputs,
+    ListenMic,
 }
 
 /// One route: method, path pattern (`{id}` is one path segment) and whether it
@@ -172,11 +178,27 @@ pub const ROUTES: &[RouteSpec] = &[
     // Camera sharing (API.md section 10, 0.6.4).
     r(RouteId::Camera, "GET", "/v1/camera", false),
     r(RouteId::SetCamera, "PUT", "/v1/camera", true),
+    r(RouteId::SelectCamera, "PUT", "/v1/camera/source", true),
+    r(
+        RouteId::CameraStream,
+        "GET",
+        "/v1/camera/sources/{id}/stream",
+        false,
+    ),
+    r(RouteId::KeychainSetup, "POST", "/v1/setup/keychain", true),
+    r(RouteId::SetMedia, "PUT", "/v1/peripherals/media", true),
     // "Allow peripherals" (API.md section 11, 0.6.4).
     r(RouteId::Peripherals, "GET", "/v1/peripherals", false),
     r(RouteId::SetPeripherals, "PUT", "/v1/peripherals", true),
     // Microphone sharing (API.md section 12, 0.6.4).
     r(RouteId::Mic, "GET", "/v1/mic", false),
+    r(RouteId::AudioOutputs, "GET", "/v1/mic/outputs", false),
+    r(
+        RouteId::ListenMic,
+        "POST",
+        "/v1/mic/sources/{id}/listen",
+        true,
+    ),
     r(RouteId::SetMic, "PUT", "/v1/mic", true),
     r(
         RouteId::MicStream,
@@ -207,7 +229,10 @@ impl RouteSpec {
     /// True for the routes only the full token may call although they change nothing:
     /// listening to another PC's microphone (0.6.4) is never for a program that may only look.
     pub fn full_scope_only(&self) -> bool {
-        matches!(self.id, RouteId::MicStream)
+        matches!(
+            self.id,
+            RouteId::MicStream | RouteId::CameraStream | RouteId::AudioOutputs
+        )
     }
 
     /// `"GET /v1/status"`.

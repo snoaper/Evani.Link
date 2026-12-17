@@ -8,6 +8,10 @@ license.workspace = true
 publish.workspace = true
 authors.workspace = true
 
+[features]
+# A sink with no OS audio device, for the isolated desktop integration suite.
+isolated-desktop-test = []
+
 [dependencies]
 link-proto.workspace = true
 link-screen.workspace = true

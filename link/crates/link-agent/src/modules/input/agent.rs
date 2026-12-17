@@ -223,7 +223,12 @@ impl Host for AgentHost {
                 format!("Shared keyboard and mouse needs Evani Premium on {name} too."),
             ));
         }
-        let allowed = p.input_settings().peer(&convert::device_id(peer)).allowed;
+        let settings = p.input_settings();
+        let saved = settings.peer(&convert::device_id(peer));
+        let allowed = match what {
+            Use::Clipboard => settings.sharing_for(&saved).clipboard,
+            Use::Control | Use::Files => saved.allowed,
+        };
         if !allowed {
             let what = match what {
                 Use::Control => "use it with its mouse and keyboard",
@@ -551,13 +556,20 @@ impl Product {
             .iter()
             .filter_map(|d| {
                 let key = d.endpoint_id()?;
-                let side = side_of(s.peer(&convert::device_id(&key)).side)?;
+                let saved = s.peer(&convert::device_id(&key));
+                if !s.sharing_for(&saved).keyboard {
+                    return None;
+                }
+                let side = side_of(saved.side)?;
                 Some((key, side))
             })
             .collect();
         let (own, switch) = self.switch_hotkeys(&s);
         c.own_switch = own;
-        c.switch_keys = switch;
+        c.switch_keys = switch
+            .into_iter()
+            .filter(|(k, _)| s.sharing_for(&s.peer(&convert::device_id(k))).keyboard)
+            .collect();
         c
     }
 
@@ -732,6 +744,8 @@ impl Product {
                     ("controlled_by", format!("{name} is using this PC."))
                 } else if mode == "off" {
                     ("off", "Share keyboard and mouse is off.".to_string())
+                } else if !s.sharing_for(&set).keyboard {
+                    ("off", format!("Sending this keyboard and mouse to {name} is off."))
                 } else if !linked {
                     ("offline", format!("{name} isn't linked right now."))
                 } else if place == Some(Place::Internet) {
@@ -789,6 +803,7 @@ impl Product {
                     os,
                     side: set.side,
                     allowed: set.allowed,
+                    sharing: Some(s.sharing_for(&set)),
                     linked,
                     state: state.into(),
                     text,
@@ -882,11 +897,35 @@ impl Product {
         let mut s = g.clone();
         let me = self.node.id();
         let mut placed = Vec::new();
-        let turning_on = patch.enabled == Some(true) || patch.clipboard == Some(true);
+        let turning_on = patch.enabled == Some(true)
+            || patch.clipboard == Some(true)
+            || patch.share.as_ref().is_some_and(|change| change.allowed);
         if turning_on && !self.input_premium() {
             return Err(ApiError::premium_needed(
                 "Shared keyboard and mouse needs Evani Premium on this PC.",
             ));
+        }
+        if let Some(change) = &patch.share {
+            let key = convert::endpoint_id(&change.id).ok_or_else(ApiError::unknown_peer)?;
+            if change.allowed
+                && change.device != api::InputDevice::Keyboard
+                && self.peripherals_choice(&key) == crate::product::peripherals::Choice::Off
+            {
+                return Err(ApiError::conflict(
+                    "conflict",
+                    "This computer is blocked by the saved peripheral settings.",
+                ));
+            }
+            let paired: Vec<_> = self
+                .paired_list()
+                .keys()
+                .iter()
+                .map(convert::device_id)
+                .collect();
+            s.choose(&paired, change)?;
+            if change.allowed && change.device == api::InputDevice::Control {
+                placed.push(key);
+            }
         }
         if let Some(h) = &patch.hotkey {
             let hk = Hotkey::parse(h).map_err(ApiError::bad_request)?;
@@ -943,6 +982,9 @@ impl Product {
             }
             if let Some(a) = pp.allowed {
                 set.allowed = a;
+                if !a && let Some(flags) = set.sharing.as_mut() {
+                    flags.clipboard = false;
+                }
                 // Ticked just now: only a ticked computer's arrangement is used, so
                 // swap with it again (it may have saved one while it wasn't).
                 if a && let Some(k) = convert::endpoint_id(&pp.id)

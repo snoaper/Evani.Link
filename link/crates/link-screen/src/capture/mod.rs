@@ -12,7 +12,11 @@ pub mod camera;
 #[cfg(windows)]
 pub mod gpu;
 #[cfg(target_os = "macos")]
+mod mac_camera;
+#[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub use mac_camera::{media_authorized, request_media_access};
 #[cfg(windows)]
 mod windows;
 
@@ -51,8 +55,7 @@ impl Frame {
 pub enum Source {
     /// This computer's main display.
     Screen,
-    /// This computer's camera ("Let my other PC use this PC's camera"; Windows only). Never a
-    /// virtual camera.
+    /// This computer's physical camera on Windows and macOS.
     Camera,
     /// A synthetic moving pattern in place of the camera (tests; nothing real is captured).
     TestCamera { width: u32, height: u32 },
@@ -69,6 +72,10 @@ pub enum Source {
 }
 
 /// The start of the plain sentence when Windows' camera privacy settings refused the camera.
+#[cfg(target_os = "macos")]
+pub const CAMERA_BLOCKED: &str =
+    "Allow Evani.Link in System Settings > Privacy & Security > Camera on the Mac that is sharing.";
+#[cfg(not(target_os = "macos"))]
 pub const CAMERA_BLOCKED: &str = "Windows' camera privacy settings on this PC blocked Evani.Link from using the camera. Turn on camera access for desktop apps in Windows Settings › Privacy & security › Camera.";
 /// The sentence when another app holds the camera.
 pub const CAMERA_BUSY: &str = "The camera is in use by another app on this PC.";
@@ -130,8 +137,10 @@ pub fn open(source: &Source) -> anyhow::Result<Box<dyn Capturer>> {
         Source::TestCamera { width, height } => Ok(Box::new(TestPattern::new(*width, *height))),
         #[cfg(windows)]
         Source::Camera => Ok(Box::new(camera::open()?)),
-        #[cfg(not(windows))]
-        Source::Camera => anyhow::bail!("Sharing a camera works on Windows 11 only."),
+        #[cfg(target_os = "macos")]
+        Source::Camera => mac_camera::open(),
+        #[cfg(not(any(windows, target_os = "macos")))]
+        Source::Camera => anyhow::bail!("Camera sharing requires Windows or macOS."),
     }
 }
 
@@ -450,9 +459,47 @@ pub fn scale_into(src: &Frame, dst: &mut Frame) {
     }
 }
 
+/// Never route Evani.Link, OBS or another known virtual output back to the
+/// sender as the local camera. Older OBS filters predate Windows' virtual API.
+#[cfg(any(windows, test))]
+fn windows_virtual_camera(name: &str, link: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    link.to_ascii_lowercase().contains("vcamdevapi")
+        || [
+            "virtual camera",
+            "virtual webcam",
+            "obs-camera",
+            "evani.link camera",
+        ]
+        .iter()
+        .any(|label| name.contains(label))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_cameras_are_never_shared() {
+        assert!(windows_virtual_camera(
+            "Desk camera Windows Virtual Camera",
+            r"\\?\SWD#VCAMDEVAPI#..."
+        ));
+        assert!(windows_virtual_camera("Anything", r"\\?\swd#vcamdevapi#x"));
+        for name in [
+            "OBS Virtual Camera",
+            "OBS-Camera",
+            "OBS-Camera2",
+            "Virtual Webcam",
+            "Evani.Link Camera",
+        ] {
+            assert!(windows_virtual_camera(name, "software device"));
+        }
+        assert!(!windows_virtual_camera(
+            "Integrated Camera",
+            r"\\?\USB#VID_04F2&PID_B6DD#..."
+        ));
+    }
 
     #[test]
     fn pattern_changes_every_picture() {

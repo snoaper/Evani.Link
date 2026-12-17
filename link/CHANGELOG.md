@@ -4,6 +4,14 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Sharing on Mac and Windows, app build 0.7.4 — 17 December 2026
+
+- Home shows two computers, a direction and separate keyboard, clipboard, microphone and camera controls. Other features are under More.
+- Two Macs, two Windows PCs and mixed pairs can exchange camera video and microphone audio on a direct local link. Open a preview or choose a listening output. Stop each device separately from the active sharing notice.
+- Windows 11 includes optional virtual camera setup and source selection by paired ID. Mac call apps use OBS Virtual Camera. Microphone input for call apps uses a separately installed virtual audio cable.
+- Mac users with a verified pairing can opt into a single Keychain item. First upgrade can still need both old items. The agent services the macOS main loop while listening for permission changes.
+- Revoking an active controller no longer waits on its own lock. Build scripts restore production features after isolated media tests. Link protocol and Codex plugin remain at 0.7.0.
+
 ## Mac startup, bundle build 0.7.3 — 17 December 2026
 
 When keyboard sharing was already on, check Accessibility before reading

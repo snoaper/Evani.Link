@@ -14,6 +14,21 @@ async fn check1_every_route_round_trips_over_the_real_pipe_or_socket() {
     let omen = fake_device_id(0xa1);
     let mac = fake_device_id(0xb2);
 
+    // The test double exposes no Keychain. Setup returns a mode only.
+    let setup = c
+        .raw(
+            "POST",
+            "/v1/setup/keychain",
+            RawAuth::Token,
+            Some(br#"{"action":"status"}"#.to_vec()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(setup.status, 200);
+    assert_eq!(
+        serde_json::from_slice::<KeychainMode>(&setup.body).unwrap(),
+        KeychainMode::Unavailable
+    );
     // GET /v1/status
     let status = c.status().await.unwrap();
     assert_eq!(status, r.core.snapshot().status);
@@ -186,12 +201,62 @@ async fn check1_every_route_round_trips_over_the_real_pipe_or_socket() {
         other => panic!("second record: {other:?}"),
     }
     drop(ms);
+    let outputs = c.audio_outputs().await.unwrap();
+    assert!(c.listen_mic(&omen, String::new()).await.is_err());
+    let mut listening = c.listen_mic(&omen, outputs[0].id.clone()).await.unwrap();
+    assert!(
+        matches!(listening.next().await, Some(Ok(mic::MicRecord::Json(v))) if v["type"]=="started")
+    );
+    assert!(
+        matches!(listening.next().await, Some(Ok(mic::MicRecord::Json(v))) if v["type"]=="ended")
+    );
+    drop(listening);
     let per = c.set_peripherals(&omen, false).await.unwrap();
     assert!(!per.peers.iter().find(|p| p.id == omen).unwrap().allowed);
     assert!(
         c.set_mic(true).await.is_err(),
         "nothing to lend to with the switch off"
     );
+    // A media change never turns on the legacy combined switch.
+    assert!(c.camera_stream(&stranger).await.is_err());
+    assert!(
+        c.set_media(&MediaRequest {
+            id: stranger.clone(),
+            device: MediaDevice::Mic,
+            allowed: true
+        })
+        .await
+        .is_err()
+    );
+    assert_eq!(c.peripherals().await.unwrap(), per);
+    let mut device = MediaRequest {
+        id: omen.clone(),
+        device: MediaDevice::Camera,
+        allowed: true,
+    };
+    let on = c.set_media(&device).await.unwrap();
+    let access = on.peers.iter().find(|p| p.id == omen).unwrap();
+    assert!(!access.allowed && access.devices.camera && !access.devices.mic);
+    assert!(c.select_camera(&stranger).await.is_err());
+    assert_eq!(
+        c.select_camera(&omen)
+            .await
+            .unwrap()
+            .virtual_camera
+            .source
+            .unwrap()
+            .id,
+        omen
+    );
+    let mut camera = c.camera_stream(&omen).await.unwrap();
+    assert!(matches!(camera.next().await, Some(Ok(ScreenRecord::Json(v))) if v["codec"]=="jpeg"));
+    assert!(
+        matches!(camera.next().await, Some(Ok(ScreenRecord::Picture(_, j))) if j.starts_with(&[255,216]))
+    );
+    drop(camera);
+    device.allowed = false;
+    c.set_media(&device).await.unwrap();
+    assert!(c.camera_stream(&omen).await.is_err());
     // Screen sharing: off at start, the empty list, then a source and its pictures.
     let share = c.screen_share().await.unwrap();
     assert!(!share.sharing);

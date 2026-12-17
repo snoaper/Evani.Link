@@ -448,7 +448,7 @@ async fn handle_inner<C: Core>(
     if spec.full_scope_only() && scope == TokenScope::ReadOnly {
         return Err(ApiError::forbidden(
             "read_only_token",
-            "This program may look at Evani.Link but not listen to another PC's microphone.",
+            "Access to media streams and local audio outputs needs the full Evani.Link token.",
         ));
     }
     if scope == TokenScope::App && !spec.app_scope() {
@@ -524,6 +524,17 @@ async fn handle_inner<C: Core>(
             let r: crate::camera::CameraRequest = parse_json(&headers, &body)?;
             ok(&core.set_camera(r).await?)
         }
+        RouteId::SelectCamera => {
+            let req: crate::CameraSelection = parse_json(&headers, &body)?;
+            ok(&core.select_camera(&req.id).await?)
+        }
+        RouteId::CameraStream => {
+            let id = param(&p, DeviceId::parse)?;
+            let rx = core.camera_stream(&id).await?;
+            base_response(StatusCode::OK, SCREEN_STREAM_TYPE, ApiBody::Lines(rx))
+        }
+        RouteId::KeychainSetup => ok(&core.keychain_setup(parse_json(&headers, &body)?).await?),
+        RouteId::SetMedia => ok(&core.set_media(parse_json(&headers, &body)?).await?),
         RouteId::Peripherals => ok(&core.peripherals().await?),
         RouteId::SetPeripherals => {
             let r: crate::peripherals::PeripheralsRequest = parse_json(&headers, &body)?;
@@ -534,6 +545,20 @@ async fn handle_inner<C: Core>(
         RouteId::SetMic => {
             let r: crate::mic::MicRequest = parse_json(&headers, &body)?;
             ok(&core.set_mic(r).await?)
+        }
+        RouteId::AudioOutputs => ok(&core.audio_outputs().await?),
+        RouteId::ListenMic => {
+            let id = param(&p, DeviceId::parse)?;
+            let req: crate::mic::ListenRequest = parse_json(&headers, &body)?;
+            if req.output.trim().is_empty() || req.output.len() > 4096 {
+                return Err(ApiError::bad_request("Choose a local audio output."));
+            }
+            let rx = core.listen_mic(&id, req).await?;
+            base_response(
+                StatusCode::OK,
+                crate::mic::MIC_STREAM_TYPE,
+                ApiBody::Lines(rx),
+            )
         }
         RouteId::MicStream => {
             let id = param(&p, DeviceId::parse)?;

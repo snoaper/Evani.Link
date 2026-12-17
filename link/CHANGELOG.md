@@ -4,6 +4,14 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Mac input fix, bundle build 0.7.1 — 17 December 2026
+
+Keeps peer version 0.7.0 for compatibility with the Windows release.
+The Mac checks Accessibility before accepting control and retries capture
+without another prompt once permission is granted. Keyboard & mouse now
+shows the agent's real permission and listener state and both directions
+of each pairing. Revoking permission stops input and releases the edge.
+
 ## 0.7.0 — 17 December 2026
 
 The first GitHub release includes the MIT license for Evani Link and updated

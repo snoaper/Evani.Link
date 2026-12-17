@@ -590,6 +590,7 @@ impl InputService {
             pull_alert: Mutex::new(None),
         });
         tokio::spawn(brain(Arc::downgrade(&inner), cmd_rx, captured_rx));
+        tokio::spawn(recover_accessibility(Arc::downgrade(&inner)));
         let s = InputService { inner };
         s.set_config(start);
         s
@@ -614,6 +615,7 @@ impl InputService {
         let inner = &self.inner;
         if cfg.enabled && !was.enabled {
             info!("Share keyboard and mouse is on.");
+            inner.sys.source.request_accessibility();
         }
         if !cfg.enabled && was.enabled {
             info!("Share keyboard and mouse is off.");
@@ -689,6 +691,14 @@ impl InputService {
 
     pub fn status(&self) -> Status {
         self.inner.status.borrow().clone()
+    }
+
+    /// The local agent's own OS permission and event tap, independent of
+    /// outgoing peer authorization. Reading this never displays a prompt.
+    pub fn capture_health(&self) -> (Option<bool>, bool) {
+        let running = *lock(&self.inner.capture_on);
+        let trusted = self.inner.sys.source.accessibility_trusted();
+        (trusted, running && trusted != Some(false))
     }
 
     pub fn subscribe(&self) -> watch::Receiver<Status> {
@@ -1034,6 +1044,56 @@ fn link_lost(inner: &Arc<Inner>, peer: EndpointId) {
 }
 
 // ---------------------------------------------------------------- controlling side
+
+/// A denied startup has no tap and therefore no tap watchdog. Retry locally
+/// when permission becomes available, without reapplying a stale config,
+/// changing consent or restarting any clipboard or network service.
+async fn recover_accessibility(inner: Weak<Inner>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let Some(i) = inner.upgrade() else { return };
+        if i.status.borrow().problem.is_none()
+            || !i.cfg.read().unwrap_or_else(|e| e.into_inner()).enabled
+            || i.sys.source.accessibility_trusted() != Some(true)
+        {
+            continue;
+        }
+        let retry = tokio::task::spawn_blocking(move || {
+            let mut on = lock(&i.capture_on);
+            if *on
+                || !i.cfg.read().unwrap_or_else(|e| e.into_inner()).enabled
+                || i.sys.source.accessibility_trusted() != Some(true)
+            {
+                return false;
+            }
+            match i.sys.source.start(i.captured_tx.clone()) {
+                Ok(()) => {
+                    *on = true;
+                    info!("Accessibility granted. Keyboard and mouse capture started.");
+                    i.status.send_modify(|s| s.problem = None);
+                    drop(on);
+                    let _ = i.cmd.send(Cmd::Config);
+                    true
+                }
+                Err(e) => {
+                    let message = e.to_string();
+                    i.status.send_if_modified(|s| {
+                        if s.problem.as_ref() == Some(&message) {
+                            return false;
+                        }
+                        s.problem = Some(message);
+                        true
+                    });
+                    false
+                }
+            }
+        })
+        .await;
+        if !matches!(retry, Ok(true)) {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
+    }
+}
 
 /// Keeps a session open to one computer in the layout, so crossing the edge is
 /// instant: asks, waits, asks again when refused (or when kicked).
@@ -2880,6 +2940,17 @@ async fn controlled(
             &mut send,
             Refuse::Failed,
             Blocked::NoPermission.sentence(&cfg.name),
+        )
+        .await;
+    }
+    if inner.sys.source.accessibility_trusted().is_some() && !*lock(&inner.capture_on) {
+        return refuse(
+            &mut send,
+            Refuse::Failed,
+            format!(
+                "{} is waiting for its keyboard and mouse listener. Check Accessibility there.",
+                cfg.name
+            ),
         )
         .await;
     }

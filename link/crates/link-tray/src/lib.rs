@@ -647,6 +647,8 @@ mod tests {
             screen: Vec::new(),
             last_saved: None,
             sharing_copies: false,
+            capture_ready: true,
+            accessibility_trusted: None,
         };
         let clip = ClipboardState {
             sharing: false,

@@ -369,6 +369,67 @@ async fn codex_control_needs_local_grant_and_releases_keys() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accessibility_recovers_without_another_prompt_or_config_change() {
+    let p = pair().await;
+    p.b.source.log.lock().unwrap().accessibility = Some(false);
+    turn_on(&p);
+    assert_eq!(p.b.svc.capture_health(), (Some(false), false));
+    assert!(p.b.svc.status().problem.unwrap().contains("Accessibility"));
+    until("missing tap prevents accepting the peer", 3000, || {
+        matches!(peer_state(&p.a.svc), Some(PeerState::Refused { .. }))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1150)).await;
+    {
+        let mut state = p.b.source.log.lock().unwrap();
+        assert_eq!((state.permission_requests, state.attempts), (1, 1));
+        state.accessibility = Some(true);
+    }
+    until("auto-start after granting permission", 4000, || {
+        p.b.svc.capture_health() == (Some(true), true) && p.b.svc.status().problem.is_none()
+    })
+    .await;
+    p.a.svc.refresh_sessions();
+    until("peer can now enter", 3000, || {
+        peer_state(&p.a.svc) == Some(PeerState::Ready)
+    })
+    .await;
+    cross(&p).await;
+    p.b.source.log.lock().unwrap().accessibility = Some(false);
+    p.b.sink.set_blocked(Some(Blocked::NoPermission));
+    p.b.source.feed(Captured::Lost(
+        link_input::platform::LostReason::PermissionRevoked,
+    ));
+    until("stops on revocation", 3000, || {
+        p.b.svc.status().problem.is_some() && !p.a.source.grabbed()
+    })
+    .await;
+    p.b.sink.set_blocked(None);
+    p.b.source.log.lock().unwrap().accessibility = Some(true);
+    until("recovers after a second grant", 4000, || {
+        p.b.svc.capture_health() == (Some(true), true) && p.b.svc.status().problem.is_none()
+    })
+    .await;
+    let state = p.b.source.log.lock().unwrap();
+    assert_eq!((state.permission_requests, state.attempts), (1, 3));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_accessibility_grant_cannot_restart_disabled_sharing() {
+    let p = pair().await;
+    p.b.source.log.lock().unwrap().accessibility = Some(false);
+    turn_on(&p);
+    let mut cb = p.b.svc.config();
+    cb.enabled = false;
+    p.b.svc.set_config(cb);
+    p.b.source.log.lock().unwrap().accessibility = Some(true);
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    assert_eq!(p.b.svc.capture_health(), (Some(true), false));
+    assert!(!p.b.source.running());
+    assert_eq!(p.b.source.log.lock().unwrap().attempts, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_accessibility_keeps_the_left_edge_local_and_recovers() {
     let p = pair().await;
     p.b.sink.set_blocked(Some(Blocked::NoPermission));

@@ -1148,6 +1148,8 @@ impl FakeCore {
             screen: s.input_screen.clone(),
             last_saved: s.input.last_saved(),
             sharing_copies: s.input.shares_copies() && premium,
+            capture_ready: s.input.enabled && premium,
+            accessibility_trusted: None,
         }
     }
 }

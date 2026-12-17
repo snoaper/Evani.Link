@@ -436,6 +436,22 @@ fn run_elevated(helper: &Path, agent: &Path) -> Result<i32, String> {
     Ok(out.status.code().unwrap_or(1))
 }
 
+/// Only opens Apple's pane. The user must change the permission on this Mac.
+#[tauri::command]
+async fn open_accessibility() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() {
+            return Ok(());
+        }
+    }
+    Err("Open System Settings > Privacy & Security > Accessibility on the Mac.".into())
+}
+
 /// "Open the result": shows a job's result folder.
 #[tauri::command]
 async fn open_folder(path: String) -> Result<(), String> {
@@ -1091,6 +1107,7 @@ fn main() {
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             api,
+            open_accessibility,
             fix_firewall,
             open_folder,
             screen_watch,

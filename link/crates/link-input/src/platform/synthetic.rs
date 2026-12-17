@@ -14,6 +14,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// What the test sees of a [`SyntheticSource`].
 #[derive(Debug, Default)]
 pub struct SourceLog {
+    pub accessibility: Option<bool>,
+    pub permission_requests: usize,
+    pub attempts: usize,
     pub started: bool,
     pub grab: Option<Grab>,
     pub grabs: Vec<Option<Grab>>,
@@ -138,7 +141,20 @@ impl SyntheticSource {
 }
 
 impl InputSource for SyntheticSource {
+    fn accessibility_trusted(&self) -> Option<bool> {
+        lock(&self.log).accessibility
+    }
+    fn request_accessibility(&self) {
+        lock(&self.log).permission_requests += 1;
+    }
     fn start(&self, out: mpsc::UnboundedSender<Captured>) -> Result<(), SourceError> {
+        {
+            let mut l = lock(&self.log);
+            l.attempts += 1;
+            if l.accessibility == Some(false) {
+                return Err(SourceError::NeedsPermission);
+            }
+        }
         *lock(&self.out) = Some(out);
         lock(&self.log).started = true;
         Ok(())

@@ -632,8 +632,11 @@ impl Product {
         let s = self.input_settings();
         let st = self.input.status();
         let premium = self.input_premium();
+        let (accessibility_trusted, capture_ready) = self.input.capture_health();
         let (mode, other) = match st.mode {
             Mode::Off => ("off", None),
+            Mode::Ready if accessibility_trusted == Some(false) => ("waiting_permission", None),
+            Mode::Ready if !capture_ready || st.problem.is_some() => ("capture_error", None),
             Mode::Ready => ("ready", None),
             Mode::Controlling(k) => ("controlling", Some(k)),
             Mode::Controlled(k) => ("controlled", Some(k)),
@@ -795,6 +798,8 @@ impl Product {
             })
             .collect();
         api::InputState {
+            capture_ready,
+            accessibility_trusted,
             enabled: s.enabled,
             clipboard: s.clipboard,
             hotkey: Hotkey::parse(&s.hotkey).unwrap_or_default().text(),

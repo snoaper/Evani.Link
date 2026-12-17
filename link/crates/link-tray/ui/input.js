@@ -78,6 +78,7 @@ async function pasteFrom(id, name) {
 
 function modeDot(i) {
   if (!i.enabled) return 'off'
+  if (i.problem || i.capture_ready === false) return 'waiting'
   if (i.mode === 'controlled') return 'waiting'
   if (i.mode === 'controlling') return 'running'
   return 'linked'
@@ -272,15 +273,38 @@ function wireArranger(el, locked) {
   })
 }
 
+function macInputStatus(i) {
+  if (!i.enabled || !i.premium || typeof i.accessibility_trusted !== 'boolean') return ''
+  const ready = i.accessibility_trusted && i.capture_ready
+  const headline = ready ? 'Accessibility granted · Listener active' :
+    i.accessibility_trusted ? 'Accessibility granted · Listener starting' : 'Allow control on this Mac'
+  const help = i.accessibility_trusted
+    ? 'Evani Link will retry the listener automatically. If this continues, quit Link from the menu bar and reopen it from Applications.'
+    : 'Open Accessibility and enable Evani Link. If it is already enabled, check that it is the copy in Applications. Link checks again automatically.'
+  return `<div class="card ${ready ? 'note' : 'warn'}" id="mac-access" role="status">
+    <h3>${headline}</h3>
+    ${!ready ? `<p>${help}</p>
+      <div class="row">
+        ${!i.accessibility_trusted && TAURI ? '<button id="mac-settings" class="btn primary">Open Accessibility settings</button>' : ''}
+        <button id="mac-check" class="btn">Check again</button>
+      </div>` : ''}
+    <p class="muted small">This Mac · Accessibility ${i.accessibility_trusted ? 'granted' : 'not granted'} · Keyboard and mouse listener ${i.capture_ready ? 'running' : 'inactive'}</p>
+  </div>`
+}
+
 function peerRow(p, i, n) {
   const off = !i.enabled && !i.clipboard
   const place = PLACES[p.place] ? ` · <b>${PLACES[p.place]}</b>` : ''
+  const isMac = typeof i.accessibility_trusted === 'boolean'
+  const here = isMac ? 'This Mac' : 'This PC'
+  const waiting = i.enabled && (i.capture_ready === false || i.problem)
+  const outgoing = waiting && p.state === 'ready' ? 'Waiting for the local keyboard and mouse listener.' : p.text
   return `
     <div class="card kvm-peer">
       <div class="between">
         <div class="grow peer-head"><span class="dot ${p.linked ? 'linked' : 'off'}" aria-hidden="true"></span>
           <div class="grow"><h3 class="ellipsis" title="${esc(p.name)}">${esc(p.name)}</h3>
-          <p class="muted small">${esc(OS_NAMES[p.os] || p.os)}${place} · ${esc(p.text)}</p></div></div>
+          <p class="muted small">${esc(OS_NAMES[p.os] || p.os)}${place}</p></div></div>
         <div class="inline">
           <label class="sr" for="side-${esc(p.id)}">Where ${esc(p.name)} sits</label>
           <select class="side" id="side-${esc(p.id)}" data-side="${esc(p.id)}" ${off ? 'disabled' : ''}>
@@ -288,7 +312,9 @@ function peerRow(p, i, n) {
           </select>
         </div>
       </div>
-      <label class="check"><input type="checkbox" data-allow="${esc(p.id)}" ${p.allowed ? 'checked' : ''}><span>Let ${esc(p.name)} use this PC
+      <p class="small"><b>${here} → ${esc(p.name)}</b><br>${esc(outgoing)}</p>
+      <p class="small"><b>${esc(p.name)} → ${here}</b><br>${!p.allowed ? 'Not allowed here' : !i.enabled ? 'Sharing off' : waiting ? 'Allowed, waiting for local access' : p.linked ? 'Allowed here' : 'Allowed, offline'}</p>
+      <label class="check"><input type="checkbox" data-allow="${esc(p.id)}" ${p.allowed ? 'checked' : ''}><span>Let ${esc(p.name)} use ${isMac ? 'this Mac' : 'this PC'}
         <span class="hint">Its mouse and keyboard can work here, and it can paste what you copy here. Untick to stop it at once.</span></span></label>
       <div class="inline field">
         <label class="small" for="switch-${esc(p.id)}">Show ${esc(p.name)} full screen with</label>
@@ -343,6 +369,7 @@ function renderInput() {
   const premiumOff = !i.premium
   el.innerHTML = `
     <h1>Keyboard &amp; mouse</h1>
+    ${macInputStatus(i)}
     ${
       premiumOff
         ? `<div class="card note" id="kvm-premium"><h3>Evani Premium</h3><p>Sharing one keyboard and mouse between your PCs is part of Evani Premium. It isn't on for this PC.</p></div>`
@@ -356,10 +383,10 @@ function renderInput() {
           <p class="small" id="kvm-text" role="status">${esc(i.text)}</p></div></div>
         <label class="switch"><input type="checkbox" id="kvm-switch" ${i.enabled ? 'checked' : ''} ${premiumOff && !i.enabled ? 'disabled' : ''} aria-label="Share keyboard and mouse"><span>${i.enabled ? 'On' : 'Off'}</span></label>
       </div>
-      ${i.problem ? `<p class="kvm-problem">${esc(i.problem)}</p>` : ''}
+      ${i.problem && i.mode !== 'waiting_permission' ? `<p class="kvm-problem">${esc(i.problem)}</p>` : ''}
       ${i.notice ? `<p class="muted small">${esc(i.notice)}</p>` : ''}
       ${i.mode === 'controlling' ? `<div class="row"><button class="btn" data-release>Bring my mouse and keyboard back</button></div>` : ''}
-      <p class="muted small">Off until you turn it on, here and on the other PC. Move the pointer off the edge of this screen towards another PC to use it; push it back to return.</p>
+      <p class="muted small">Enable sharing on both computers. Allow the controller on the receiving computer. Physical input needs no Codex grant or screen sharing.</p>
     </div>
 
     <section class="panel" aria-label="Your PCs">
@@ -433,6 +460,13 @@ function renderInput() {
     </div>`
 
   const sw = $('#kvm-switch')
+  const openSettings = $('#mac-settings')
+  if (openSettings) openSettings.onclick = async () => {
+    try { await TAURI.core.invoke('open_accessibility') }
+    catch (e) { toast(String(e)) }
+  }
+  const check = $('#mac-check')
+  if (check) check.onclick = loadInput
   sw.onchange = () => putInput({ enabled: sw.checked }, (r) => r.text)
   const cs = $('#clip-switch')
   cs.onchange = () => putInput({ clipboard: cs.checked }, cs.checked ? 'Sharing what you copy with the PCs you allowed.' : 'No longer sharing what you copy.')

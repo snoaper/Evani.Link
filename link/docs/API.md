@@ -846,6 +846,13 @@ Both switches start **off** on every computer and need Evani Premium (`premium_n
 
 ### `GET /v1/input`
 
+Mac build 0.7.1 adds `accessibility_trusted` (the running Mac agent's own
+non-prompting permission check, omitted on other platforms) and `capture_ready`
+(a running listener with permission). When enabled but unavailable, the
+local API reports `waiting_permission` or `capture_error` instead of `ready`.
+The peer's `state` is outgoing, and its `allowed` flag is incoming. Neither
+one authorizes the separate Codex desktop controls.
+
 `InputState`: `enabled` ("Share keyboard and mouse"), `clipboard` ("Share what I copy"), `hotkey`, `swap_ctrl_cmd`, `premium`, `mode` (`off`, `ready`, `controlling`, `controlled`), `other` (`{id, name}` while controlling or controlled), `peers` (each paired computer: `id`, `name`, `os`, `side` = `left`/`right`/`above`/`below`/`none`, `allowed`, `linked`, `state` = `off`/`offline`/`connecting`/`ready`/`refused`/`controlling`/`controlled_by`, `text`, `saved`, `screen`), `text` (the sentence at the top), `problem`, `notice`, `limits` (the small print), `screen` (this computer's monitors now), `last_saved` (the newest arrangement save among this computer's pairs, for "Last saved … on …").
 
 A `screen` is a list of monitors `{x, y, w, h, scale_pct}` in that computer's own desktop pixels (empty: not known yet; the window draws 16:9). A paired computer's `screen` is what it sent the last time the two linked. `saved` is `LayoutStamp` `{version, saved_unix_ms, by, by_name}` or `null` (never saved).

@@ -258,13 +258,18 @@ pub struct InputPeer {
 /// `GET /v1/input`, `PUT /v1/input`, and the `input` event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputState {
+    /// Non-prompting OS check made by the process running the keyboard hook.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accessibility_trusted: Option<bool>,
+    #[serde(default)]
+    pub capture_ready: bool,
     pub enabled: bool,
     pub clipboard: bool,
     pub hotkey: String,
     pub swap_ctrl_cmd: bool,
     /// Premium allows the feature on this computer.
     pub premium: bool,
-    /// `off`, `ready`, `controlling`, `controlled`.
+    /// `off`, `waiting_permission`, `capture_error`, `ready`, `controlling`, `controlled`.
     pub mode: String,
     /// The computer on the other end while `controlling` or `controlled`.
     pub other: Option<InputPeerRef>,
@@ -509,6 +514,8 @@ pub fn side_word(side: ScreenSide) -> &'static str {
 pub fn input_text(mode: &str, other: Option<&InputPeerRef>, hotkey: &str) -> String {
     match (mode, other) {
         ("off", _) => "Share keyboard and mouse is off on this PC.".into(),
+        ("waiting_permission", _) => "Waiting for macOS Accessibility permission.".into(),
+        ("capture_error", _) => "The keyboard and mouse listener is unavailable.".into(),
         ("controlling", Some(o)) => format!(
             "This PC's mouse and keyboard are working on {}. Press {hotkey} to bring them back.",
             o.name
@@ -531,7 +538,7 @@ pub fn input_limits() -> Vec<String> {
     vec![
         "Windows that run as administrator, the lock screen and sign-in screens can't be controlled from another computer yet.".into(),
         "Ctrl+Alt+Delete is never sent to the other computer.".into(),
-        "On a Mac, Evani.Link needs the Accessibility permission; this part hasn't been tried on a real Mac yet.".into(),
+        "On a Mac, allow Evani Link in Privacy & Security > Accessibility. Physical keyboard and mouse sharing does not require screen sharing or a Codex grant.".into(),
     ]
 }
 

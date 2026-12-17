@@ -44,7 +44,7 @@ use core_foundation::{
     boolean::CFBoolean,
     dictionary::{CFDictionary, CFDictionaryRef},
     runloop::{CFRunLoop, kCFRunLoopCommonModes},
-    string::CFString,
+    string::{CFString, CFStringRef},
 };
 use core_graphics::{
     display::CGDisplay,
@@ -66,6 +66,7 @@ use crate::layout::{Monitor, Rect};
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
+    static kAXTrustedCheckOptionPrompt: CFStringRef;
     fn CGEventTapEnable(tap: *mut c_void, enable: bool);
     fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
 }
@@ -231,7 +232,8 @@ fn trusted() -> bool {
 
 /// Asks macOS to show its Accessibility prompt (only when sharing is turned on).
 fn ask_for_permission() -> bool {
-    let key = CFString::new("AXTrustedCheckOptionPrompt");
+    // SAFETY: ApplicationServices exports an immutable system CFString.
+    let key = unsafe { CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt) };
     let dict =
         CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]);
     // SAFETY: a valid dictionary for the call's duration.
@@ -500,18 +502,42 @@ impl TapSource {
 }
 
 impl InputSource for TapSource {
+    fn accessibility_trusted(&self) -> Option<bool> {
+        Some(trusted())
+    }
+
+    fn request_accessibility(&self) {
+        if !trusted() {
+            ask_for_permission();
+        }
+    }
+
     fn start(&self, out: mpsc::UnboundedSender<Captured>) -> Result<(), SourceError> {
         let mut th = self.thread.lock().unwrap_or_else(|p| p.into_inner());
-        if th.as_ref().is_some_and(|t| !t.is_finished()) {
-            return Ok(());
-        }
-        if !trusted() && !ask_for_permission() {
+        if !trusted() {
             return Err(SourceError::NeedsPermission);
         }
+        if th.as_ref().is_some_and(|t| !t.is_finished()) {
+            return if self.shared.stop.load(Ordering::Acquire) {
+                Err(SourceError::Failed(
+                    "the previous listener is closing".into(),
+                ))
+            } else {
+                Ok(())
+            };
+        }
+        if let Some(old) = th.take() {
+            let _ = old.join();
+        }
+        self.shared
+            .mods
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         *self.shared.out.lock().unwrap_or_else(|p| p.into_inner()) = Some(out);
         self.shared.stop.store(false, Ordering::Relaxed);
         let shared = self.shared.clone();
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(0);
         let t = std::thread::Builder::new()
             .name("evani-input-tap".into())
             .spawn(move || {
@@ -562,9 +588,12 @@ impl InputSource for TapSource {
                     .run_loop
                     .store(rl.as_concrete_TypeRef() as usize, Ordering::Relaxed);
                 tap.enable();
-                let _ = ready_tx.send(Ok(()));
+                if ready_tx.send(Ok(())).is_err() {
+                    TapSource::tear_down(&shared);
+                    return;
+                }
                 // The permission watchdog.
-                {
+                let watcher = {
                     let shared = shared.clone();
                     std::thread::spawn(move || {
                         while !shared.stop.load(Ordering::Relaxed) {
@@ -575,9 +604,16 @@ impl InputSource for TapSource {
                                 return;
                             }
                         }
-                    });
-                }
+                    })
+                };
                 CFRunLoop::run_current();
+                // A watchdog from an old tap must not tear down its replacement.
+                if !shared.stop.swap(true, Ordering::AcqRel) {
+                    emit(&shared, Captured::Lost(LostReason::Failed));
+                }
+                let _ = watcher.join();
+                shared.port.store(0, Ordering::Relaxed);
+                shared.run_loop.store(0, Ordering::Relaxed);
                 drop(tap);
             })
             .map_err(|e| SourceError::Failed(e.to_string()))?;
@@ -587,7 +623,12 @@ impl InputSource for TapSource {
                 Ok(())
             }
             Ok(Err(e)) => Err(SourceError::Failed(e)),
-            Err(_) => Err(SourceError::Failed("the event tap didn't start".into())),
+            Err(_) => {
+                // Keep the handle. A timed-out startup cannot be mistaken for a live tap.
+                self.shared.stop.store(true, Ordering::Release);
+                *th = Some(t);
+                Err(SourceError::Failed("the event tap didn't start".into()))
+            }
         }
     }
 

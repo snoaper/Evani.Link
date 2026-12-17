@@ -107,7 +107,7 @@ pub struct Grab {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SourceError {
     #[error(
-        "Evani.Link needs the Accessibility permission to share the keyboard and mouse. Turn it on in System Settings > Privacy & Security > Accessibility, then switch sharing off and on."
+        "macOS has not granted Accessibility to the running Evani Link agent. Allow Evani Link in System Settings > Privacy & Security > Accessibility. Link will check again automatically."
     )]
     NeedsPermission,
     #[error("Shared keyboard and mouse isn't available on this system yet.")]
@@ -118,6 +118,12 @@ pub enum SourceError {
 
 /// Watching this computer's own mouse and keyboard.
 pub trait InputSource: Send + Sync {
+    /// Live, non-prompting check in the process that owns the input tap.
+    fn accessibility_trusted(&self) -> Option<bool> {
+        None
+    }
+    /// May prompt only when the owner enables sharing, never from a retry.
+    fn request_accessibility(&self) {}
     /// Starts watching; events go to `out` until [`InputSource::stop`].
     fn start(&self, out: mpsc::UnboundedSender<Captured>) -> Result<(), SourceError>;
     fn stop(&self);

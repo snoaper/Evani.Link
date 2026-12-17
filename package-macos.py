@@ -15,6 +15,7 @@ LINK = ROOT / "link"
 MAC = LINK / "installer/macos"
 PROGRAMS = ("evani-link", "evani-link-agent", "evani-link-tray",
             "evani-link-codex", "evani-link-jobhost")
+MAC_BUILD = "0.7.1"
 
 
 def install_plugin(resources):
@@ -54,7 +55,8 @@ def package(args):
     shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE")
     version = install_plugin(resources)
     info = plistlib.loads((MAC / "Info.plist.part").read_bytes())
-    info.update(CFBundleShortVersionString=version, CFBundleVersion=version)
+    # Keep the existing 0.7.0 peer version. macOS distinguishes the revised app by build.
+    info.update(CFBundleShortVersionString=version, CFBundleVersion=MAC_BUILD)
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
     # Modern ICNS supports PNG members at these three resolutions.
     icons = b""
@@ -79,7 +81,7 @@ def package(args):
     shutil.copyfile(MAC / "Start here.txt", stage / "Start here.txt")
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
     sign(app, args.rcodesign)
-    out = args.output / f"Evani-Link-Codex-{version}-macOS-Apple-Silicon.zip"
+    out = args.output / f"Evani-Link-Codex-{version}-macOS-Apple-Silicon-Input-Fix.zip"
     with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for item in sorted(stage.rglob("*")):
             if not item.is_file():

@@ -1,4 +1,24 @@
-Evani Link 0.7.0     •     Apple silicon     •     macOS 14 or newer
+Evani Link 0.7.0     •     Mac build 0.7.1     •     Apple silicon     •     macOS 14+
+
+Updating an existing Mac installation
+
+1. Choose Quit from Evani Link's menu bar icon. Closing the window alone
+   leaves the old agent running. Keep your existing pairing and settings.
+2. In Finder, drag Evani.Link.app to Applications and choose Replace.
+   Open the copy in Applications. Keep Windows on Link 0.7.0.
+3. Open Keyboard & mouse on the Mac. If asked, use Open Accessibility
+   settings to allow Evani Link. If macOS shows a grant for an older
+   build but the new app still says permission is missing, quit Link,
+   remove only its old Accessibility entry, then add the copy from
+   Applications with + and reopen it. Leave other permissions unchanged.
+4. Look for Accessibility granted and Listener active. Keep sharing on
+   and allow the Windows computer on this Mac. Give Windows up to 15
+   seconds to retry. Push through the middle of the PC's left edge.
+   Ctrl+Alt+Esc brings the pointer back. If Windows refuses the reverse
+   direction, that does not prevent the PC from controlling this Mac.
+
+The Codex plugin does not need to be reinstalled. You can also build from
+the updated source on your Mac by following BUILD.md if you prefer.
 
 Pair your MacBook with your Windows PC
 

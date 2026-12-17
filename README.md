@@ -24,7 +24,7 @@ The optional Windows installer is for computers where you prefer an installed tr
 
 ## Move a physical mouse from Windows to a Mac
 
-Mac bundle build 0.7.2 uses Link version 0.7.0 so an existing Windows 0.7.0
+Mac bundle build 0.7.3 uses Link version 0.7.0 so an existing Windows 0.7.0
 computer can stay paired. To update the Mac, quit Link from the menu bar
 before replacing the copy in Applications. See [the Mac update guide](link/installer/macos/Start%20here.txt).
 

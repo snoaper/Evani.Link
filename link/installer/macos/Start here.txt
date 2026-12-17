@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.2     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.3     •     Apple silicon     •     macOS 14+
 
 Updating an existing Mac installation
 
@@ -6,16 +6,18 @@ Updating an existing Mac installation
    leaves the old agent running. Keep your existing pairing and settings.
 2. In Finder, drag Evani.Link.app to Applications and choose Replace.
    Open the copy in Applications. Keep Windows on Link 0.7.0.
-3. If Keychain asks, check that evani-link-agent is requesting Evani.Link.
-   The Mac identity and pairing key are separate items. Allow works once.
-   Always Allow remembers the requesting build for that item. An ad hoc
-   update can cause macOS to ask again. Enter your login keychain password
-   only in Apple's dialog. If you cancel, use Try again in Computers.
-4. Setup checks the keyboard and mouse listener automatically. Enable
-   Evani.Link in Accessibility when prompted. If the switch is already on
-   but the listener reports missing access, select Repair Accessibility.
-   It clears only Evani.Link's old Accessibility decision after you confirm.
-   Approve the current copy in macOS. Pairings and Keychain are unchanged.
+3. If keyboard sharing was on, Link checks Accessibility before starting
+   the agent. Enable the installed Evani.Link in System Settings and return
+   to Link. If it already appears on after an update, Repair Accessibility
+   clears only this app's old decision after you confirm. You can also
+   start Link without waiting. Keyboard control still requires approval.
+4. If Keychain asks, check that evani-link-agent is requesting Evani.Link.
+   Item 1 identifies this Mac. Item 2 verifies your paired computers.
+   Both can have the same label, even if your first password was correct.
+   Enter your login keychain password only in Apple's dialog. Allow works
+   once. If you trust this copy, Always Allow remembers this build for
+   that item. An ad hoc update can prompt again. After cancelling, use
+   Try again when ready.
 5. Look for Accessibility granted and Listener active. Tick the Windows PC
    on this Mac to allow input from it. Give Windows up to 15 seconds to
    retry. Push through the edge facing the Mac in the Windows layout.

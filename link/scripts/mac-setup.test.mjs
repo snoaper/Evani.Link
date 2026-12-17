@@ -76,3 +76,51 @@ test('Windows, healthy listeners and older agents do not trigger recovery', asyn
     assert.deepEqual(calls, [])
   }
 })
+
+const startup = readFileSync(new URL('../crates/link-tray/ui/mac-startup.js', import.meta.url), 'utf8')
+
+function startScreen(code) {
+  const calls = []
+  const state = { macStartup: code }
+  const ui = vm.createContext({
+    state, window: { addEventListener() {} }, renderMacStartup() {}, esc: String,
+    confirm: () => false, loadAll() {}, setTimeout() {},
+    TAURI: { core: { invoke: async (cmd, opts) => { calls.push([cmd, opts?.skip ?? opts?.repair]); return !!opts?.skip } } },
+  })
+  vm.runInContext(startup, ui)
+  ui.renderMacStartup = () => {}
+  return { ui, state, calls }
+}
+
+test('the two Keychain reads have distinct labels, never an app password field', () => {
+  const { ui } = startScreen('mac_identity')
+  for (const [step, item] of [['mac_identity', 1], ['mac_pairings', 2]]) {
+    const view = ui.macStartupContent(step)
+    assert.match(view, new RegExp(`Item ${item} of 2`))
+    assert.match(view, /evani-link-agent/)
+    assert.equal(view.match(/aria-current="step"/g).length, 1)
+    assert.doesNotMatch(view, /<input|retry-start/)
+  }
+  assert.doesNotMatch(ui.macStartupContent('mac_connecting'), /Always Allow/)
+})
+
+test('setup waits for consent and skip never performs a repair', async () => {
+  const { ui, calls, state } = startScreen('mac_setup_access')
+  await ui.macStartupAction('repair')
+  assert.deepEqual(calls, [])
+  await ui.macStartupAction('settings')
+  await ui.macStartupAction('check')
+  assert.equal(state.macStartup, 'mac_setup_access')
+  await ui.macStartupAction('skip')
+  assert.equal(state.macStartup, 'mac_starting')
+  assert.deepEqual(calls, [['open_accessibility', false], ['check_mac_accessibility', false], ['check_mac_accessibility', true]])
+})
+
+test('no startup action can launch an extra child while the agent is busy', async () => {
+  const { ui, calls, state } = startScreen('mac_pairings')
+  for (const action of ['repair', 'settings', 'skip', 'check', 'retry']) await ui.macStartupAction(action)
+  assert.deepEqual(calls, [])
+  state.macStartup = 'mac_start_stopped'
+  await Promise.all([ui.macStartupAction('retry'), ui.macStartupAction('retry')])
+  assert.deepEqual(calls, [['retry_mac_startup', undefined]])
+})

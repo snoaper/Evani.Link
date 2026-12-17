@@ -121,7 +121,13 @@ impl Shared {
             .map(|c| Arc::new(TrayLog::new(c.endpoint().settings_dir())));
         Shared {
             #[cfg(target_os = "macos")]
-            launch: Default::default(),
+            launch: Arc::new(Mutex::new(
+                client
+                    .as_ref()
+                    .filter(|_| opts.config_dir.is_none() && !opts.no_agent_restart)
+                    .map(|c| mac_setup::Launch::initial(c.endpoint().settings_dir()))
+                    .unwrap_or_default(),
+            )),
             opts,
             client,
             view: Arc::new(Mutex::new(TrayView::agent_down("starting"))),
@@ -469,16 +475,47 @@ async fn open_accessibility(
     if window.label() != "main" || state.opts.config_dir.is_some() {
         return Err("Use the main Evani.Link window in Applications.".into());
     }
-    if repair == Some(true) {
-        let input = state.client()?.input().await.map_err(|e| e.to_string())?;
-        if input.mode != "waiting_permission" || !input.premium {
-            return Err("Check the current keyboard and mouse status before repairing.".into());
-        }
-        #[cfg(target_os = "macos")]
-        mac_setup::repair(input.enabled, input.accessibility_trusted)?;
-    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = repair;
     #[cfg(target_os = "macos")]
     {
+        let client = state.client()?;
+        let dir = client.endpoint().settings_dir();
+        let before_start = state
+            .launch
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .waiting_for_access();
+        if repair == Some(true) {
+            if !mac_setup::installed_at_default(dir) {
+                return Err("Use the installed copy with your usual settings folder.".into());
+            }
+            match client.input().await {
+                Ok(input) if input.mode == "waiting_permission" && input.premium => {
+                    mac_setup::repair(input.enabled, input.accessibility_trusted)?;
+                }
+                Err(ClientError::NotRunning) if before_start => {
+                    let launch = state.launch.lock().unwrap_or_else(|p| p.into_inner());
+                    if !launch.waiting_for_access() {
+                        return Err(
+                            "Startup has moved on. Check the current listener status.".into()
+                        );
+                    }
+                    mac_setup::repair(mac_setup::sharing_enabled(dir), Some(false))?;
+                }
+                _ => {
+                    return Err(
+                        "Check the current keyboard and mouse status before repairing.".into(),
+                    );
+                }
+            }
+        }
+        if before_start
+            || repair == Some(true)
+            || (mac_setup::installed_at_default(dir) && mac_setup::sharing_enabled(dir))
+        {
+            mac_setup::request_access();
+        }
         let status = std::process::Command::new("/usr/bin/open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             .status()
@@ -488,6 +525,39 @@ async fn open_accessibility(
         }
     }
     Err("Open System Settings > Privacy & Security > Accessibility on the Mac.".into())
+}
+
+/// No change to a sharing preference or permission. "Start anyway" lets
+/// people use the rest of Link even if they decline Accessibility.
+#[tauri::command]
+async fn check_mac_accessibility(
+    window: WebviewWindow,
+    state: tauri::State<'_, Shared>,
+    skip: bool,
+) -> Result<bool, String> {
+    if window.label() != "main" || state.opts.config_dir.is_some() {
+        return Err("Use the main Evani.Link window in Applications.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !state
+            .launch
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .waiting_for_access()
+        {
+            return Ok(true);
+        }
+        let proceed = skip || mac_setup::fresh_trust()?;
+        state
+            .launch
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .finish_access_check(proceed);
+        Ok(proceed)
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(skip)
 }
 
 #[tauri::command]
@@ -996,8 +1066,11 @@ fn start_agent(shared: &Shared) -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        let Ok(child) = cmd.spawn() else { return false };
-        *launch = mac_setup::Launch::Starting(child);
+        let Ok(starting) = mac_setup::Launch::start(&mut cmd) else {
+            *launch = mac_setup::Launch::Stopped;
+            return false;
+        };
+        *launch = starting;
         true
     }
     #[cfg(not(target_os = "macos"))]
@@ -1028,9 +1101,15 @@ async fn follow(app: AppHandle) {
         apply_view(&app, TrayView::agent_down("no settings folder"));
         return;
     };
+    #[cfg(target_os = "macos")]
+    let mut last_step = None;
     loop {
         match client.events().await {
             Ok(mut stream) => {
+                #[cfg(target_os = "macos")]
+                {
+                    last_step = None;
+                }
                 #[cfg(target_os = "macos")]
                 shared
                     .launch
@@ -1060,23 +1139,44 @@ async fn follow(app: AppHandle) {
             Err(e) => {
                 #[cfg(target_os = "macos")]
                 if matches!(e, ClientError::NotRunning) {
-                    let pending = shared
-                        .launch
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .message();
-                    if let Some((_, message)) = pending {
-                        apply_view(&app, TrayView::agent_down(message));
-                        notify_window(&app, message);
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    let pending = {
+                        let mut launch = shared.launch.lock().unwrap_or_else(|p| p.into_inner());
+                        if launch.waiting_for_access() {
+                            launch.finish_access_check(mac_setup::trusted());
+                        }
+                        launch.message()
+                    };
+                    if let Some((code, message)) = pending {
+                        if last_step != Some(code) {
+                            last_step = Some(code);
+                            apply_view(&app, TrayView::agent_down(message));
+                            let _ = app.emit("mac-startup", (code, message));
+                        }
+                        let wait =
+                            if matches!(code, "mac_identity" | "mac_pairings" | "mac_starting") {
+                                Duration::from_millis(250)
+                            } else {
+                                Duration::from_secs(1)
+                            };
+                        tokio::time::sleep(wait).await;
                         continue;
                     }
+                    last_step = None;
                 }
-                let sentence = e.to_string();
-                apply_view(&app, TrayView::agent_down(&sentence));
-                notify_window(&app, &sentence);
                 let dead = matches!(e, ClientError::NotRunning);
-                if dead && !shared.opts.no_agent_restart && agent_exe().is_some() && !updating() {
+                let restarting =
+                    dead && !shared.opts.no_agent_restart && agent_exe().is_some() && !updating();
+                if restarting && cfg!(target_os = "macos") {
+                    let _ = app.emit(
+                        "mac-startup",
+                        ("mac_starting", "Starting Evani.Link on this Mac…"),
+                    );
+                } else {
+                    let sentence = e.to_string();
+                    apply_view(&app, TrayView::agent_down(&sentence));
+                    notify_window(&app, &sentence);
+                }
+                if restarting {
                     link_tray::after_agent_died(
                         &shared.guard,
                         &shared.restart,
@@ -1088,7 +1188,12 @@ async fn follow(app: AppHandle) {
                     )
                     .await;
                     // Give a fresh agent a moment to open its API.
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let delay = if cfg!(target_os = "macos") {
+                        Duration::from_millis(150)
+                    } else {
+                        Duration::from_secs(2)
+                    };
+                    tokio::time::sleep(delay).await;
                     continue;
                 }
             }
@@ -1170,6 +1275,17 @@ mod one_copy {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|v| v == mac_setup::CHECK)
+    {
+        std::process::exit(if mac_setup::trusted() {
+            0
+        } else {
+            mac_setup::MISSING
+        });
+    }
     // Never in efficiency mode, and this window thread above normal: on a fully
     // busy PC the screen must never wait on Evani.Link (link-qos; the 16 Nov 2026
     // freezes, docs/FREEZE-2026-11.md).
@@ -1203,6 +1319,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             api,
             open_accessibility,
+            check_mac_accessibility,
             retry_mac_startup,
             fix_firewall,
             open_folder,

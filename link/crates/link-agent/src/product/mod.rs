@@ -458,6 +458,18 @@ impl std::fmt::Debug for Product {
     }
 }
 
+/// The Mac tray owns this child's stdout during setup. These three fixed bytes
+/// identify the operation in progress, never a secret or an approval result.
+/// An absent tray or closed pipe must not affect agent startup.
+#[cfg(target_os = "macos")]
+fn mac_setup_step(step: u8) {
+    use std::io::Write;
+    if std::env::var("EVANI_LINK_MAC_SETUP").as_deref() == Ok("1") {
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(&[step]).and_then(|_| out.flush());
+    }
+}
+
 impl Product {
     /// Starts everything. Errors are plain sentences.
     pub async fn start(agent: Agent, opts: ProductOptions) -> anyhow::Result<Arc<Self>> {
@@ -487,6 +499,8 @@ impl Product {
         }
         // Closed when the agent stops: nothing is written after that ([`Product::stop`]).
         let store = Arc::new(Closable::new(store));
+        #[cfg(target_os = "macos")]
+        mac_setup_step(b'1');
         let identity = {
             let (d, s) = (dir.clone(), store.clone());
             tokio::task::spawn_blocking(move || identity::load_or_create(&d, s.as_ref())).await??
@@ -506,6 +520,8 @@ impl Product {
             warn!("{e} ({})", e.code());
             PairedList::refused(&dir, &e)
         } else {
+            #[cfg(target_os = "macos")]
+            mac_setup_step(b'2');
             let (d, s) = (dir.clone(), store.clone());
             match tokio::task::spawn_blocking(move || PairedList::load(&d, s.as_ref())).await? {
                 Ok(l) => l,
@@ -522,6 +538,8 @@ impl Product {
                 }
             }
         };
+        #[cfg(target_os = "macos")]
+        mac_setup_step(b'3');
         let LoadedSettings {
             settings,
             refused: settings_refused,

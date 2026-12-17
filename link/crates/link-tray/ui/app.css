@@ -317,3 +317,42 @@ p.warn { margin: 8px 0 0; padding-left: 10px; border-left: 4px solid var(--wait)
   .arr-zone { gap: 8px; }
 }
 
+
+/* Only visible while the local agent is starting. Never render a password field. */
+.mac-starting .tabs, .mac-starting main .screen { display: none; }
+.mac-panel {
+  background: var(--card); max-width: 680px; margin: clamp(0px, 4vh, 36px) auto;
+  border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+  box-shadow: 0 12px 32px rgb(22 37 60 / 8%);
+}
+.mac-heading {
+  background: #193967; color: #fff; padding: 21px 24px;
+  display: flex; align-items: center; gap: 16px;
+}
+.mac-heading svg { flex: none; color: #fbd675; }
+.mac-heading h1 { margin: 3px 0 0; font-size: clamp(19px, 3vw, 24px); color: inherit; }
+.mac-label { color: #ffdd89; font-size: 13px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.mac-body { padding: 20px 24px 24px; }
+.mac-body p { margin: 14px 0; }
+.mac-body > p:first-child { margin-top: 0; }
+.mac-body [role=alert] { font-weight: 600; }
+.mac-body .btn.primary { color: white; background: #215fc0; border-color: #215fc0; }
+.mac-body .link { text-align: left; }
+.mac-body .key-guide {
+  padding: 15px 18px; border-radius: 10px; background: #fff3cf;
+  color: #49320b; margin-top: 20px; border: 1px solid #e6c374;
+}
+.key-guide strong { font-size: 17px; }
+.key-guide p { margin: 7px 0 0; }
+.key-steps { display: flex; list-style: none; padding: 0; gap: 10px; flex-wrap: wrap; }
+.key-steps li {
+  background: var(--bg); padding: 11px 14px; border-radius: 9px;
+  flex: 1 1 200px; display: flex; gap: 10px; align-items: center;
+}
+.key-steps b { width: 24px; height: 24px; text-align: center; border: 1px solid; border-radius: 50%; }
+.key-steps [aria-current=step] { background: #215fc0; color: #fff; font-weight: 600; }
+@media (max-height: 570px) {
+  .mac-panel { margin-top: 0; }
+  .mac-heading, .mac-body { padding: 12px 16px; }
+  .mac-body .key-guide { margin-top: 12px; padding: 10px 12px; }
+}

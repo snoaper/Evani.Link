@@ -145,7 +145,7 @@ async function loadAll() {
       .catch(() => {})
   } catch (e) {
     state.down = e.message
-    state.macStartup = ['mac_starting', 'mac_start_stopped'].includes(e.code) ? e.code : null
+    state.macStartup = TAURI && macStartCodes.has(e.code) ? e.code : null
     // A moment's "busy" or a restart must not leave the window red until the
     // 30-second refresh: look again soon.
     if (!retryTimer) retryTimer = setTimeout(() => ((retryTimer = null), loadAll()), 3000)
@@ -230,6 +230,12 @@ function onEvent(ev) {
 async function followEvents() {
   if (TAURI) {
     await TAURI.event.listen('link-event', (e) => onEvent(e.payload))
+    await TAURI.event.listen('mac-startup', ({ payload: [code, message] }) => {
+      if (!macStartCodes.has(code)) return
+      state.macStartup = code
+      state.down = message
+      render()
+    })
     await TAURI.event.listen('agent-down', (e) => {
       state.down = e.payload || 'Evani.Link isn\u2019t running on this computer.'
       render()
@@ -307,9 +313,7 @@ function renderTop() {
   $('#brand-sub').title = text
   const b = $('#banner')
   if (state.macStartup) {
-    b.hidden = false
-    b.className = 'banner'
-    b.textContent = state.down
+    b.hidden = true
   } else if (state.down) {
     b.hidden = false
     b.className = 'banner bad'
@@ -420,24 +424,6 @@ function peerCard(p) {
 function renderComputers() {
   const el = $('#screen-computers')
   const s = state.status
-  if (state.macStartup) {
-    const stopped = state.macStartup === 'mac_start_stopped'
-    el.innerHTML = `<div class="card note" role="status">
-      <h3>${stopped ? 'Finish starting Evani.Link' : 'Opening your saved connections'}</h3>
-      <p>If macOS asks, check that <b>evani-link-agent</b> is requesting <b>Evani.Link</b>. Keychain stores the Mac identity and pairing key separately, so you may see two requests.</p>
-      <p><b>Allow</b> works once. <b>Always Allow</b> remembers this build for that item. Enter your password only in the macOS dialog.</p>
-      ${stopped ? '<button class="btn primary" id="retry-start">Try again</button>' : ''}
-    </div>`
-    const retry = $('#retry-start')
-    if (retry) retry.onclick = async () => {
-      retry.disabled = true
-      try {
-        await TAURI.core.invoke('retry_mac_startup')
-        setTimeout(loadAll, 1200)
-      } catch (e) { retry.disabled = false; toast(String(e)) }
-    }
-    return
-  }
   if (!s) {
     el.innerHTML = `<div class="empty">${esc(state.down || 'Starting…')}</div>`
     return
@@ -1092,6 +1078,7 @@ setInterval(() => {
 
 function render() {
   renderTop()
+  if (renderMacStartup()) return
   switch (state.screen) {
     case 'computers':
       return renderComputers()

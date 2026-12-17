@@ -607,6 +607,16 @@ impl InputService {
     /// Applies new settings: starts or stops capture, the sessions and the
     /// clipboard watcher.
     pub fn set_config(&self, cfg: InputConfig) {
+        self.apply_config(cfg, true);
+    }
+
+    /// Applying a saved switch at launch is not a new request for permission.
+    /// The Mac setup window may already have asked, or the owner chose to skip.
+    pub fn restore_config(&self, cfg: InputConfig) {
+        self.apply_config(cfg, false);
+    }
+
+    fn apply_config(&self, cfg: InputConfig, ask_on_enable: bool) {
         if !cfg.enabled {
             self.revoke_codex();
         }
@@ -615,7 +625,9 @@ impl InputService {
         let inner = &self.inner;
         if cfg.enabled && !was.enabled {
             info!("Share keyboard and mouse is on.");
-            inner.sys.source.request_accessibility();
+            if ask_on_enable {
+                inner.sys.source.request_accessibility();
+            }
         }
         if !cfg.enabled && was.enabled {
             info!("Share keyboard and mouse is off.");

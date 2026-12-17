@@ -176,6 +176,11 @@ impl Agent {
         for (k, v) in env {
             cmd.env(k, v);
         }
+        #[cfg(all(target_os = "macos", feature = "isolated-desktop-test"))]
+        if env.contains(&("EVANI_LINK_TEST_EPHEMERAL_KEYS", "1")) {
+            cmd.env("EVANI_LINK_MAC_SETUP", "1")
+                .stdout(std::fs::File::create(dir.join("startup-steps")).unwrap());
+        }
         let child = cmd.spawn().expect("start the agent");
         let c = Client::new(dir.to_path_buf())
             .unwrap()
@@ -191,6 +196,10 @@ impl Agent {
             format!("{name} answers"),
             a.c.status().await.is_ok()
         );
+        #[cfg(all(target_os = "macos", feature = "isolated-desktop-test"))]
+        if env.contains(&("EVANI_LINK_TEST_EPHEMERAL_KEYS", "1")) {
+            assert_eq!(std::fs::read(dir.join("startup-steps")).unwrap(), b"123");
+        }
         a
     }
 

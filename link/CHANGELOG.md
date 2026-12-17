@@ -4,6 +4,14 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Mac startup, bundle build 0.7.3 — 17 December 2026
+
+When keyboard sharing was already on, check Accessibility before reading
+Keychain. Recheck a late grant without restarting the agent. Restoring a
+saved switch no longer repeats an Accessibility prompt. The startup window
+shows which of the two Keychain items the agent is reading. Passwords stay
+in the macOS dialog. Keeps the 0.7.0 peer protocol and Codex plugin.
+
 ## Mac setup, bundle build 0.7.2 — 17 December 2026
 
 Keeps the 0.7.0 peer protocol and Codex plugin. Setup checks the Mac listener

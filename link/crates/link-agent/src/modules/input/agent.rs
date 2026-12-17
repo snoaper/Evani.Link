@@ -569,7 +569,9 @@ impl Product {
 
     /// Wiring done once at start: settings in, status and offers out.
     pub(crate) fn start_input(self: &Arc<Self>) {
-        self.apply_input();
+        self.apply_network_choice();
+        self.input.restore_config(self.input_config());
+        self.refresh_places();
         let weak = Arc::downgrade(self);
         let mut status = self.input.subscribe();
         tokio::spawn(async move {

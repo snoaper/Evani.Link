@@ -415,6 +415,29 @@ async fn accessibility_recovers_without_another_prompt_or_config_change() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restoring_sharing_does_not_repeat_the_setup_prompt() {
+    let p = pair().await;
+    p.b.source.log.lock().unwrap().accessibility = Some(false);
+    let mut cfg = p.b.svc.config();
+    cfg.enabled = true;
+    p.b.svc.restore_config(cfg.clone());
+    assert_eq!(p.b.svc.capture_health(), (Some(false), false));
+    assert_eq!(p.b.source.log.lock().unwrap().permission_requests, 0);
+    p.b.source.log.lock().unwrap().accessibility = Some(true);
+    until("start after later approval", 4000, || {
+        p.b.svc.capture_health() == (Some(true), true)
+    })
+    .await;
+    assert_eq!(p.b.source.log.lock().unwrap().permission_requests, 0);
+    cfg.enabled = false;
+    p.b.svc.set_config(cfg.clone());
+    p.b.source.log.lock().unwrap().accessibility = Some(false);
+    cfg.enabled = true;
+    p.b.svc.set_config(cfg);
+    assert_eq!(p.b.source.log.lock().unwrap().permission_requests, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn late_accessibility_grant_cannot_restart_disabled_sharing() {
     let p = pair().await;
     p.b.source.log.lock().unwrap().accessibility = Some(false);

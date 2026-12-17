@@ -53,3 +53,9 @@ The bridge runs registered GPU reports, file hashing and Blender frame-range job
 ## License
 
 Evani Link is available under the [MIT License](LICENSE). Third-party code and bundled libraries retain their own licenses. See [credits](link/CREDITS.md) and [notices](link/THIRD-PARTY-NOTICES.md).
+
+## Project governance
+
+[Chris Pearson (@snoaper)](https://github.com/snoaper) is the sole maintainer of this official repository. He sets the project's direction, decides which contributions to merge, appoints maintainers and publishes official releases.
+
+Community contributions are welcome. You can fork this project, maintain your own version and share it under the [MIT License](LICENSE). Independent forks are unofficial unless Chris explicitly endorses them.

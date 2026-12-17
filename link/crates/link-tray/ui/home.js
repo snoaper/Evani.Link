@@ -4,7 +4,7 @@
 
 const home = {
   keychain: null, granting: {},
-  micSetup: null, micDraft: null, micVersion: 0, pickerVersion: 0,
+  micSetup: null, macInput: null, micDraft: null, micVersion: 0, pickerVersion: 0,
   peer: null, direction: 'send', panel: null, pending: new Set(),
   camera: null, mic: null, peripherals: null, receiving: {}, outputs: null, output: '',
   versions: {}, receiverVersion: 0, error: '', loaded: false, lastView: null,
@@ -263,11 +263,14 @@ function micControls(peer, name, receive, mobile) {
     const busy = home.receiving.mic
     const action = busy ? homeAction('stop-mic', busy === id ? 'Stop preview' : 'Stop other') :
       offered ? homeAction('mic', 'Listen', home.pending.has('mic')) : ''
-    const hint = inApps ? (setup.text || 'Choose Evani.Link Microphone in your app') :
+    const hint = inApps ? (setup.live ? 'In use' : !offered ? 'Waiting for ' + name :
+      home.macInput?.selected ? 'Mac default input' : setup.text || 'Choose Evani.Link Microphone in your app') :
       !offered ? (mobile ? 'Local network only' : 'Off on ' + name) :
       busy ? 'Playing a preview' : prefs.receive ? 'Another mic is selected for calls' : 'Use in call apps'
-    const toggle = homeSwitch('use-mic', inApps, 'Use the microphone from ' + name + ' in apps')
-    return homeRow('mic', '<div class="mic-actions">' + action + toggle + '</div>', hint) +
+    const toggle = homeSwitch('use-mic', inApps, 'Use the microphone from ' + name + ' in apps', home.pending.has('mac-input'))
+    const options = home.macInput && (inApps || home.macInput.selected)
+      ? homeAction('mic-setup',home.panel === 'mic-setup' ? 'Done' : 'Mac input') : ''
+    return homeRow('mic', '<div class="mic-actions">' + action + options + toggle + '</div>', hint) +
       (home.panel === 'mic-setup' ? receivePanel(peer, name) : '')
   }
   const pending = home.granting.mic
@@ -299,6 +302,48 @@ function driverControls() {
     homeAction('check-mic', 'Check again') + '</div>'
 }
 
+function macMicControls(peer, enabled, offered) {
+  const d = home.macInput
+  if (state.status.device.os !== 'macos' || !d || !TAURI) return ''
+  const pending = home.pending.has('mac-input') || home.pending.has('use-mic')
+  if (d.selected) {
+    const note = home.micSetup?.preferences.receive || home.micSetup?.preferences.local
+      ? 'Apps using the Mac default hear Evani.Link Microphone.'
+      : 'Evani.Link is still the Mac default. Apps will hear silence until you connect a mic or choose another input.'
+    return '<p>' + note + '</p>' + (d.restore ?
+      homeAction('restore-input', 'Switch back to ' + d.restore, pending) :
+      '<p>To change it, go to System Settings → Sound → Input.</p>')
+  }
+  if (!enabled || !offered || home.micSetup?.preferences.receive !== peer.id) return ''
+  return '<p>Codex dictation uses the Mac default, currently <b>' + esc(d.name) + '</b>. If you switch, apps hear silence when ' + esc(homePeerName(peer,state.peers)) + ' disconnects.</p>' +
+    homeAction('default-input','Use Evani.Link as Mac default input', pending)
+}
+
+async function readMacInput(setup) {
+  if (!TAURI || !setup?.installed || state.status.device.os !== 'macos') return null
+  return TAURI.core.invoke('mac_input_choice', {action:'status'}).catch(() => null)
+}
+
+function changeMacInput(id, restore) {
+  const d = home.macInput
+  if (!d || state.status.device.os !== 'macos' || !TAURI ||
+      home.direction !== 'receive' || home.peer !== id || !['mic-setup','calls'].includes(home.panel) ||
+      home.pending.has('use-mic') || home.pending.has('mac-input')) return
+  if (restore ? !d.selected || !d.restore : d.selected ||
+      home.micSetup?.preferences.receive !== id || !mediaAvailable('mic',id)) return
+  return saveChoice('mac-input',async () => {
+    const request = {action:restore ? 'restore' : 'use',expected:d.current}
+    if (!restore) request.id = id
+    try {
+      home.macInput = await TAURI.core.invoke('mac_input_choice',request)
+      home.micVersion++
+    } catch (e) {
+      await refreshMicSetup().catch(() => {})
+      throw e
+    }
+  })
+}
+
 function receivePanel(peer, name) {
   const setup = home.micSetup
   let body
@@ -308,11 +353,12 @@ function receivePanel(peer, name) {
     body = driverControls()
   } else {
     const replace = setup.preferences.receive && setup.preferences.receive !== peer.id
-    body = '<p>Choose <b>Evani.Link Microphone</b> in your call app. This choice stays on until you switch it off.</p>'
+    body = home.macInput?.selected ? '' : '<p>Choose <b>Evani.Link Microphone</b> in your call app. This choice stays on until you switch it off.</p>'
     if (setup.preferences.receive !== peer.id) {
       body += homeAction('enable-mic', (replace ? 'Switch to ' : 'Use mic from ') + name, home.pending.has('use-mic'))
     }
   }
+  body += macMicControls(peer, setup?.preferences.receive === peer.id, mediaAvailable('mic', peer.id))
   return '<div class="device-panel mic-setup">' + body + '</div>'
 }
 
@@ -358,7 +404,9 @@ function pickerPanel(peer, name, sharing) {
 async function refreshMicSetup() {
   const version = ++home.micVersion
   const setup = await api('GET', '/v1/mic/setup')
+  const macInput = await readMacInput(setup)
   if (version === home.micVersion && setup?.preferences) {
+    home.macInput = macInput
     home.micSetup = setup
     renderHome()
   }
@@ -412,7 +460,7 @@ function useMicrophone(id, allowed, confirmed = false) {
       }
     } else if (home.micSetup?.preferences.receive !== id) return
     await configureMic({action:'receive',source:allowed ? id : null})
-    if (home.peer === id) home.panel = allowed ? 'mic-setup' : null
+    if (home.peer === id) home.panel = allowed || home.macInput?.selected ? 'mic-setup' : null
   })
 }
 
@@ -629,6 +677,7 @@ async function homeClick(button) {
     if (toggle === 'camera') return setMedia(id, toggle, allowed)
     return setInputChoice(id, toggle, allowed)
   }
+  if (action === 'default-input' || action === 'restore-input') return changeMacInput(id,action === 'restore-input')
   if (action === 'send' || action === 'receive') {
     home.direction = action
     dismissMic()

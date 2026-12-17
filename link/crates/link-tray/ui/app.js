@@ -1056,7 +1056,7 @@ function renderAbout() {
   el.innerHTML = `
     <h1>About Evani.Link</h1>
     <div class="card">
-      ${s ? `<p>App build 0.7.6 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
+      ${s ? `<p>App build ${s.device.os === 'macos' ? '0.7.7' : '0.7.6'} · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
       <p class="muted small">${esc(s.introductions.text)}</p>` : ''}
       ${state.stats ? `<p class="muted small">Connection record: ${esc(state.stats.text)}</p>` : ''}
       <p class="small">Evani.Link uses Iroh (n0-computer), https://github.com/n0-computer/iroh, MIT OR Apache-2.0.</p>

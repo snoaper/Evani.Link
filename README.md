@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.6 on Mac and Windows** puts the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.6 or newer on **both** computers for the new controls. Published releases may lag this source branch.
+Build **0.7.7 on Mac and 0.7.6 on Windows** puts the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.6 or newer on **both** computers for the new controls. Published releases may lag this source branch.
 
 ## Set up the computers
 
@@ -28,6 +28,8 @@ Use a paired computer on the same local network. No Codex or screen sharing perm
 1. On the computer with the mic, open **Share from**, turn on **Microphone**, choose the physical input and press **Share microphone**. **Both computers** is the default. Use that mic in your apps here as usual.
 2. On the other computer, open **Use from**, select the source computer and turn on **Microphone**. If prompted, use **Set up microphone** inside Link, finish the system approval and choose **Check again**. On a Mac, finish any calls first because setup reloads audio.
 3. Choose **Evani.Link Microphone** in the receiving call app. The choice stays on across calls and Link restarts. The hardware closes when the last listener leaves. **Listen** is a separate temporary preview through an output you pick.
+
+For **Codex dictation** and other apps that use the Mac default, open **Use from → Microphone → Mac input** and choose **Use Evani.Link as Mac default input**. On Mac build 0.7.6, use **System Settings → Sound → Input → Evani.Link Microphone**. Apps using the shared default hear silence while the PC is offline. The speaker output stays unchanged. **Switch back** restores the previous input during the same Link session if it is still connected. You can always choose another input in System Settings.
 
 **Follow mouse** is optional. Set up Evani.Link Microphone on both computers and use that input in both call apps. In **Share from → Microphone → Change**, choose **Follow mouse** and tell Link where the physical mouse is connected. The idle pointer belongs to that computer. Sound follows Link keyboard and mouse handoffs. Apps that open the hardware mic directly still hear it.
 

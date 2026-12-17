@@ -14,6 +14,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "macos")]
+mod mac_input;
+#[cfg(target_os = "macos")]
 mod mac_setup;
 mod media;
 
@@ -72,6 +74,8 @@ struct Shared {
     launch: Arc<Mutex<mac_setup::Launch>>,
     #[cfg(target_os = "macos")]
     repair: Arc<mac_setup::Repair>,
+    #[cfg(target_os = "macos")]
+    mac_input: Arc<mac_input::Choice>,
     media: Arc<Mutex<media::Sessions>>,
     lending: Arc<Mutex<media::Lending>>,
     opts: Options,
@@ -129,6 +133,8 @@ impl Shared {
             launch: Default::default(),
             #[cfg(target_os = "macos")]
             repair: Default::default(),
+            #[cfg(target_os = "macos")]
+            mac_input: Default::default(),
             media: Default::default(),
             lending: Default::default(),
             opts,
@@ -1329,6 +1335,7 @@ fn main() {
             media::preview_failed,
             media::setup_camera,
             media::setup_microphone,
+            media::mac_input_choice,
             open_accessibility,
             check_mac_accessibility,
             retry_mac_startup,

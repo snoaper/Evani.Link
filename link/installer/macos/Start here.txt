@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.6     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.7     •     Apple silicon     •     macOS 14+
 
 Updating an existing Mac installation
 
@@ -58,7 +58,12 @@ Microphone and camera
 3. In the receiving call app choose Evani.Link Microphone. On the sending
    computer you can use the physical mic as usual. Link remembers your
    selected computer and reconnects only to it. Listen is a temporary
-   headphone preview. Your speakers and system mic stay unchanged.
+   headphone preview. Your speaker output stays unchanged.
+   For Codex dictation or apps without a microphone picker, use Mac input
+   and choose Use Evani.Link as Mac default input. Those apps hear silence
+   if the other computer goes offline. Switch back restores the previous
+   connected input during this session. You can also choose any input
+   in System Settings → Sound → Input.
 4. For Follow mouse, select Evani.Link Microphone in both call apps.
    Choose Change beside the shared mic and select the computer with
    the physical mouse. Apps using the hardware directly stay live.

@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Mac dictation setup, Mac build 0.7.7 — 18 December 2026
+
+- Show the current Mac input when connecting a shared mic. Offer to use Evani.Link Microphone for Codex dictation and apps that follow the Mac default.
+- Only a click in the installed app can change this setting. Switch back restores the same previous input during this session. Nothing switches on launch, disconnect or removal.
+- Windows stays at build 0.7.6. The microphone driver, protocol and Codex plugin are unchanged.
+
 ## Evani.Link Microphone, app build 0.7.6 — 18 December 2026
 
 - Choose a physical microphone after turning on the sharing switch. Cancel before granting access. A disconnected device stays selected and never falls back to another mic.

@@ -50,6 +50,8 @@ function fixture(local='macos', remote='windows') {
     },
     TAURI:{core:{invoke:async (name,opts)=>{
       if(name==='receiving')return received
+      if(name==='mac_input_choice' && opts.action==='status')return actions.macInput || null
+      if(name==='mac_input_choice'){calls.push([name,opts]);return actions.changed}
       calls.push([name,opts])
       if(name==='start_media')received[opts.kind]=opts.id
       if(name==='stop_media')delete received[opts.kind]
@@ -401,4 +403,56 @@ test('Windows without the signed driver offers sharing and preview but never lau
   await f.click('both-mic')
   await f.click('save-mic')
   assert.equal(f.per.peers[0].media.mic, true)
+})
+
+test('Codex dictation setup changes the Mac default only on request and offers explicit undo', async () => {
+  const f = fixture('macos','windows')
+  f.view()
+  f.model.micSetup.installed = true
+  f.actions.macInput = {current:2, name:'Desk <USB>', selected:false}
+  f.actions.changed = {current:9, name:'Evani.Link Microphone', selected:true,restore:'Desk <USB>'}
+  await f.click('receive')
+  await f.click(null,'use-mic')
+  assert.match(f.view(), /Use Evani.Link as Mac default input/)
+  assert.match(f.view(), /Desk &lt;USB&gt;/)
+  assert.doesNotMatch(f.view(), /Desk <USB>/)
+  assert.deepEqual(f.calls(),[['/v1/mic/setup',{action:'receive',source:f.peer.id}]])
+  await f.click('default-input')
+  assert.match(f.view(), /Switch back to Desk &lt;USB&gt;/)
+  assert.deepEqual(f.calls().at(-1),['mac_input_choice',{action:'use',expected:2,id:f.peer.id}])
+  await f.click('default-input')
+  assert.equal(f.calls().length,2)
+  f.actions.macInput=f.actions.changed
+  await f.click(null,'use-mic',true)
+  assert.match(f.view(),/Apps will hear silence/)
+  assert.deepEqual(f.calls().at(-1),['/v1/mic/setup',{action:'receive',source:null}])
+  f.actions.changed={current:2,name:'Desk <USB>',selected:false}
+  await f.click('restore-input')
+  assert.deepEqual(f.calls().at(-1),['mac_input_choice',{action:'restore',expected:9}])
+  assert.doesNotMatch(f.view(),/Switch back to/)
+})
+
+test('no change to audio defaults on Windows, another peer, loss of a source or a stale panel',async()=>{
+  for (const os of ['windows','macos']) {
+    const f=fixture(os,'macos')
+    f.view()
+    f.model.micSetup.installed=true
+    f.actions.macInput={current:4,name:'Mic',selected:false}
+    await f.click('receive')
+    await f.click(null,'use-mic')
+    if(os==='windows') {
+      assert.doesNotMatch(f.view(),/Mac default input/)
+      await f.click('default-input')
+    } else {
+      f.model.mic.sources=[]
+      await f.click('default-input')
+      f.model.mic.sources=[f.peer]
+      f.model.micSetup.preferences.receive='other'
+      await f.click('default-input')
+      f.model.micSetup.preferences.receive=f.peer.id
+      await f.click('send')
+      await f.click('default-input')
+    }
+    assert.equal(f.calls().length,1)
+  }
 })

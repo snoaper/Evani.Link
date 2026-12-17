@@ -290,6 +290,69 @@ pub(super) async fn preview_failed(window: WebviewWindow) -> Result<(), String> 
 
 /// Only a visible Home window can launch the fixed, embedded component.
 /// The installer handles elevation. Link never sees an administrator password.
+/// Default audio settings belong to an explicit action in the installed
+/// app. The agent and its local API have no command to change the default.
+#[tauri::command]
+pub(super) async fn mac_input_choice(
+    window: WebviewWindow,
+    state: tauri::State<'_, Shared>,
+    action: String,
+    id: Option<String>,
+    expected: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    require_main(&window)?;
+    #[cfg(target_os = "macos")]
+    {
+        let client = state.client()?;
+        if state.opts.config_dir.is_some()
+            || !super::mac_setup::installed_at_default(client.endpoint().settings_dir())
+        {
+            return Err("Use the copy in Applications.".into());
+        }
+        let request = match action.as_str() {
+            "status" if id.is_none() && expected.is_none() => None,
+            "restore" if id.is_none() => {
+                Some((expected.ok_or("Check the Mac input first.")?, true))
+            }
+            "use" => {
+                let peer = DeviceId::parse(&id.ok_or("Choose a computer first.")?)
+                    .map_err(|e| e.message)?;
+                let setup = client.mic_setup().await.map_err(|e| e.to_string())?;
+                if !setup.installed
+                    || setup.preferences.receive.as_ref() != Some(&peer)
+                    || !client
+                        .mic()
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .sources
+                        .iter()
+                        .any(|s| s.id == peer)
+                {
+                    return Err("Connect this computer’s shared mic first.".into());
+                }
+                Some((expected.ok_or("Check the Mac input first.")?, false))
+            }
+            _ => return Err("Unknown Mac input choice.".into()),
+        };
+        if request.is_some() && !window.is_visible().unwrap_or(false) {
+            return Err("Open Evani.Link to change the Mac input.".into());
+        }
+        let choice = state.mac_input.clone();
+        let status = tokio::task::spawn_blocking(move || match request {
+            Some((expected, restore)) => choice.change(expected, restore),
+            None => choice.status(),
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (state, action, id, expected);
+        Err("Only available on Mac.".into())
+    }
+}
+
 #[tauri::command]
 pub(super) async fn setup_microphone(
     window: WebviewWindow,

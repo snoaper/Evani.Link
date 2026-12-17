@@ -88,7 +88,10 @@ fn require_jobhost() {
 }
 
 /// A settings folder; its key-store entries are removed when it goes.
-struct Folder(tempfile::TempDir);
+struct Folder {
+    dir: tempfile::TempDir,
+    ephemeral_keys: bool,
+}
 
 impl Folder {
     fn new(tag: &str) -> Self {
@@ -97,15 +100,16 @@ impl Folder {
         let parent = PathBuf::from("/tmp");
         #[cfg(not(target_os = "macos"))]
         let parent = tmp_root();
-        Folder(
-            tempfile::Builder::new()
+        Folder {
+            dir: tempfile::Builder::new()
                 .prefix(&format!("{tag}-"))
                 .tempdir_in(parent)
                 .unwrap(),
-        )
+            ephemeral_keys: false,
+        }
     }
     fn path(&self) -> &Path {
-        self.0.path()
+        self.dir.path()
     }
 }
 
@@ -114,8 +118,8 @@ impl Drop for Folder {
         // A failed test keeps the agent's logs for the cause (the folder itself goes);
         // EVANI_LINK_TEST_KEEP_LOGS keeps them after a pass too (slow-run checks).
         if std::thread::panicking() || std::env::var_os("EVANI_LINK_TEST_KEEP_LOGS").is_some() {
-            let logs = self.0.path().join("logs");
-            let name = self.0.path().file_name().unwrap_or_default().to_owned();
+            let logs = self.dir.path().join("logs");
+            let name = self.dir.path().file_name().unwrap_or_default().to_owned();
             let keep = tmp_root().join("failed-logs").join(name);
             if let Ok(entries) = std::fs::read_dir(&logs) {
                 let _ = std::fs::create_dir_all(&keep);
@@ -125,7 +129,9 @@ impl Drop for Folder {
                 eprintln!("agent logs kept in {}", keep.display());
             }
         }
-        let _ = forget_secrets(self.0.path());
+        if !self.ephemeral_keys {
+            let _ = forget_secrets(self.dir.path());
+        }
     }
 }
 
@@ -159,6 +165,7 @@ impl Agent {
             .env("EVANI_LINK_TEST_BIND", "127.0.0.1:0")
             .env("EVANI_LINK_INTRODUCTIONS", "off")
             .env("EVANI_LINK_DEVICE_NAME", name)
+            .env_remove("EVANI_LINK_TEST_EPHEMERAL_KEYS")
             .env_remove("EVANI_LINK_TEST_FAST")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

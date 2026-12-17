@@ -464,6 +464,21 @@ impl Product {
         let dirs = agent.dirs().clone();
         let dir = dirs.settings.clone();
         let mut store: Arc<dyn SecretStore> = Arc::new(OsStore::for_config_dir(&dir));
+        // Desktop tests create three throwaway identities. The agent and test
+        // harness have different signatures, so cross-process Keychain cleanup
+        // would ask the developer for access to each test key.
+        #[cfg(all(target_os = "macos", feature = "isolated-desktop-test"))]
+        if std::env::var_os("EVANI_LINK_TEST_EPHEMERAL_KEYS").is_some() {
+            anyhow::ensure!(
+                opts.bind.is_some_and(|addr| addr.ip().is_loopback())
+                    && !opts.local_discovery
+                    && std::env::var(input::TEST_INPUT_ENV).as_deref() == Ok("synthetic")
+                    && OsStore::for_config_dir(&dir).scope() != "default"
+                    && !dir.join(link_trust::paired::PAIRED_FILE).try_exists()?,
+                "Ephemeral keys require a fresh, isolated loopback test."
+            );
+            store = Arc::new(link_trust::keystore::MemoryStore::new());
+        }
         if let Some(n) = opts.test_keystore_drops {
             store = Arc::new(DropsWrites::new(store, n));
         }
@@ -494,6 +509,12 @@ impl Product {
             let (d, s) = (dir.clone(), store.clone());
             match tokio::task::spawn_blocking(move || PairedList::load(&d, s.as_ref())).await? {
                 Ok(l) => l,
+                // A cancelled Keychain prompt is not a corrupted pairing.
+                // Leave both the list and keys intact and wait for an explicit retry.
+                #[cfg(target_os = "macos")]
+                Err(e @ PairedError::Store(link_trust::keystore::StoreError::Unavailable(_))) => {
+                    return Err(e.into());
+                }
                 Err(e) => {
                     // Robustness 7: refuse everyone, never write over the file.
                     warn!("{e} ({})", e.code());

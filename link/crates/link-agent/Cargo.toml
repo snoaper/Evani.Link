@@ -22,6 +22,8 @@ path = "src/main.rs"
 release-hints = ["link-core/release-hints"]
 # Release builds that still trust preview Premium statements (D8 "Preview").
 preview = ["link-entitlement/preview"]
+# Only used by the isolated macOS desktop integration test.
+isolated-desktop-test = []
 
 [dependencies]
 link-proto.workspace = true

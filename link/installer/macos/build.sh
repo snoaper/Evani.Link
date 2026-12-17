@@ -15,14 +15,16 @@ cargo build "${args[@]}"
 bin="$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
 cargo test "${args[@]}" --bin evani-link-codex
 EVANI_BRIDGE_TEST_EXE="$bin/evani-link-codex" cargo test "${args[@]}" \
-    --test product_loopback codex_desktop -- --ignored --nocapture
+    --features link-agent/isolated-desktop-test --test product_loopback codex_desktop -- --ignored --nocapture
+# cargo test also builds binary targets. Restore the shipping feature set.
+cargo build "${args[@]}"
 cd "$root"
 python3 package-macos.py --bin "$bin"
 app="$root/dist/macos/Evani Link/Evani.Link.app"
 plutil -lint "$app/Contents/Info.plist"
 codesign --verify --strict --deep --verbose=2 "$app"
 for tool in "$app"/Contents/MacOS/*; do
-    lipo -verify_arch arm64 "$tool"
+    lipo "$tool" -verify_arch arm64
 done
 "$app/Contents/MacOS/evani-link" --version
 "$app/Contents/MacOS/evani-link-codex" tools | python3 -c 'import json,sys; assert len(json.load(sys.stdin))==10'

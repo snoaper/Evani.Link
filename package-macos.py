@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import shutil
@@ -15,7 +16,7 @@ LINK = ROOT / "link"
 MAC = LINK / "installer/macos"
 PROGRAMS = ("evani-link", "evani-link-agent", "evani-link-tray",
             "evani-link-codex", "evani-link-jobhost")
-MAC_BUILD = "0.7.1"
+MAC_BUILD = "0.7.2"
 
 
 def install_plugin(resources):
@@ -34,13 +35,24 @@ def install_plugin(resources):
 
 
 def sign(app, tool):
+    identity = os.environ.get("EVANI_MAC_SIGN_IDENTITY", "").strip()
     if tool:
+        if identity:
+            raise ValueError("EVANI_MAC_SIGN_IDENTITY needs native macOS codesign")
         subprocess.run([tool, "sign", "--timestamp-url", "none", str(app)], check=True)
     else:
+        # A stable certificate lets macOS recognise the same publisher on
+        # updates. Never silently fall back to ad hoc if signing fails.
+        options = ["codesign", "--force", "--sign", identity or "-"]
+        if identity and identity != "-":
+            options.append("--options=runtime")
+        else:
+            options.append("--timestamp=none")
         for name in PROGRAMS:
-            subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none",
-                            str(app / "Contents/MacOS" / name)], check=True)
-        subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True)
+            if name != "evani-link-tray":  # signed as the bundle's main executable
+                subprocess.run([*options, "--identifier", f"app.evani.link.{name}",
+                                str(app / "Contents/MacOS" / name)], check=True)
+        subprocess.run([*options, str(app)], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 
 
@@ -81,7 +93,7 @@ def package(args):
     shutil.copyfile(MAC / "Start here.txt", stage / "Start here.txt")
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
     sign(app, args.rcodesign)
-    out = args.output / f"Evani-Link-Codex-{version}-macOS-Apple-Silicon-Input-Fix.zip"
+    out = args.output / f"Evani-Link-Codex-{MAC_BUILD}-macOS-Apple-Silicon.zip"
     with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for item in sorted(stage.rglob("*")):
             if not item.is_file():

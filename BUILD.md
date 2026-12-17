@@ -1,6 +1,10 @@
 # Building the Apple silicon preview
 
-On macOS 14 or newer with Xcode command line tools, Rust via rustup and Python 3.10 or newer, run `bash link/installer/macos/build.sh` from the source root. This builds for arm64, checks the bridge and paired agents, signs the bundle locally, runs Apple's signature checks and creates a ZIP plus checksum in `dist/macos`. Use a fresh output directory for each build. The optional manual workflow in `codemagic.yaml` runs the same script. It has no publication or automatic triggers. Apple Developer ID signing and notarization are separate from ad hoc signing.
+On macOS 14 or newer with Xcode command line tools, Rust via rustup and Python 3.10 or newer, run `bash link/installer/macos/build.sh` from the source root. This builds for arm64, checks the bridge and paired agents, signs the bundle locally, runs Apple's signature checks and creates a ZIP plus checksum in `dist/macos`. Use a fresh output directory for each build. The optional manual workflow in `codemagic.yaml` runs the same script. It has no publication or automatic triggers. For local builds without a certificate the script signs ad hoc. macOS ties that identity to the exact code, so a rebuild may require fresh Accessibility and Keychain approval.
+
+For signed upgrades, set `EVANI_MAC_SIGN_IDENTITY` to an installed Apple signing identity before running the build. Use the same team and identifiers across releases. Native signing signs the helpers before the bundle and fails if the requested identity cannot sign. Notarization is separate.
+
+The Mac desktop integration test runs isolated loopback agents with synthetic input and in-memory keys. The build restores the normal agent before packaging. Run `node --test link/scripts/mac-setup.test.mjs` to test the setup screen with simulated states.
 
 The Windows and Mac editions share a wire protocol and use version 0.7.0. The optional Mac plugin lives inside the app at `Contents/Resources/Codex`. See [Setup](link/installer/macos/Start%20here.txt) for installation.
 

@@ -53,6 +53,7 @@ function onInputEvent(ev) {
   if (ev.type === 'input') kvm.input = ev.input
   if (ev.type === 'clipboard') kvm.clip = ev.clipboard
   if (state.screen === 'input') renderInput()
+  if (ev.type === 'input' && state.screen === 'computers' && state.status?.device.os === 'macos') renderComputers()
 }
 
 async function putInput(patch, okText) {
@@ -273,19 +274,76 @@ function wireArranger(el, locked) {
   })
 }
 
+// Startup reads status only. The native agent owns the listener, retries a
+// late grant and publishes input events. No polling ever resets a permission.
+const macSetup = { checked: false, pending: false, repairing: false, requested: false, error: '' }
+
+async function checkMacSetup() {
+  if (!TAURI || state.status?.device.os !== 'macos' || macSetup.pending) return
+  macSetup.pending = true
+  try {
+    const input = await api('GET', '/v1/input')
+    if (typeof input.accessibility_trusted !== 'boolean') return
+    const first = !macSetup.checked
+    macSetup.checked = true
+    kvm.input = input
+    if (first && state.screen === 'computers' && input.enabled && input.premium && !input.capture_ready) {
+      show('input')
+      await loadInput()
+    } else if (state.screen === 'computers' || state.screen === 'input') render()
+  } catch {
+    // A restart can close the socket. The next successful refresh checks again.
+  } finally { macSetup.pending = false }
+}
+
+function macSetupCard() {
+  const i = kvm.input
+  if (!TAURI || state.status?.device.os !== 'macos' || !i?.premium || typeof i.accessibility_trusted !== 'boolean') return ''
+  if (i.enabled && i.capture_ready) return ''
+  if (!i.enabled && dismissed.has('mac-input-setup')) return ''
+  return `<div class="card ${i.enabled ? 'warn' : 'note'}">
+    <h3>${i.enabled ? 'Finish keyboard and mouse setup' : 'Use one keyboard and mouse'}</h3>
+    <p>${i.enabled ? 'The Mac listener is waiting. Check access before moving the pointer across.' : 'To move between paired computers, choose which devices may control this Mac. Sharing stays off until you enable it.'}</p>
+    <div class="row"><button id="mac-setup" class="btn primary">${i.enabled ? 'Finish setup' : 'Set up keyboard and mouse'}</button>
+    ${!i.enabled ? '<button class="btn" data-dismiss="mac-input-setup">Not now</button>' : ''}</div>
+  </div>`
+}
+
+async function setupAccessibility(repair) {
+  if (macSetup.repairing) return
+  if (repair && !confirm('Clear only Evani.Link’s old Accessibility decision and request access for the installed copy? Your pairing and Keychain stay unchanged. You choose whether to enable access in macOS.')) return
+  macSetup.repairing = true
+  macSetup.error = ''
+  renderInput()
+  try {
+    await TAURI.core.invoke('open_accessibility', { repair })
+    if (repair) macSetup.requested = true
+  } catch (e) {
+    macSetup.error = String(e)
+  } finally {
+    macSetup.repairing = false
+    await loadInput()
+  }
+}
+
 function macInputStatus(i) {
   if (!i.enabled || !i.premium || typeof i.accessibility_trusted !== 'boolean') return ''
   const ready = i.accessibility_trusted && i.capture_ready
   const headline = ready ? 'Accessibility granted · Listener active' :
-    i.accessibility_trusted ? 'Accessibility granted · Listener starting' : 'Allow control on this Mac'
+    i.accessibility_trusted ? 'Accessibility granted · Listener starting' : 'Finish Mac setup'
   const help = i.accessibility_trusted
-    ? 'Evani Link will retry the listener automatically. If this continues, quit Link from the menu bar and reopen it from Applications.'
-    : 'Open Accessibility and enable Evani Link. If it is already enabled, check that it is the copy in Applications. Link checks again automatically.'
+    ? 'Evani.Link is starting the keyboard and mouse listener. It will retry automatically.'
+    : macSetup.requested
+      ? 'Turn on Evani.Link in Accessibility for this build. This page updates when the listener starts.'
+      : 'Turn on Evani.Link in Accessibility. If it already appears on after an update, repair the old entry to request access for this copy.'
+  const repair = !i.accessibility_trusted && i.mode === 'waiting_permission' && !macSetup.requested
   return `<div class="card ${ready ? 'note' : 'warn'}" id="mac-access" role="status">
     <h3>${headline}</h3>
     ${!ready ? `<p>${help}</p>
+      ${macSetup.error ? `<p class="warn">${esc(macSetup.error)}</p>` : ''}
       <div class="row">
         ${!i.accessibility_trusted && TAURI ? '<button id="mac-settings" class="btn primary">Open Accessibility settings</button>' : ''}
+        ${repair && TAURI ? '<button id="mac-repair" class="btn">Repair Accessibility…</button>' : ''}
         <button id="mac-check" class="btn">Check again</button>
       </div>` : ''}
     <p class="muted small">This Mac · Accessibility ${i.accessibility_trusted ? 'granted' : 'not granted'} · Keyboard and mouse listener ${i.capture_ready ? 'running' : 'inactive'}</p>
@@ -460,10 +518,12 @@ function renderInput() {
     </div>`
 
   const sw = $('#kvm-switch')
-  const openSettings = $('#mac-settings')
-  if (openSettings) openSettings.onclick = async () => {
-    try { await TAURI.core.invoke('open_accessibility') }
-    catch (e) { toast(String(e)) }
+  for (const id of ['mac-settings', 'mac-repair']) {
+    const button = $('#' + id)
+    if (button) {
+      button.disabled = macSetup.repairing
+      button.onclick = () => setupAccessibility(id === 'mac-repair')
+    }
   }
   const check = $('#mac-check')
   if (check) check.onclick = loadInput
@@ -522,3 +582,9 @@ function renderInput() {
 }
 
 if (state.screen === 'input') render()
+
+// Returning from System Settings must work even if an event was missed.
+window.addEventListener('focus', () => {
+  if (state.screen === 'input' && state.status?.device.os === 'macos') loadInput()
+})
+if (state.status?.device.os === 'macos') checkMacSetup()

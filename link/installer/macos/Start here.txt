@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.1     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.2     •     Apple silicon     •     macOS 14+
 
 Updating an existing Mac installation
 
@@ -6,16 +6,21 @@ Updating an existing Mac installation
    leaves the old agent running. Keep your existing pairing and settings.
 2. In Finder, drag Evani.Link.app to Applications and choose Replace.
    Open the copy in Applications. Keep Windows on Link 0.7.0.
-3. Open Keyboard & mouse on the Mac. If asked, use Open Accessibility
-   settings to allow Evani Link. If macOS shows a grant for an older
-   build but the new app still says permission is missing, quit Link,
-   remove only its old Accessibility entry, then add the copy from
-   Applications with + and reopen it. Leave other permissions unchanged.
-4. Look for Accessibility granted and Listener active. Keep sharing on
-   and allow the Windows computer on this Mac. Give Windows up to 15
-   seconds to retry. Push through the middle of the PC's left edge.
-   Ctrl+Alt+Esc brings the pointer back. If Windows refuses the reverse
-   direction, that does not prevent the PC from controlling this Mac.
+3. If Keychain asks, check that evani-link-agent is requesting Evani.Link.
+   The Mac identity and pairing key are separate items. Allow works once.
+   Always Allow remembers the requesting build for that item. An ad hoc
+   update can cause macOS to ask again. Enter your login keychain password
+   only in Apple's dialog. If you cancel, use Try again in Computers.
+4. Setup checks the keyboard and mouse listener automatically. Enable
+   Evani.Link in Accessibility when prompted. If the switch is already on
+   but the listener reports missing access, select Repair Accessibility.
+   It clears only Evani.Link's old Accessibility decision after you confirm.
+   Approve the current copy in macOS. Pairings and Keychain are unchanged.
+5. Look for Accessibility granted and Listener active. Tick the Windows PC
+   on this Mac to allow input from it. Give Windows up to 15 seconds to
+   retry. Push through the edge facing the Mac in the Windows layout.
+   Ctrl+Alt+Esc brings the pointer back. Windows must allow the Mac
+   separately to use the Mac's mouse on Windows.
 
 The Codex plugin does not need to be reinstalled. You can also build from
 the updated source on your Mac by following BUILD.md if you prefer.
@@ -33,11 +38,10 @@ Pair your MacBook with your Windows PC
    your PC's name on the Mac and your Mac's name on the PC.
 
 3. For a physical mouse and keyboard, turn on Keyboard & mouse on both.
-   On the Mac, tick the PC and enable Evani Link in System Settings >
-   Privacy & Security > Accessibility. In Link on the Mac, turn keyboard
-   and mouse sharing off and on again. On the PC, place the Mac on the
-   left and push past the outside left edge. This does not require the
-   Codex grant or screen sharing.
+   Choose Set up keyboard and mouse on the Mac, enable sharing and tick
+   the PC. Approve Accessibility in macOS. The listener starts automatically.
+   Place the computers as they sit on your desk. Cross the matching edge.
+   Physical mouse sharing needs no Codex grant or screen sharing.
 
 4. To view your Mac from Windows, enable Share this screen in Screens on
    the Mac. Approve Screen Recording when macOS asks. To control it too,

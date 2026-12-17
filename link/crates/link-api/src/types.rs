@@ -375,7 +375,7 @@ impl FirewallState {
             }
             FirewallState::BlockedOnNetwork => {
                 "Firewall: Evani.Link's firewall rule doesn't cover the network this computer is \
-                 on, so your other computers can't reach this one. Choose \"Fix firewall\" (one Yes click)."
+                 on. Windows may block new incoming connections."
             }
             FirewallState::Missing => {
                 "Firewall: Evani.Link isn't set up in the firewall, so your other computers may \
@@ -433,8 +433,8 @@ impl FirewallStatus {
         if state == FirewallState::BlockedOnNetwork && !active_networks.is_empty() {
             s.text = format!(
                 "Firewall: your network is set to {}, but Evani.Link's firewall rule covers only {}, \
-                 so Windows blocks your other computers from reaching this one on this network. \
-                 Choose \"Fix firewall\" (one Yes click) to allow it on this network (only \
+                 so Windows may block new incoming connections. \
+                 On a trusted network, choose \"Fix firewall\" to allow local connections (only \
                  computers on your local network will be let in).",
                 join_words(&active_networks),
                 if covered_networks.is_empty() {

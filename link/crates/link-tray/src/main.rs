@@ -13,6 +13,9 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod mac_setup;
+
 #[cfg(windows)]
 use std::path::Path;
 use std::path::PathBuf;
@@ -64,6 +67,8 @@ impl Options {
 
 #[derive(Clone)]
 struct Shared {
+    #[cfg(target_os = "macos")]
+    launch: Arc<Mutex<mac_setup::Launch>>,
     opts: Options,
     client: Option<Client>,
     view: Arc<Mutex<TrayView>>,
@@ -115,6 +120,8 @@ impl Shared {
             .as_ref()
             .map(|c| Arc::new(TrayLog::new(c.endpoint().settings_dir())));
         Shared {
+            #[cfg(target_os = "macos")]
+            launch: Default::default(),
             opts,
             client,
             view: Arc::new(Mutex::new(TrayView::agent_down("starting"))),
@@ -159,10 +166,25 @@ async fn api(
             status: r.status,
             body: serde_json::from_slice(&r.body).unwrap_or(serde_json::Value::Null),
         }),
-        Err(e) => Ok(ApiAnswer {
-            status: 503,
-            body: serde_json::json!({ "error": { "code": e.code(), "message": e.to_string() } }),
-        }),
+        Err(e) => {
+            #[cfg(target_os = "macos")]
+            if matches!(e, ClientError::NotRunning)
+                && let Some((code, message)) = state
+                    .launch
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .message()
+            {
+                return Ok(ApiAnswer {
+                    status: 503,
+                    body: serde_json::json!({ "error": { "code": code, "message": message } }),
+                });
+            }
+            Ok(ApiAnswer {
+                status: 503,
+                body: serde_json::json!({ "error": { "code": e.code(), "message": e.to_string() } }),
+            })
+        }
     }
 }
 
@@ -436,9 +458,25 @@ fn run_elevated(helper: &Path, agent: &Path) -> Result<i32, String> {
     Ok(out.status.code().unwrap_or(1))
 }
 
-/// Only opens Apple's pane. The user must change the permission on this Mac.
+/// Only the local main window can initiate setup. Opening the pane by itself
+/// never changes permission. Repair requires a separate, explicit choice.
 #[tauri::command]
-async fn open_accessibility() -> Result<(), String> {
+async fn open_accessibility(
+    window: WebviewWindow,
+    state: tauri::State<'_, Shared>,
+    repair: Option<bool>,
+) -> Result<(), String> {
+    if window.label() != "main" || state.opts.config_dir.is_some() {
+        return Err("Use the main Evani.Link window in Applications.".into());
+    }
+    if repair == Some(true) {
+        let input = state.client()?.input().await.map_err(|e| e.to_string())?;
+        if input.mode != "waiting_permission" || !input.premium {
+            return Err("Check the current keyboard and mouse status before repairing.".into());
+        }
+        #[cfg(target_os = "macos")]
+        mac_setup::repair(input.enabled, input.accessibility_trusted)?;
+    }
     #[cfg(target_os = "macos")]
     {
         let status = std::process::Command::new("/usr/bin/open")
@@ -450,6 +488,23 @@ async fn open_accessibility() -> Result<(), String> {
         }
     }
     Err("Open System Settings > Privacy & Security > Accessibility on the Mac.".into())
+}
+
+#[tauri::command]
+fn retry_mac_startup(window: WebviewWindow, state: tauri::State<'_, Shared>) {
+    if window.label() == "main" {
+        #[cfg(target_os = "macos")]
+        state
+            .launch
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retry();
+        state
+            .guard
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .reset();
+    }
 }
 
 /// "Open the result": shows a job's result folder.
@@ -861,8 +916,14 @@ async fn on_menu(app: AppHandle, id: String) {
                 .unwrap_or_else(|p| p.into_inner())
                 .reset();
             shared.restart.notify_one();
+            #[cfg(target_os = "macos")]
+            shared
+                .launch
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .retry();
             if client.status().await.is_err() {
-                start_agent(&shared.opts);
+                start_agent(&shared);
             }
         }
         "quit" => {
@@ -910,7 +971,14 @@ fn updating() -> bool {
         .is_some_and(|age| age < Duration::from_secs(300))
 }
 
-fn start_agent(opts: &Options) -> bool {
+fn start_agent(shared: &Shared) -> bool {
+    let opts = &shared.opts;
+    #[cfg(target_os = "macos")]
+    let mut launch = shared.launch.lock().unwrap_or_else(|p| p.into_inner());
+    #[cfg(target_os = "macos")]
+    if launch.message().is_some() {
+        return false;
+    }
     let Some(exe) = agent_exe() else { return false };
     let mut cmd = std::process::Command::new(exe);
     if let Some(d) = &opts.config_dir {
@@ -926,6 +994,13 @@ fn start_agent(opts: &Options) -> bool {
         const DETACHED_PROCESS: u32 = 0x0000_0008;
         cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
     }
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(child) = cmd.spawn() else { return false };
+        *launch = mac_setup::Launch::Starting(child);
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
     cmd.spawn().is_ok()
 }
 
@@ -956,6 +1031,12 @@ async fn follow(app: AppHandle) {
     loop {
         match client.events().await {
             Ok(mut stream) => {
+                #[cfg(target_os = "macos")]
+                shared
+                    .launch
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .connected();
                 shared
                     .guard
                     .lock()
@@ -977,6 +1058,20 @@ async fn follow(app: AppHandle) {
                 }
             }
             Err(e) => {
+                #[cfg(target_os = "macos")]
+                if matches!(e, ClientError::NotRunning) {
+                    let pending = shared
+                        .launch
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .message();
+                    if let Some((_, message)) = pending {
+                        apply_view(&app, TrayView::agent_down(message));
+                        notify_window(&app, message);
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
+                }
                 let sentence = e.to_string();
                 apply_view(&app, TrayView::agent_down(&sentence));
                 notify_window(&app, &sentence);
@@ -985,7 +1080,7 @@ async fn follow(app: AppHandle) {
                     link_tray::after_agent_died(
                         &shared.guard,
                         &shared.restart,
-                        || start_agent(&shared.opts),
+                        || start_agent(&shared),
                         |sentence| {
                             apply_view(&app, TrayView::agent_down(sentence));
                             notify_window(&app, sentence);
@@ -1108,6 +1203,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             api,
             open_accessibility,
+            retry_mac_startup,
             fix_firewall,
             open_folder,
             screen_watch,

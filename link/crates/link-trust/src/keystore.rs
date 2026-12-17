@@ -334,7 +334,8 @@ impl Patience {
 
 /// Reads a secret this computer is known to have made. A "no entry" or a key store
 /// that can't be used right now is asked again, after each of `patience`'s waits,
-/// before the answer is believed; a damaged secret is reported at once. A found
+/// before the answer is believed. On macOS an access error is final for this
+/// attempt. A damaged secret is always reported at once. A found
 /// secret is returned as found: nothing here can make one up.
 pub fn get_expected(
     store: &dyn SecretStore,
@@ -358,6 +359,9 @@ pub fn get_expected(
                 return answer;
             }
             Err(StoreError::Damaged(_)) => return answer,
+            // A denied or cancelled Keychain read can open another password
+            // dialog on every attempt. Keep the missing-item checks below.
+            Err(StoreError::Unavailable(_)) if cfg!(target_os = "macos") => return answer,
             Ok(None) | Err(StoreError::Unavailable(_)) => {}
         }
         let Some(wait) = waits.next() else {
@@ -645,6 +649,31 @@ mod tests {
         assert_eq!(
             get_expected(&empty, "k", &Patience::immediate(4)).unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn keychain_access_failure_does_not_repeat_the_prompt() {
+        #[derive(Debug, Default)]
+        struct Denied(Mutex<usize>);
+        impl SecretStore for Denied {
+            fn get(&self, _: &str) -> Result<Option<Vec<u8>>, StoreError> {
+                *self.0.lock().unwrap() += 1;
+                Err(StoreError::Unavailable("denied".into()))
+            }
+            fn set(&self, _: &str, _: &[u8]) -> Result<(), StoreError> {
+                panic!("never replace an inaccessible key")
+            }
+            fn delete(&self, _: &str) -> Result<(), StoreError> {
+                panic!("never delete an inaccessible key")
+            }
+        }
+        let store = Denied::default();
+        let result = get_expected(&store, "key", &Patience::immediate(10));
+        assert!(matches!(result, Err(StoreError::Unavailable(_))));
+        assert_eq!(
+            *store.0.lock().unwrap(),
+            if cfg!(target_os = "macos") { 1 } else { 11 }
         );
     }
 

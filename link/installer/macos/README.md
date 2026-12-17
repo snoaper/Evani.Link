@@ -1,6 +1,13 @@
 # Apple silicon preview
 
-For version 0.7.0, use [Start here](Start%20here.txt). The portable app launches the agent while open, with no login item installation. It contains the Codex marketplace and five arm64 programs. Build with `bash link/installer/macos/build.sh`. The current preview uses macOS 14 or later for ScreenCaptureKit and requires a physical Mac test.
+For version 0.7.0, use [Start here](Start%20here.txt). The portable app launches the agent while open, with no login item installation. It contains the Codex marketplace and five arm64 programs. Build with `bash link/installer/macos/build.sh`. The preview uses macOS 14 or later. See [the build guide](../../../BUILD.md) for signing options.
+
+## Verifying setup on a Mac
+
+- Launch the installed copy from Applications. If Keychain access is cancelled, the app should wait for **Try again** and keep the original device and pairing.
+- With sharing off, startup offers setup without granting access. With sharing on and the listener unavailable, startup opens **Keyboard & mouse**. **Check again** only reads the status.
+- To reproduce an ad hoc update, install a different build over a previously approved copy after quitting Link. If macOS still shows the old switch on, **Repair Accessibility** asks for confirmation, resets just `Accessibility app.evani.link`, requests access for the current bundle and opens the pane. No administrator command or direct database changes are used.
+- After approval, verify that the agent reports both `accessibility_trusted` and `capture_ready`. Test both crossing directions with a paired computer allowed on each receiving side.
 
 ## Earlier installer design
 
@@ -14,10 +21,7 @@ The older installer notes below describe planned optional integration. LaunchAge
 | `entitlements.plist` | Hardened runtime with the minimum: network client and server. |
 | `verify-install.sh` | What `verify-install.ps1` checks on Windows, for a Mac. |
 
-Nothing here has run on a Mac yet (no Mac available, D4). The Rust code for macOS
-is type-checked on Windows by `link/scripts/mac-typecheck.ps1`.
-
-## Shared keyboard and mouse (Premium), not tried on a Mac yet
+## Shared keyboard and mouse (Premium)
 
 - **Accessibility permission.** Capturing and moving the pointer and keys uses a Quartz event tap and posted events. macOS asks for *Privacy & Security > Accessibility* the first time "Share keyboard and mouse" is turned on; the agent tears the tap down at once if the permission is taken away, and the window says so.
 - **Paste from another PC.** `paste-from-quick-action.sh` (copy it into `Evani.Link.app/Contents/MacOS/`, executable) is the body of a Finder Quick Action: in Automator make a Quick Action that receives "files or folders" in Finder, add one "Run Shell Script" step (`/bin/sh`, input "as arguments") that runs the script with `"$@"`, and save it as "Paste from another PC". It calls `evani-link paste-from --newest --into <folder>` and shows the result as a notification. The Windows installer adds the matching right-click entry by itself; on the Mac this step is still manual.

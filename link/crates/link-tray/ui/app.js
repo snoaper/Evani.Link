@@ -57,6 +57,7 @@ const state = {
   stats: null,
   pairing: null,
   pairingMode: null, // 'offer' | 'join' | null
+  macStartup: null,
   down: null, // a sentence while the agent can't be reached
   screen: 'computers',
   adapters: null, // GET /v1/adapters (Settings)
@@ -131,7 +132,10 @@ async function loadAll() {
       api('GET', '/v1/settings'),
       api('GET', '/v1/stats/connections'),
     ])
-    Object.assign(state, { status, peers: peers.peers, jobs, settings, stats, down: null })
+    Object.assign(state, { status, peers: peers.peers, jobs, settings, stats, down: null, macStartup: null })
+    if (TAURI && status.device.os === 'macos' && typeof checkMacSetup === 'function') {
+      checkMacSetup()
+    }
     // The adapter list is only for Settings; an older agent may not have it.
     api('GET', '/v1/adapters')
       .then((a) => {
@@ -141,6 +145,7 @@ async function loadAll() {
       .catch(() => {})
   } catch (e) {
     state.down = e.message
+    state.macStartup = ['mac_starting', 'mac_start_stopped'].includes(e.code) ? e.code : null
     // A moment's "busy" or a restart must not leave the window red until the
     // 30-second refresh: look again soon.
     if (!retryTimer) retryTimer = setTimeout(() => ((retryTimer = null), loadAll()), 3000)
@@ -279,6 +284,7 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 
 function overall() {
   const s = state.status
+  if (state.macStartup) return { cls: 'waiting', text: 'Mac setup' }
   if (state.down) return { cls: 'bad', text: 'Not running' }
   if (!s) return { cls: 'off', text: 'Starting…' }
   if (s.paused) return { cls: 'off', text: 'Paused' }
@@ -300,7 +306,11 @@ function renderTop() {
   $('#brand-sub').textContent = text
   $('#brand-sub').title = text
   const b = $('#banner')
-  if (state.down) {
+  if (state.macStartup) {
+    b.hidden = false
+    b.className = 'banner'
+    b.textContent = state.down
+  } else if (state.down) {
     b.hidden = false
     b.className = 'banner bad'
     b.textContent = state.down
@@ -328,8 +338,10 @@ function firstRunCards() {
   }
   const fw = s.firewall
   if (fw && fw.fix_available && !dismissed.has('firewall')) {
-    out += `<div class="card warn"><h3>The firewall may block your other computers</h3>
+    const linked = s.peers_linked > 0
+    out += `<div class="card warn"><h3>${linked ? 'Check new incoming connections' : 'The firewall may block incoming connections'}</h3>
       <p>${esc(fw.text)}</p>
+      ${linked ? '<p>At least one computer is linked. Keyboard and mouse permissions are separate. Check them on the receiving computer.</p>' : ''}
       <p class="muted small">Fixing it adds one rule that lets Evani.Link receive links from your own computers. Windows asks once for an administrator's Yes. Without it, this computer can still reach the others, but they may not reach it.</p>
       <div class="row"><button class="btn primary" id="fix-fw">Fix firewall</button><button class="btn" data-dismiss="firewall">Not now</button></div></div>`
   }
@@ -408,6 +420,24 @@ function peerCard(p) {
 function renderComputers() {
   const el = $('#screen-computers')
   const s = state.status
+  if (state.macStartup) {
+    const stopped = state.macStartup === 'mac_start_stopped'
+    el.innerHTML = `<div class="card note" role="status">
+      <h3>${stopped ? 'Finish starting Evani.Link' : 'Opening your saved connections'}</h3>
+      <p>If macOS asks, check that <b>evani-link-agent</b> is requesting <b>Evani.Link</b>. Keychain stores the Mac identity and pairing key separately, so you may see two requests.</p>
+      <p><b>Allow</b> works once. <b>Always Allow</b> remembers this build for that item. Enter your password only in the macOS dialog.</p>
+      ${stopped ? '<button class="btn primary" id="retry-start">Try again</button>' : ''}
+    </div>`
+    const retry = $('#retry-start')
+    if (retry) retry.onclick = async () => {
+      retry.disabled = true
+      try {
+        await TAURI.core.invoke('retry_mac_startup')
+        setTimeout(loadAll, 1200)
+      } catch (e) { retry.disabled = false; toast(String(e)) }
+    }
+    return
+  }
   if (!s) {
     el.innerHTML = `<div class="empty">${esc(state.down || 'Starting…')}</div>`
     return
@@ -415,6 +445,7 @@ function renderComputers() {
   const me = s.device
   const open = s.open
   el.innerHTML = `
+    ${typeof macSetupCard === 'function' ? macSetupCard() : ''}
     ${firstRunCards()}
     <div class="card">
       <div class="between">
@@ -432,6 +463,8 @@ function renderComputers() {
         ? `<div class="grid">${state.peers.map(peerCard).join('')}</div>`
         : `<div class="card empty"><p>No computers yet.</p><p><button class="btn primary" id="go-add">Add my other computer</button></p></div>`
     }`
+  const setup = $('#mac-setup')
+  if (setup) setup.onclick = () => { show('input'); loadInput() }
   const sw = $('#open-switch')
   sw.onchange = () =>
     act(

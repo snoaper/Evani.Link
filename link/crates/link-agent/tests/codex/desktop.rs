@@ -71,16 +71,22 @@ use std::process::Stdio as StdioPipe;
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires the complete local release, including bridge and jobhost"]
 async fn paired_console() {
-    let env = [
+    let mut env = vec![
         ("EVANI_LINK_TEST_INPUT", "synthetic"),
         ("EVANI_LINK_TEST_SCREEN", "pattern:640x360"),
         ("EVANI_LINK_TEST_NO_TRAY", "1"),
     ];
-    let (fa, fb, fc) = (
+    let (mut fa, mut fb, mut fc) = (
         Folder::new("desk"),
         Folder::new("laptop"),
         Folder::new("studio"),
     );
+    if cfg!(all(target_os = "macos", feature = "isolated-desktop-test")) {
+        env.push(("EVANI_LINK_TEST_EPHEMERAL_KEYS", "1"));
+        for folder in [&mut fa, &mut fb, &mut fc] {
+            folder.ephemeral_keys = true;
+        }
+    }
     let a = Agent::start("Desk", &fa, &env).await;
     let b = Agent::start("Laptop", &fb, &env).await;
     let c = Agent::start("Studio", &fc, &env).await;

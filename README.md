@@ -24,15 +24,15 @@ The optional Windows installer is for computers where you prefer an installed tr
 
 ## Move a physical mouse from Windows to a Mac
 
-Mac bundle build 0.7.1 uses Link version 0.7.0 so an existing Windows 0.7.0
+Mac bundle build 0.7.2 uses Link version 0.7.0 so an existing Windows 0.7.0
 computer can stay paired. To update the Mac, quit Link from the menu bar
 before replacing the copy in Applications. See [the Mac update guide](link/installer/macos/Start%20here.txt).
 
-1. In **Keyboard & mouse**, turn on sharing on both computers. On the Windows PC, place the Mac on the left if that is where you want the pointer to cross.
-2. On the Mac, allow the Windows computer in **Keyboard & mouse**. In macOS **System Settings > Privacy & Security > Accessibility**, enable the copy of Evani Link installed in Applications. If it is missing, use **+** and choose the app.
-3. On the Mac, the listener starts automatically after permission is granted. Check for **Accessibility granted · Listener active**. Allow up to 15 seconds for the other computer to retry. Push the pointer past the outside left edge of the Windows desktop.
+1. Choose **Set up keyboard and mouse** on the Mac. Turn on sharing on both computers. Tick the Windows PC on the Mac to allow input from it.
+2. Approve Accessibility in macOS. After an update, if the switch is on but access is missing, choose **Repair Accessibility**. Confirm clearing only the app's old entry and enable the installed copy. Setup checks the listener automatically.
+3. Look for **Accessibility granted · Listener active**. Allow up to 15 seconds for the other computer to retry. Place the displays as they sit on your desk and push through the Windows edge facing the Mac.
 
-If the pointer flashes back immediately, check the Mac's Accessibility setting. This handoff needs no screen sharing or timed Codex control grant. The permission checkbox on Windows controls the reverse direction. Ctrl+Alt+Esc is the default shortcut to take control back.
+Physical mouse sharing needs no screen share or timed Codex grant. To go the other way, tick the Mac on Windows. The default release shortcut is Ctrl+Alt+Esc. A Windows firewall profile warning concerns new incoming connections. A connected peer can still refuse input independently.
 
 ## Try it in Codex
 

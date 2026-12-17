@@ -4,6 +4,15 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Mac setup, bundle build 0.7.2 — 17 December 2026
+
+Keeps the 0.7.0 peer protocol and Codex plugin. Setup checks the Mac listener
+at launch. After an update the owner can repair Evani.Link's Accessibility
+entry and approve the installed copy without removing a pairing. A cancelled
+Keychain read stops until the owner retries. The Mac build's desktop test uses
+temporary keys in memory. Native packaging accepts a signing identity.
+The Windows warning distinguishes inbound firewall coverage from an existing link.
+
 ## Mac input fix, bundle build 0.7.1 — 17 December 2026
 
 Keeps peer version 0.7.0 for compatibility with the Windows release.

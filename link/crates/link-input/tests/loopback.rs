@@ -368,6 +368,66 @@ async fn codex_control_needs_local_grant_and_releases_keys() {
     assert!(!p.a.source.grabbed());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_accessibility_keeps_the_left_edge_local_and_recovers() {
+    let p = pair().await;
+    p.b.sink.set_blocked(Some(Blocked::NoPermission));
+    let mut cb = p.b.svc.config();
+    cb.enabled = true;
+    p.b.svc.set_config(cb);
+    let mut ca = p.a.svc.config();
+    ca.enabled = true;
+    ca.layout = vec![(p.a.host.peer, Side::Left)];
+    p.a.svc.set_config(ca);
+    let refused = || {
+        matches!(
+            peer_state(&p.a.svc),
+            Some(PeerState::Refused { reason: Refuse::Failed, message })
+                if message.contains("Accessibility")
+        )
+    };
+    until("missing permission shown before crossing", 5000, refused).await;
+    let push = || {
+        p.a.source.feed(Captured::Move {
+            pos: (0, 270),
+            delta: Some((-6, 0)),
+        });
+        for _ in 0..5 {
+            p.a.source.move_by(-6, 0);
+        }
+    };
+    push();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!p.a.source.grabbed());
+    assert!(p.b.sink.events().is_empty());
+    assert!(p.b.sink.dropped().is_empty());
+    p.b.sink.set_blocked(None);
+    p.a.svc.refresh_sessions();
+    until("ready after permission granted", 5000, || {
+        peer_state(&p.a.svc) == Some(PeerState::Ready)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    push();
+    until("crossed left", 3000, || {
+        matches!(p.b.svc.status().mode, Mode::Controlled(_))
+    })
+    .await;
+    p.b.sink.set_blocked(Some(Blocked::NoPermission));
+    until("revoked permission blocks further crossing", 4000, refused).await;
+    until("local mouse released", 2000, || !p.a.source.grabbed()).await;
+    let first =
+        p.a.svc
+            .status()
+            .alert
+            .expect("show permission instructions");
+    assert!(first.1.contains("Accessibility"));
+    push();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!p.a.source.grabbed());
+    assert_eq!(p.a.svc.status().alert, Some(first));
+}
+
 /// Moves A's pointer to its right edge and pushes through.
 async fn cross(p: &Pair) {
     p.a.source.feed(Captured::Move {

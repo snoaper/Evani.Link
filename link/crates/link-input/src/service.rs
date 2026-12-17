@@ -1148,22 +1148,32 @@ async fn run_out_session(
         while let Some(m) = rx.recv().await {
             write_frame(&mut send, &m, MAX_MSG).await?;
         }
-        anyhow::Ok(())
+        Ok::<(), OutEnd>(())
     };
     let reader = async {
         loop {
             let a: Answer = read_frame(&mut recv, MAX_MSG).await?;
+            // A receiver can lose Accessibility after accepting the session.
+            // Drop this edge and use the refusal retry timer instead of
+            // taking the pointer back on every subsequent mouse movement.
+            if let Answer::Stopped {
+                reason: StopReason::PermissionLost,
+                message,
+            } = &a
+            {
+                let result = OutEnd::Refused(Refuse::Failed, message.clone());
+                let _ = inner.cmd.send(Cmd::Answer { peer, answer: a });
+                return Err(result);
+            }
             let _ = inner.cmd.send(Cmd::Answer { peer, answer: a });
         }
-        #[allow(unreachable_code)]
-        anyhow::Ok(())
     };
     let r = tokio::select! {
         r = writer => r,
         r = reader => r,
     };
     let _ = inner.cmd.send(Cmd::Down { peer, session });
-    r.map_err(OutEnd::Failed)
+    r
 }
 
 enum Where {
@@ -1593,7 +1603,11 @@ impl Brain {
                 } else {
                     message
                 };
-                notice(inner, text);
+                if reason == StopReason::PermissionLost {
+                    alert(inner, text);
+                } else {
+                    notice(inner, text);
+                }
             }
             _ => {}
         }
@@ -2855,6 +2869,17 @@ async fn controlled(
                 "{} runs a different Evani.Link version. Update both computers.",
                 cfg.name
             ),
+        )
+        .await;
+    }
+    // Permission to send input is distinct from the OS permission to
+    // receive it. Check after trust and before advertising a usable edge.
+    // Keep checks on entry and every action for later revocation.
+    if inner.sys.sink.blocked_now() == Some(Blocked::NoPermission) {
+        return refuse(
+            &mut send,
+            Refuse::Failed,
+            Blocked::NoPermission.sentence(&cfg.name),
         )
         .await;
     }

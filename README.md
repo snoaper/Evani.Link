@@ -22,6 +22,14 @@ codex plugin add evani-link@evani-link-local
 
 The optional Windows installer is for computers where you prefer an installed tray app. It offers startup and firewall integration. The portable ZIP works without running the installer. Both use the same local Evani.Link settings. Avoid running older agent versions alongside this release.
 
+## Move a physical mouse from Windows to a Mac
+
+1. In **Keyboard & mouse**, turn on sharing on both computers. On the Windows PC, place the Mac on the left if that is where you want the pointer to cross.
+2. On the Mac, allow the Windows computer in **Keyboard & mouse**. In macOS **System Settings > Privacy & Security > Accessibility**, enable the copy of Evani Link installed in Applications. If it is missing, use **+** and choose the app.
+3. Switch keyboard and mouse sharing off and back on in Link on the Mac after granting permission. If needed, quit Link from its menu bar icon and reopen it. Allow up to 15 seconds for the other computer to retry. Push the pointer past the outside left edge of the Windows desktop.
+
+If the pointer flashes back immediately, check the Mac's Accessibility setting. This handoff needs no screen sharing or timed Codex control grant. The permission checkbox on Windows controls the reverse direction. Ctrl+Alt+Esc is the default shortcut to take control back.
+
 ## Try it in Codex
 
 - “List the paired computers, their operating systems, free memory and GPUs.”

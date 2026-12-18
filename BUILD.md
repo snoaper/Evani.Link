@@ -10,6 +10,10 @@ The Mac desktop integration test runs isolated loopback agents with synthetic in
 
 The Windows and Mac editions share a wire protocol and use version 0.7.0. The optional Mac plugin lives inside the app at `Contents/Resources/Codex`. See [Setup](link/installer/macos/Start%20here.txt) for installation.
 
+## Check the dependencies before distributing a build
+
+From `link`, run `cargo audit` with a current RustSec database and review warnings as well as vulnerabilities. Inspect platform-specific dependencies with `cargo tree --locked --target <triple> -e normal -i <crate>`. For updated dependencies, follow [the notices guide](link/docs/NOTICES.md), regenerate notices for both shipping targets and run `node scripts/make-notices.mjs --check --target <triple>` for each one. The targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`.
+
 # Building the Windows preview
 
 Use the Windows x64 MSVC Rust toolchain, Visual Studio C++ build tools with a recent Windows 11 SDK and C++/WinRT headers, and WebView2. Node.js enables the UI tests. From the source root, run the following in PowerShell.

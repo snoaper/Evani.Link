@@ -456,3 +456,62 @@ test('no change to audio defaults on Windows, another peer, loss of a source or 
     assert.equal(f.calls().length,1)
   }
 })
+
+test('network scope is explicit even on a direct connection and never enables internet linking', async () => {
+  const calls = []
+  const ctx=vm.createContext({
+    state:{settings:{link_scope:'internet',direct_only:true}}, render(){}, toast(){}, act:fn=>fn(),
+    api:async (method,path,patch)=>{
+      calls.push([method,path,JSON.parse(JSON.stringify(patch))])
+      return {...ctx.state.settings,...patch}
+    }
+  })
+  vm.runInContext(app.slice(app.indexOf('function connectionScope('),app.indexOf('function renderSettings(')),ctx)
+  assert.match(ctx.connectionScope(ctx.state.settings),/Over the internet is on/)
+  assert.match(ctx.connectionScope(ctx.state.settings),/Use same network only/)
+  for(const scope of [undefined, 'unknown', '<script>']){
+    const text=ctx.connectionScope({link_scope:scope,direct_only:true})
+    assert.match(text,/unavailable/)
+    assert.doesNotMatch(text,/button|<script>|Same network only/)
+  }
+  assert.equal(calls.length,0)
+  await ctx.restrictToLocalNetwork()
+  assert.deepEqual(calls,[['PUT','/v1/settings',{link_scope:'local'}]])
+  assert.equal(ctx.state.settings.direct_only,true)
+  const local=ctx.connectionScope(ctx.state.settings)
+  assert.match(local,/Same network only/)
+  assert.doesNotMatch(local,/button/)
+  ctx.state.settings={link_scope:'internet'}
+  ctx.act=async()=>null
+  await ctx.restrictToLocalNetwork()
+  assert.equal(ctx.state.settings.link_scope,'internet')
+})
+
+test('Settings exposes the active network policy before advanced connection choices', async () => {
+  const panel = { querySelector:()=>null }
+  const controls = new Map()
+  const $ = id => {
+    if (id === '#screen-settings') return panel
+    if (id === '#s-local-only' && !panel.innerHTML.includes('id="s-local-only"')) return null
+    if (!controls.has(id)) controls.set(id, {})
+    return controls.get(id)
+  }
+  const state = {
+    settings:{ link_scope:'internet', direct_only:true, introductions:{choice:'built_in'} },
+    status:{ open:{ open:true, conditions:{ ask_each_job:true } } },
+  }
+  const ctx=vm.createContext({
+    $, state, keychainCard:()=>'', act:fn=>fn(), toast(){}, render:()=>ctx.renderSettings(),
+    api:async (method,path,patch)=>({ ...state.settings, ...patch }),
+  })
+  vm.runInContext(esc + app.slice(app.indexOf('function connectionScope('),app.indexOf('let licences = null')),ctx)
+  ctx.renderSettings()
+  assert.match(panel.innerHTML,/Over the internet is on/)
+  assert.match(panel.innerHTML,/id="o-ask" checked/)
+  await $('#s-local-only').onclick()
+  assert.match(panel.innerHTML,/Same network only/)
+  assert.equal($('#s-local-only'), null)
+  assert.match(panel.innerHTML,/id="s-direct" checked/)
+  assert.match(panel.innerHTML,/id="o-ask" checked/)
+  assert.doesNotMatch(panel.innerHTML,/<details open/)
+})

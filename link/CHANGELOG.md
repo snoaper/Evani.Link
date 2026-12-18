@@ -4,6 +4,13 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Security and Windows keyboard shortcuts, Mac and Windows build 0.7.9 — 18 December 2026
+
+- Updated the locked versions of `serde_json`, `url`, `cookie` and `curve25519-dalek` and their related dependencies. Regenerated the third-party notices for both platforms.
+- Settings now shows whether links can cross the internet. **Use same network only** restricts an internet-enabled installation to local paths. Upgrading preserves the owner's connectivity and sharing choices.
+- With a Windows keyboard controlling a Mac, Print Screen or Win+Shift+S opens the Mac region selector. The user chooses the area to copy to the Mac clipboard or presses Esc. The shortcut requires an active authorised input session. No new screen or clipboard grant is needed.
+- Windows now recognises screenshot and copy/paste keys sent by keyboard utilities without scan codes. Install the update on both computers. The existing microphone driver, Codex plugin and Link protocol remain compatible.
+
 ## Mac dictation setup, Mac build 0.7.7 — 18 December 2026
 
 - Show the current Mac input when connecting a shared mic. Offer to use Evani.Link Microphone for Codex dictation and apps that follow the Mac default.

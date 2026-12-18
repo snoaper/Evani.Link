@@ -2,7 +2,11 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.7 on Mac and 0.7.6 on Windows** puts the two computers and four sharing controls on Home. Pair a Windows PC with another Windows PC, two Macs, or a Mac and a PC. Either computer can send and receive. The agent and Codex plugin keep protocol version 0.7.0. Use build 0.7.6 or newer on **both** computers for the new controls. Published releases may lag this source branch.
+Build **0.7.9 for Mac and Windows** updates the security dependencies and adds Windows screenshot shortcuts for controlling a Mac. Update both computers for the fixes. The agent and Codex plugin keep protocol version 0.7.0. Published releases may lag this source branch.
+
+Home shows your two computers and four sharing controls. Pair two Windows PCs, two Macs, or a Mac and a PC. Either computer can send and receive.
+
+For a home network, check **More → Settings → Connections** on both computers. **Same network only** keeps internet linking off. A direct connection can still cross the internet if you enable internet linking. Enable **Ask me before each job** if you accept jobs and leave unused sharing switches off. Upgrading keeps existing settings and pairings.
 
 ## Set up the computers
 
@@ -18,6 +22,10 @@ This preview uses the existing preview entitlements. Windows builds are unsigned
 On the computer with the physical keyboard, enable **Keyboard & mouse** under **Share from**. On the other computer, choose **Use from** that computer and enable **Keyboard & mouse** to let it control this one. For bidirectional control repeat with the roles reversed.
 
 Choose **Arrange displays** and put the screens where they sit on your desk. Push the pointer through the facing edge. The default shortcut to return is Ctrl+Alt+Esc (Control+Option+Esc on a Mac). Allow up to 15 seconds for the other computer to retry. Clipboard sharing has its own switch. Use **Copy here** on the receiver, then paste.
+
+**Take a screenshot on the Mac.** With the Windows keyboard controlling the Mac, press **Print Screen** or **Win+Shift+S** and drag over the area. Press Esc to cancel. The selection goes to the Mac clipboard. Press Ctrl+V to paste on the Mac with the default Ctrl and Command swap. Clipboard sharing and screen sharing can stay off.
+
+A dedicated keyboard or mouse button works if it sends one of those shortcuts. If a button opens a Windows tool directly, assign it to **Win+Shift+S** in your device software. Windows build 0.7.9 handles that shortcut and virtual keys without scan codes. The Mac also accepts ordinary Print Screen from older Windows builds.
 
 On Mac, Home stays available if keyboard access is missing. If the switch already looks on after an update, choose **Replace old approval… → Reset Evani.Link and open Settings**. This clears only Evani.Link’s old Accessibility entry. Enable Evani.Link again in macOS. If missing, choose **+** and add it from Applications. Link checks the listener automatically. Approve access in macOS. A Windows firewall warning describes new inbound connections. **More → Computers** shows connection details. Keep untrusted networks public.
 

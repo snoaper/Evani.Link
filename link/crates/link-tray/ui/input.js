@@ -604,6 +604,7 @@ function renderInput() {
       </div>
       <label class="check"><input type="checkbox" id="kvm-swap" ${i.swap_ctrl_cmd ? 'checked' : ''}><span>Swap Ctrl and Command between a Mac and a Windows PC
         <span class="hint">So Ctrl+C on Windows is Command+C on the Mac, and the other way round.</span></span></label>
+      <p class="muted small">Controlling a Mac from Windows? Press Print Screen or Win+Shift+S and drag to copy an area to the Mac clipboard. Press Esc to cancel. Clipboard sharing can stay off.</p>
     </div>
 
     <div class="card">

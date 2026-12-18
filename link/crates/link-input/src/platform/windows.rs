@@ -85,7 +85,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::altgr::{AltGrInjector, KeyboardState};
-use crate::keys::{from_windows, to_windows};
+use crate::keys::{to_windows, windows_hook_key};
 use crate::layout::{Monitor, Rect};
 
 /// Posted to the hook thread: install the hooks again.
@@ -348,7 +348,7 @@ fn on_key(s: &HookShared, msg: u32, k: &KBDLLHOOKSTRUCT) -> bool {
         _ => return false,
     };
     let extended = k.flags.0 & LLKHF_EXTENDED.0 != 0;
-    let Some(key) = from_windows(k.scanCode as u16, extended) else {
+    let Some(key) = windows_hook_key(k.scanCode as u16, extended, k.vkCode) else {
         return s.grabbing.load(Ordering::Relaxed);
     };
     send(s, Captured::Key { key, down });

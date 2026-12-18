@@ -792,18 +792,24 @@ fn button_number(b: Button) -> i64 {
     }
 }
 
-impl InputSink for PostSink {
-    fn key(&self, key: Key, down: bool) {
-        let Some(code) = to_mac(key) else { return };
-        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+impl PostState {
+    fn keyboard_event(&mut self, key: Key, down: bool) -> Option<CGEvent> {
+        let code = to_mac(key)?;
         if let Some(flag) = modifier_flag(code)
             && flag != CGEventFlags::CGEventFlagAlphaShift
         {
-            st.flags.set(flag, down);
+            self.flags.set(flag, down);
         }
-        let Some(src) = source() else { return };
-        if let Ok(e) = CGEvent::new_keyboard_event(src, code, down) {
-            e.set_flags(st.flags);
+        let event = CGEvent::new_keyboard_event(source()?, code, down).ok()?;
+        event.set_flags(self.flags);
+        Some(event)
+    }
+}
+
+impl InputSink for PostSink {
+    fn key(&self, key: Key, down: bool) {
+        let mut st = self.state();
+        if let Some(e) = st.keyboard_event(key, down) {
             self.post(&e);
         }
     }
@@ -918,4 +924,34 @@ fn blocked_now() -> Option<Blocked> {
         return Some(Blocked::SecureInput);
     }
     None
+}
+
+// Construct Core Graphics events in memory. Never post keys to the user's desktop.
+#[test]
+fn region_selector_builds_mac_clipboard_shortcut_and_releases_flags() {
+    let sink = PostSink::new();
+    let mut state = sink.state();
+    let expected = CGEventFlags::CGEventFlagControl
+        | CGEventFlags::CGEventFlagCommand
+        | CGEventFlags::CGEventFlagShift;
+    for chord in [
+        [Key::LEFT_CTRL, Key::LEFT_META, Key::LEFT_SHIFT, Key::FOUR],
+        [Key::RIGHT_CTRL, Key::RIGHT_SHIFT, Key::LEFT_META, Key::FOUR],
+        [Key::LEFT_META, Key::LEFT_SHIFT, Key::LEFT_CTRL, Key::FOUR],
+    ] {
+        for key in chord {
+            let event = state.keyboard_event(key, true).expect("CGEvent");
+            if key == Key::FOUR {
+                assert_eq!(
+                    event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE),
+                    0x15
+                );
+                assert_eq!(event.get_flags().bits(), expected.bits());
+            }
+        }
+        for key in chord.into_iter().rev() {
+            state.keyboard_event(key, false).expect("CGEvent release");
+        }
+        assert!(state.flags.is_empty());
+    }
 }

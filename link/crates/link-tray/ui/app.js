@@ -848,6 +848,26 @@ async function sendTestJob() {
 
 // ---------------------------------------------------------------- settings
 
+function connectionScope(s) {
+  if (s.link_scope === 'local') {
+    return '<p class="small"><strong>Same network only.</strong> Internet linking, introductions and relays are off.</p>'
+  }
+  if (s.link_scope === 'internet') {
+    return `<p class="small"><strong>Over the internet is on.</strong> Even direct connections can cross the internet.</p>
+      <button class="btn" id="s-local-only">Use same network only</button>
+      <p class="hint">This reconnects Link and disconnects computers outside this network.</p>`
+  }
+  return '<p class="small">Network setting unavailable. Check that Evani.Link is up to date.</p>'
+}
+
+async function restrictToLocalNetwork() {
+  const r = await act(() => api('PUT', '/v1/settings', { link_scope: 'local' }))
+  if (!r) return
+  state.settings = r
+  render()
+  toast(r.link_scope === 'local' ? 'Same network only. Link is reconnecting.' : 'Check the network setting again.')
+}
+
 function renderSettings() {
   const el = $('#screen-settings')
   const s = state.settings
@@ -883,19 +903,23 @@ function renderSettings() {
     </div>
     <div class="card">
       <h3>Connections</h3>
-      <label class="check"><input type="checkbox" id="s-direct" ${s.direct_only ? 'checked' : ''}><span>Direct only
-        <span class="hint">Your files and jobs only ever go straight between your computers. Recommended.</span></span></label>
-      <div class="field" id="relay-field" ${s.direct_only ? 'hidden' : ''}><label for="s-relay">Your own relay</label>
-        <span class="hint">Used only when two computers can't reach each other directly.</span>
-        <input type="url" id="s-relay" value="${esc(s.own_relay_url || '')}" placeholder="https://relay.example.net"></div>
-      <label class="check"><input type="checkbox" id="s-never" ${s.never_use_signalling ? 'checked' : ''}><span>Never use the signalling service
-        <span class="hint">Your computers then find each other only on the same network or at an address they used before.</span></span></label>
-      <div class="field"><label for="s-intro">Introductions server</label>
-        <span class="hint">It only helps your computers find each other. It never carries your files or jobs.</span>
-        <select id="s-intro"><option value="built_in" ${s.introductions.choice === 'built_in' ? 'selected' : ''}>Built in (recommended)</option>
-          <option value="own" ${s.introductions.choice === 'own' ? 'selected' : ''}>My own servers</option></select>
-        <textarea class="input ticket" id="s-servers" ${s.introductions.choice === 'own' ? '' : 'hidden'} placeholder="https://hints.example.net (one per line)">${esc(servers.join('\n'))}</textarea></div>
-      <div class="row"><button class="btn primary" id="save-conn">Save</button></div>
+      ${connectionScope(s)}
+      <details ${s.link_scope === 'internet' ? 'open' : ''}>
+        <summary class="small">Advanced connection settings</summary>
+        <label class="check"><input type="checkbox" id="s-direct" ${s.direct_only ? 'checked' : ''}><span>Direct only
+          <span class="hint">Keep files and jobs off relays. The network setting above controls internet access.</span></span></label>
+        <div class="field" id="relay-field" ${s.direct_only ? 'hidden' : ''}><label for="s-relay">Your own relay</label>
+          <span class="hint">Used only when two computers can't reach each other directly.</span>
+          <input type="url" id="s-relay" value="${esc(s.own_relay_url || '')}" placeholder="https://relay.example.net"></div>
+        <label class="check"><input type="checkbox" id="s-never" ${s.never_use_signalling ? 'checked' : ''}><span>Never use the signalling service
+          <span class="hint">Your computers then find each other only on the same network or at an address they used before.</span></span></label>
+        <div class="field"><label for="s-intro">Introductions server</label>
+          <span class="hint">It only helps your computers find each other. It never carries your files or jobs.</span>
+          <select id="s-intro"><option value="built_in" ${s.introductions.choice === 'built_in' ? 'selected' : ''}>Built in (recommended)</option>
+            <option value="own" ${s.introductions.choice === 'own' ? 'selected' : ''}>My own servers</option></select>
+          <textarea class="input ticket" id="s-servers" ${s.introductions.choice === 'own' ? '' : 'hidden'} placeholder="https://hints.example.net (one per line)">${esc(servers.join('\n'))}</textarea></div>
+        <div class="row"><button class="btn primary" id="save-conn">Save</button></div>
+      </details>
     </div>
     <div class="card">
       <h3>Network adapter</h3>
@@ -923,6 +947,8 @@ function renderSettings() {
     const v = $(id).value.trim()
     return v === '' ? null : Number(v)
   }
+  const localOnly = $('#s-local-only')
+  if (localOnly) localOnly.onclick = restrictToLocalNetwork
   $('#s-direct').onchange = () => ($('#relay-field').hidden = $('#s-direct').checked)
   $('#s-intro').onchange = () => ($('#s-servers').hidden = $('#s-intro').value !== 'own')
   $('#save-open').onclick = async () => {
@@ -1056,7 +1082,7 @@ function renderAbout() {
   el.innerHTML = `
     <h1>About Evani.Link</h1>
     <div class="card">
-      ${s ? `<p>App build ${s.device.os === 'macos' ? '0.7.7' : '0.7.6'} · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
+      ${s ? `<p>App build 0.7.9 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
       <p class="muted small">${esc(s.introductions.text)}</p>` : ''}
       ${state.stats ? `<p class="muted small">Connection record: ${esc(state.stats.text)}</p>` : ''}
       <p class="small">Evani.Link uses Iroh (n0-computer), https://github.com/n0-computer/iroh, MIT OR Apache-2.0.</p>

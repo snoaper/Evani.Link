@@ -1276,6 +1276,8 @@ struct Brain {
     local: Held,
     /// Keys sent down to the other computer (in its terms).
     sent: Held,
+    /// Suppress repeats and the final S release after a Windows region shortcut.
+    selecting_region: bool,
     buttons: u8,
     pass_up: Vec<Key>,
     last_held: Instant,
@@ -1307,6 +1309,7 @@ async fn brain(
         merger: Merger::new(MOVE_PERIOD),
         local: Held::default(),
         sent: Held::default(),
+        selecting_region: false,
         buttons: 0,
         pass_up: Vec::new(),
         last_held: Instant::now(),
@@ -1947,6 +1950,43 @@ impl Brain {
                     // its own from right Alt (see `crate::altgr`).
                     return;
                 }
+                // The Windows sender knows which physical key was Win before
+                // swapping Ctrl and Command. Never infer that from the Mac's
+                // independent preference, or Ctrl+Shift+S can steal Save As.
+                if key == Key::S && self.cfg.os == Os::Windows && out.os == Os::Mac {
+                    if self.selecting_region {
+                        self.selecting_region = down;
+                        return;
+                    }
+                    if down
+                        && self.buttons == 0
+                        && self.local.has(Modifier::Meta)
+                        && !self.local.has(Modifier::Ctrl)
+                        && !self.local.altgr()
+                        && self.sent.has(Modifier::Shift)
+                        && self.sent.has(Modifier::Ctrl) != self.sent.has(Modifier::Meta)
+                        && !self.sent.has(Modifier::Alt)
+                        && self.sent.keys().iter().all(|k| k.modifier().is_some())
+                    {
+                        // Only the missing modifier and 4 need to be tapped.
+                        // Leave the two real modifiers down until their key-ups.
+                        self.selecting_region = true;
+                        let extra = if self.sent.has(Modifier::Ctrl) {
+                            Key::LEFT_META
+                        } else {
+                            Key::LEFT_CTRL
+                        };
+                        for (key, down) in [
+                            (extra, true),
+                            (Key::FOUR, true),
+                            (Key::FOUR, false),
+                            (extra, false),
+                        ] {
+                            out.send(Ctl::Key { key, down });
+                        }
+                        return;
+                    }
+                }
                 let k = remap_between(key, self.cfg.os, out.os, self.cfg.swap_ctrl_cmd);
                 if down {
                     self.sent.press(k);
@@ -2096,6 +2136,7 @@ impl Brain {
         }));
         let at = self.merger.restart();
         self.sent.clear();
+        self.selecting_region = false;
         self.buttons = 0;
         self.last_held = Instant::now();
         out.send(Ctl::Enter {
@@ -2156,6 +2197,7 @@ impl Brain {
             lock(&inner.drags).retain(|_, d| d.peer != out.peer);
         }
         self.sent.clear();
+        self.selecting_region = false;
         self.buttons = 0;
         self.pass_up.clear();
         self.drag_pending = None;
@@ -2997,6 +3039,8 @@ async fn controlled(
         applier: Applier::default(),
         pending: None,
         guard: Guard::new(Instant::now()),
+        source_os: hello.os,
+        print_screen_down: false,
         edge: Edge::new(Side::Left, cfg.edge),
         no_return_edge: false,
         view: None,
@@ -3097,6 +3141,9 @@ struct Controlled {
     /// placed once nothing else is waiting (see the loop in `serve_open`).
     pending: Option<MoveState>,
     guard: Guard,
+    source_os: Os,
+    /// Consume key repeat and the matching release for one OS shortcut.
+    print_screen_down: bool,
     /// The edge facing the controlling computer (pushing through it gives control back).
     edge: Edge,
     /// Over the internet, or in a full-screen view, the edge gives nothing
@@ -3331,6 +3378,7 @@ impl Controlled {
     }
 
     fn deactivate(&mut self) {
+        self.print_screen_down = false;
         self.cancel_drag();
         let r = self.guard.release_all();
         self.release(r);
@@ -3511,6 +3559,11 @@ impl Controlled {
                     if is_secure_attention(key, &held) {
                         return None;
                     }
+                    if key == Key::PRINT_SCREEN
+                        && (self.print_screen_down || self.mac_print_screen())
+                    {
+                        return None;
+                    }
                     if key == Key::ESCAPE && !self.drag_pressed {
                         // Esc while the drag here is still starting.
                         self.cancel_drag();
@@ -3520,6 +3573,8 @@ impl Controlled {
                     }
                     self.guard.key(key, true);
                     self.sink().key(key, true);
+                } else if key == Key::PRINT_SCREEN && self.print_screen_down {
+                    self.print_screen_down = false;
                 } else if self.guard.holds(key) {
                     self.guard.key(key, false);
                     self.sink().key(key, false);
@@ -3588,6 +3643,7 @@ impl Controlled {
             }
             Ctl::Held { keys, buttons, at } => {
                 let a = self.catch_up(at);
+                self.print_screen_down &= keys.contains(&Key::PRINT_SCREEN);
                 let r = self.guard.snapshot(&keys, buttons);
                 self.release(r);
                 if a.is_some() {
@@ -3599,6 +3655,30 @@ impl Controlled {
                 None
             }
         }
+    }
+
+    /// Print Screen has no macOS virtual key. Handle it on the Mac so
+    /// existing Windows senders that send the scan code work too. The OS
+    /// handles the region selector and the local clipboard.
+    fn mac_print_screen(&mut self) -> bool {
+        if self.source_os != Os::Windows || !self.guard.is_empty() {
+            return false;
+        }
+        let os = self.inner.cfg.read().unwrap_or_else(|p| p.into_inner()).os;
+        if os != Os::Mac {
+            return false;
+        }
+        self.print_screen_down = true;
+        let chord = [Key::LEFT_CTRL, Key::LEFT_META, Key::LEFT_SHIFT, Key::FOUR];
+        for k in chord {
+            self.guard.key(k, true);
+            self.sink().key(k, true);
+        }
+        for k in chord.into_iter().rev() {
+            self.guard.key(k, false);
+            self.sink().key(k, false);
+        }
+        true
     }
 
     fn held(&self) -> Held {
@@ -3743,6 +3823,9 @@ impl Controlled {
         self.flush_unsent();
         if !self.active {
             return None;
+        }
+        if self.guard.silent_for(now) >= crate::motion::SILENCE_RELEASE {
+            self.print_screen_down = false;
         }
         let r = self.guard.check_silence(now);
         if !r.is_empty() {

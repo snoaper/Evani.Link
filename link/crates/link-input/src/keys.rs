@@ -17,6 +17,9 @@ pub struct Key(pub u16);
 
 impl Key {
     pub const A: Key = Key(0x04);
+    pub const S: Key = Key(0x16);
+    pub const FOUR: Key = Key(0x21);
+    pub const PRINT_SCREEN: Key = Key(0x46);
     pub const C: Key = Key(0x06);
     pub const V: Key = Key(0x19);
     pub const X: Key = Key(0x1B);
@@ -463,6 +466,39 @@ pub fn from_windows(scan: u16, extended: bool) -> Option<Key> {
     WIN.iter().find(|(_, s)| *s == code).map(|(h, _)| Key(*h))
 }
 
+/// Some keyboard utilities send only a Windows virtual key, in particular
+/// VK_SNAPSHOT. Prefer the actual scan code for ordinary layout-dependent
+/// input. Never guess a text character or reinterpret an AltGr marker.
+#[cfg(any(windows, test))]
+pub(crate) fn windows_hook_key(scan: u16, extended: bool, vk: u32) -> Option<Key> {
+    if vk == 0x2C && scan & WIN_SIMULATED == 0 {
+        return Some(Key::PRINT_SCREEN);
+    }
+    if let Some(key) = from_windows(scan, extended) {
+        return Some(key);
+    }
+    // A few keyboards omit the extended flag for the Windows keys.
+    match (vk, scan) {
+        (0x5B, 0 | 0x5B) => return Some(Key::LEFT_META),
+        (0x5C, 0 | 0x5C) => return Some(Key::RIGHT_META),
+        _ if scan != 0 => return None,
+        _ => {}
+    }
+    match vk {
+        0x10 | 0xA0 => Some(Key::LEFT_SHIFT),
+        0xA1 => Some(Key::RIGHT_SHIFT),
+        0x11 if extended => Some(Key::RIGHT_CTRL),
+        0x11 | 0xA2 => Some(Key::LEFT_CTRL),
+        0xA3 => Some(Key::RIGHT_CTRL),
+        0x53 => Some(Key::S),
+        0x34 => Some(Key::FOUR),
+        0x43 => Some(Key::C),
+        0x56 => Some(Key::V),
+        0x58 => Some(Key::X),
+        _ => None,
+    }
+}
+
 /// The macOS virtual key code of a key.
 pub fn to_mac(k: Key) -> Option<u16> {
     MAC.iter().find(|(h, _)| *h == k.0).map(|(_, m)| *m)
@@ -476,6 +512,22 @@ pub fn from_mac(code: u16) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_screen_button_handles_scans_and_keyboard_utility_events() {
+        assert_eq!(from_windows(0x37, true), Some(Key::PRINT_SCREEN));
+        assert_eq!(windows_hook_key(0, false, 0x2C), Some(Key::PRINT_SCREEN));
+        assert_eq!(windows_hook_key(0x37, false, 0x2C), Some(Key::PRINT_SCREEN));
+        assert_eq!(windows_hook_key(0x37, false, 0x6A), Some(Key(0x55))); // keypad *
+        assert_eq!(windows_hook_key(0, false, 0x5B), Some(Key::LEFT_META));
+        assert_eq!(windows_hook_key(0, false, 0x5C), Some(Key::RIGHT_META));
+        assert_eq!(windows_hook_key(0, false, 0x10), Some(Key::LEFT_SHIFT));
+        assert_eq!(windows_hook_key(0, false, 0x53), Some(Key::S));
+        assert_eq!(windows_hook_key(0x21D, false, 0x11), Some(Key::ALTGR_CTRL));
+        assert_eq!(windows_hook_key(0, false, 0xE7), None);
+        assert_eq!(to_mac(Key::FOUR), Some(0x15));
+        assert_eq!(to_mac(Key::S), Some(1));
+    }
 
     #[test]
     fn tables_are_one_to_one() {

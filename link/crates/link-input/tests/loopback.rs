@@ -2925,3 +2925,202 @@ async fn a_copy_that_cant_be_carried_says_why() {
     })
     .await;
 }
+
+// Region selection is a local OS shortcut, separate from clipboard transfer,
+// screen viewing and Codex. Both participants have synthetic keyboards.
+async fn keyboard_pair(from: link_input::Os, to: link_input::Os, swap: bool) -> Pair {
+    let p = pair().await;
+    for (side, os) in [(&p.b, to), (&p.a, from)] {
+        let mut cfg = side.svc.config();
+        cfg.os = os;
+        cfg.swap_ctrl_cmd = swap;
+        side.svc.set_config(cfg);
+    }
+    turn_on(&p);
+    until("ready for shortcuts", 5000, || {
+        peer_state(&p.a.svc) == Some(PeerState::Ready)
+    })
+    .await;
+    cross(&p).await;
+    p.b.sink.take();
+    p
+}
+
+async fn chord_events(p: &Pair, keys: &[Key], repeats: usize) -> Vec<(Key, bool)> {
+    for &k in keys {
+        p.a.source.key(k, true);
+    }
+    for _ in 0..repeats {
+        p.a.source.key(*keys.last().unwrap(), true);
+    }
+    for &k in keys.iter().rev() {
+        p.a.source.key(k, false);
+    }
+    // A following ordinary character is a barrier on the ordered stream.
+    p.a.source.key(Key::A, true);
+    p.a.source.key(Key::A, false);
+    until("all shortcut events arrived", 3000, || {
+        p.b.sink.events().contains(&Injected::Key(Key::A, false))
+    })
+    .await;
+    assert!(p.b.sink.held_keys().is_empty());
+    let mut keys: Vec<_> =
+        p.b.sink
+            .take()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                Injected::Key(k, down) => Some((k, down)),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(keys.pop(), Some((Key::A, false)));
+    assert_eq!(keys.pop(), Some((Key::A, true)));
+    keys
+}
+
+fn down_and_up(keys: &[Key]) -> Vec<(Key, bool)> {
+    keys.iter()
+        .map(|k| (*k, true))
+        .chain(keys.iter().rev().map(|k| (*k, false)))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn region_selector_from_windows_is_local_to_the_mac_and_fires_once() {
+    use link_input::Os;
+    let p = keyboard_pair(Os::Windows, Os::Mac, true).await;
+    assert_eq!(
+        chord_events(&p, &[Key::PRINT_SCREEN], 3).await,
+        down_and_up(&[Key::LEFT_CTRL, Key::LEFT_META, Key::LEFT_SHIFT, Key::FOUR])
+    );
+    assert_eq!(
+        chord_events(&p, &[Key::LEFT_META, Key::LEFT_SHIFT, Key::S], 4).await,
+        down_and_up(&[Key::LEFT_CTRL, Key::LEFT_SHIFT, Key::LEFT_META, Key::FOUR])
+    );
+    assert_eq!(
+        chord_events(&p, &[Key::RIGHT_SHIFT, Key::RIGHT_META, Key::S], 0).await,
+        down_and_up(&[Key::RIGHT_SHIFT, Key::RIGHT_CTRL, Key::LEFT_META, Key::FOUR])
+    );
+    for key in [Key::C, Key::V, Key::X] {
+        assert_eq!(
+            chord_events(&p, &[Key::LEFT_CTRL, key], 0).await,
+            down_and_up(&[Key::LEFT_META, key])
+        );
+    }
+    // Save As, escape, keyboard-only region capture and extra modifiers still work.
+    for key in [Key::S, Key::FOUR] {
+        assert_eq!(
+            chord_events(&p, &[Key::LEFT_CTRL, Key::LEFT_SHIFT, key], 0).await,
+            down_and_up(&[Key::LEFT_META, Key::LEFT_SHIFT, key])
+        );
+    }
+    assert_eq!(
+        chord_events(&p, &[Key::ESCAPE], 0).await,
+        down_and_up(&[Key::ESCAPE])
+    );
+    assert_eq!(
+        chord_events(
+            &p,
+            &[Key::LEFT_META, Key::LEFT_SHIFT, Key::LEFT_ALT, Key::S],
+            0
+        )
+        .await,
+        down_and_up(&[Key::LEFT_CTRL, Key::LEFT_SHIFT, Key::LEFT_ALT, Key::S])
+    );
+    assert!(!p.a.svc.config().clipboard && !p.b.svc.config().clipboard);
+    assert!(p.a.clip.content().is_none() && p.b.clip.content().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn region_selector_respects_key_swap_and_same_os_shortcuts() {
+    use link_input::Os;
+    let p = keyboard_pair(Os::Windows, Os::Mac, false).await;
+    let win_s = [Key::LEFT_META, Key::LEFT_SHIFT, Key::S];
+    let ctrl_s = [Key::LEFT_CTRL, Key::LEFT_SHIFT, Key::S];
+    assert_eq!(
+        chord_events(&p, &win_s, 1).await,
+        down_and_up(&[Key::LEFT_META, Key::LEFT_SHIFT, Key::LEFT_CTRL, Key::FOUR])
+    );
+    assert_eq!(chord_events(&p, &ctrl_s, 0).await, down_and_up(&ctrl_s));
+    for os in [Os::Mac, Os::Windows] {
+        let p = keyboard_pair(os, os, true).await;
+        assert_eq!(chord_events(&p, &ctrl_s, 0).await, down_and_up(&ctrl_s));
+        assert_eq!(chord_events(&p, &win_s, 0).await, down_and_up(&win_s));
+        assert_eq!(
+            chord_events(&p, &[Key::PRINT_SCREEN], 0).await,
+            down_and_up(&[Key::PRINT_SCREEN])
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn region_selector_uses_the_senders_ctrl_setting_and_leaves_save_as_alone() {
+    use link_input::Os;
+    for swap in [true, false] {
+        let p = keyboard_pair(Os::Windows, Os::Mac, swap).await;
+        let mut cfg = p.b.svc.config();
+        cfg.swap_ctrl_cmd = !swap;
+        p.b.svc.set_config(cfg);
+        let win = if swap { Key::LEFT_CTRL } else { Key::LEFT_META };
+        let ctrl = if swap { Key::LEFT_META } else { Key::LEFT_CTRL };
+        assert_eq!(
+            chord_events(&p, &[Key::LEFT_CTRL, Key::LEFT_SHIFT, Key::S], 1).await,
+            vec![
+                (ctrl, true),
+                (Key::LEFT_SHIFT, true),
+                (Key::S, true),
+                (Key::S, true),
+                (Key::S, false),
+                (Key::LEFT_SHIFT, false),
+                (ctrl, false)
+            ]
+        );
+        assert_eq!(
+            chord_events(&p, &[Key::LEFT_META, Key::LEFT_SHIFT, Key::S], 1).await,
+            down_and_up(&[win, Key::LEFT_SHIFT, ctrl, Key::FOUR])
+        );
+        // A release can arrive after all modifiers and a late auto-repeat.
+        for key in [Key::LEFT_META, Key::LEFT_SHIFT, Key::S] {
+            p.a.source.key(key, true);
+        }
+        p.a.source.key(Key::LEFT_META, false);
+        p.a.source.key(Key::LEFT_SHIFT, false);
+        p.a.source.key(Key::S, true);
+        p.a.source.key(Key::S, false);
+        let events = chord_events(&p, &[Key::S], 0).await;
+        assert_eq!(
+            events.iter().filter(|e| **e == (Key::FOUR, true)).count(),
+            1
+        );
+        assert_eq!(events.iter().filter(|e| **e == (Key::S, true)).count(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn region_selector_cannot_open_on_a_locked_mac() {
+    use link_input::Os;
+    for keys in [
+        &[Key::PRINT_SCREEN][..],
+        &[Key::LEFT_META, Key::LEFT_SHIFT, Key::S],
+    ] {
+        let p = keyboard_pair(Os::Windows, Os::Mac, true).await;
+        p.b.sink.set_blocked(Some(link_input::Blocked::Locked));
+        for &k in keys {
+            p.a.source.key(k, true);
+        }
+        for &k in keys.iter().rev() {
+            p.a.source.key(k, false);
+        }
+        until("locked Mac returned control", 3000, || {
+            !p.a.source.grabbed()
+        })
+        .await;
+        assert!(
+            !p.b.sink
+                .events()
+                .iter()
+                .any(|e| matches!(e, Injected::Key(_, true)))
+        );
+        assert!(p.b.sink.held_keys().is_empty());
+    }
+}

@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.7     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.9     •     Apple silicon     •     macOS 14+
 
 Updating an existing Mac installation
 
@@ -23,11 +23,14 @@ Updating an existing Mac installation
    Home or in More → Settings if you want a single read at next startup.
    Link adds both connection keys to one new Keychain item and leaves
    the originals in place. Apple controls the password prompts.
+6. In More → Settings → Connections, check for Same network only on
+   both computers. Direct connections can also cross the internet when
+   internet linking is enabled. Keep unused sharing switches off.
 
 New installation or a second Mac
 
-1. Move Evani.Link.app to Applications and open it there. Use build 0.7.6 or newer
-   on both computers for the new controls. A plugin is optional.
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.9
+   on both computers for the security and shortcut fixes. A plugin is optional.
 2. Connect to the same local network. Choose Add computer on both.
    Start on one computer and join from the other. Check the names and
    fingerprints on both computers before confirming. Skip this if paired.
@@ -45,6 +48,10 @@ Keyboard and mouse
    Ctrl+Alt+Esc on Windows returns the pointer by default.
 3. Turn on Clipboard separately if wanted. Use Copy here on the other
    computer and paste. Screen sharing and Codex access are separate.
+4. With a Windows keyboard controlling the Mac, press Print Screen or
+   Win+Shift+S and drag to copy an area to the Mac clipboard. Esc cancels.
+   A dedicated button can send either shortcut. Leave clipboard sharing
+   off if you want to keep the selection on the Mac.
 
 Microphone and camera
 

@@ -26,6 +26,16 @@ tracing.workspace = true
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 cpal.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# Read shared render packets, including silence and discontinuity flags.
+windows = { workspace = true, features = [
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
+
 [build-dependencies]
 cc.workspace = true
 

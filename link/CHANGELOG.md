@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Windows playback capture and sound status, build 0.7.11 — 18 December 2026
+
+- Windows captures the active playback device’s own shared WASAPI mix. Startup is reported after Windows starts the client. A buffer discontinuity marks a gap and valid samples in the packet are still sent. Silent packets need no audio pointer. A changed or unavailable device triggers bounded retries.
+- The sending computer distinguishes an available grant, opening the output, a quiet connection, audible blocks sent and a capture error. No audio level or sample is included in the status.
+- A 0.7.10 receiver can stay installed. Update the Windows sender for the capture fix. The microphone, pairing and system default outputs are unchanged.
+
 ## Shared viewers, computer sound and Home, Mac and Windows build 0.7.10 — 18 December 2026
 
 - Link and other local viewers such as Evani Live share one picture stream per remote computer. Late joiners start with a key picture. A slow or closing viewer no longer replaces an active one. Update the receiving computer to stop the reconnect loop.

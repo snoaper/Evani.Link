@@ -40,6 +40,16 @@ pub enum ScreenQuality {
     LowDelay,
 }
 
+/// Local sender feedback. Absence of an entry means no active sound request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundStatus {
+    Opening,
+    Quiet,
+    Sending,
+    Unavailable,
+}
+
 /// `GET /v1/screen/share` and `PUT /v1/screen/share` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareState {
@@ -51,6 +61,9 @@ pub struct ShareState {
     /// Independent speaker destination for this session, off at startup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound_to: Option<ScreenPeer>,
+    /// Keyed by the paired computer's local device ID. No samples or levels.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sound_status: std::collections::BTreeMap<String, SoundStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen_to: Option<ScreenPeer>,
     /// The computers watching this screen now.
@@ -85,6 +98,7 @@ impl ShareState {
             sharing,
             sound: false,
             sound_to: None,
+            sound_status: Default::default(),
             screen_to: None,
             watchers,
             text,

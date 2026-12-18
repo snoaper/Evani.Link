@@ -451,6 +451,7 @@ impl Product {
         let lent = !own && self.screen.sharing();
         let mut s = api::ShareState::new(own || lent, watchers);
         s.sound = own && self.screen_sound.enabled();
+        s.sound_status = self.screen_sound.status();
         s.screen_to = target.map(|key| screen_peer(self, &key));
         if let Some(peer) = &s.screen_to
             && s.watchers.is_empty()

@@ -5,6 +5,8 @@ use link_screen::sound::FRAMES;
 use link_screen::sound::PCM_BYTES;
 #[cfg(any(windows, feature = "isolated-desktop-test", test))]
 use link_screen::sound::RATE;
+#[cfg(any(target_os = "macos", feature = "isolated-desktop-test"))]
+use std::time::Duration;
 use std::{
     io,
     sync::{
@@ -12,7 +14,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::mpsc;
 
@@ -200,65 +202,12 @@ impl Stereo {
     }
 }
 
+#[cfg(any(windows, test))]
+mod packets;
 #[cfg(windows)]
-fn run(tx: &mpsc::Sender<Event>, stop: &AtomicBool) {
-    use cpal::{
-        SampleFormat as F,
-        traits::{DeviceTrait, HostTrait, StreamTrait},
-    };
-    let host = cpal::default_host();
-    let Some(speakers) = host.default_output_device() else {
-        return;
-    };
-    let Ok(config) = speakers.default_output_config() else {
-        return;
-    };
-    let rate = config.sample_rate();
-    let channels = config.channels() as usize;
-    if !(8000..=384000).contains(&rate) || !(1..=64).contains(&channels) {
-        return;
-    }
-    let mut mix = Stereo::new(tx.clone(), channels, rate);
-    let failed = Arc::new(AtomicBool::new(false));
-    let flag = failed.clone();
-    // cpal sets AUDCLNT_STREAMFLAGS_LOOPBACK for a render endpoint. Never
-    // fall back to the default input, including when a device disappears.
-    macro_rules! capture {
-        ($ty:ty) => {
-            speakers.build_input_stream::<$ty, _, _>(
-                config.config(),
-                move |data, _| mix.push(data, <f32 as cpal::FromSample<$ty>>::from_sample_),
-                move |_| flag.store(true, Ordering::Release),
-                None,
-            )
-        };
-    }
-    let stream = match config.sample_format() {
-        F::F32 => capture!(f32),
-        F::F64 => capture!(f64),
-        F::I16 => capture!(i16),
-        F::I32 => capture!(i32),
-        F::U16 => capture!(u16),
-        _ => return,
-    };
-    let Ok(stream) = stream else {
-        return;
-    };
-    if stream.play().is_err() {
-        return;
-    }
-    let _ = tx.try_send(Event::Ready);
-    let id = speakers.id().ok();
-    let mut ticks = 0u64;
-    while !failed.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) && !tx.is_closed() {
-        thread::sleep(Duration::from_millis(10));
-        ticks += 1;
-        if ticks.is_multiple_of(50) && host.default_output_device().and_then(|d| d.id().ok()) != id
-        {
-            break;
-        }
-    }
-}
+mod wasapi;
+#[cfg(windows)]
+use wasapi::run;
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn run(_: &mpsc::Sender<Event>, _: &AtomicBool) {}

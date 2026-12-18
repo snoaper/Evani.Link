@@ -601,3 +601,21 @@ test('The speaker cog remembers one receiver output without opening audio or cha
   assert.equal(f.ctx.speakerOutput(id),'')
   assert.equal(f.model.micSetup.preferences.receive,null)
 })
+
+test('Computer sound reports a grant, a quiet connection, real audio and a capture failure separately',async()=>{
+  const f=fixture('windows','macos')
+  const share=f.ctx.screens.share
+  share.sound_to=f.peer
+  const forPeer=phase=>{ share.sound_status={[f.peer.id]:phase};return f.view() }
+  assert.match(f.view(),/Ready for Mac · Turn on Computer sound there/)
+  assert.doesNotMatch(f.view(),/Sending audio/)
+  assert.match(forPeer('opening'),/Opening this computer/)
+  assert.match(forPeer('quiet'),/Mac connected · Waiting for sound/)
+  assert.match(forPeer('sending'),/Sending audio to Mac/)
+  assert.match(forPeer('unavailable'),/Audio capture failed/)
+  share.sound_status={other:'sending'}
+  assert.doesNotMatch(f.view(),/Sending audio/)
+  f.peer.link='offline'
+  assert.match(f.view(),/Waiting for Mac to reconnect/)
+  assert.deepEqual(f.calls(),[])
+})

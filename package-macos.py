@@ -16,7 +16,7 @@ LINK = ROOT / "link"
 MAC = LINK / "installer/macos"
 PROGRAMS = ("evani-link", "evani-link-agent", "evani-link-tray",
             "evani-link-codex", "evani-link-jobhost")
-MAC_BUILD = "0.7.10"
+MAC_BUILD = "0.7.11"
 
 
 def install_plugin(resources):

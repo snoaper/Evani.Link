@@ -166,7 +166,17 @@ where
                 }
             }
         },
-        move |_| failed.store(true, Ordering::Release),
+        move |error| {
+            // Recoverable audio callbacks leave the playback stream alive.
+            if !matches!(
+                error.kind(),
+                cpal::ErrorKind::Xrun
+                    | cpal::ErrorKind::RealtimeDenied
+                    | cpal::ErrorKind::DeviceChanged
+            ) {
+                failed.store(true, Ordering::Release);
+            }
+        },
         None,
     )
 }

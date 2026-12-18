@@ -11,6 +11,21 @@ function screenTarget(share, id) {
   return !!share?.sharing && (!share.screen_to || share.screen_to.id === id)
 }
 
+function outgoingSoundNote(share, id, name, attached, separate, offline) {
+  if (!separate && !attached) return share?.sound_to
+    ? 'Available to ' + share.sound_to.name
+    : 'Send apps and games without a picture'
+  if (offline) return 'Waiting for ' + name + ' to reconnect'
+  switch (share?.sound_status?.[id]) {
+    case 'opening': return 'Opening this computer’s audio output…'
+    case 'quiet': return name + ' connected · Waiting for sound'
+    case 'sending': return 'Sending audio to ' + name
+    case 'unavailable': return 'Audio capture failed · Check this computer’s output'
+  }
+  if (separate) return 'Ready for ' + name + ' · Turn on Computer sound there'
+  return share.screen_to ? 'Included when ' + name + ' watches' : 'Included for authorised screen viewers'
+}
+
 function quickRows(peer, name) {
   const receive = home.direction === 'receive'
   const id = peer.id
@@ -32,9 +47,7 @@ function quickRows(peer, name) {
     target && !share.screen_to ? 'Shared with authorised paired computers' :
     (include ? 'Includes computer sound' : 'Picture only') + ' · ' + name
   const soundNote = receive ? audioText(id) || 'Use this computer as a speaker' :
-    sending ? 'Sending to ' + name + ' even without a picture' :
-    attached ? share.screen_to ? 'Included with the screen' : 'Included for all authorised screen viewers' :
-    share?.sound_to ? 'Sending to ' + share.sound_to.name : 'Send apps and games without a picture'
+    outgoingSoundNote(share, id, name, attached, sending, offline)
   const pictureToggle = homeSwitch(receive ? 'view-screen' : 'share-screen', on,
     receive ? 'View the screen from ' + name : 'Share this screen with ' + name,
     !on && (offline || (!receive && (!share || other))))
@@ -93,7 +106,8 @@ function quickSettings(kind) {
         ${needsAudioRetry(id) ? homeAction('retry-sound','Retry sound') : ''}
         ${current?.viewing && !current.standalone ? homeAction('speaker-only','Keep playing without the screen') : ''}`
     } else {
-      body = `<p>Send the normal speaker output to ${name}, including alerts. You can turn the screen off. The receiving computer can mute its speakers independently.</p>
+      body = `<p>Play something through this computer’s default output. On ${name}, open <b>Use from → Computer sound</b> and choose speakers with the cog.</p>
+        <p>Screen sharing is optional. Apps, games and alerts are included. The microphone stays separate.</p>
         ${screens.share?.sound_to ? homeAction('stop-speaker','Stop separate sound to ' + screens.share.sound_to.name) : homeAction('send-speaker','Send without a picture',peer.link !== 'ready')}`
     }
   } else if (kind === 'camera') {

@@ -14,6 +14,16 @@ The Windows and Mac editions share a wire protocol and use version 0.7.0. The op
 
 From `link`, run `cargo audit` with a current RustSec database and review warnings as well as vulnerabilities. Inspect platform-specific dependencies with `cargo tree --locked --target <triple> -e normal -i <crate>`. For updated dependencies, follow [the notices guide](link/docs/NOTICES.md), regenerate notices for both shipping targets and run `node scripts/make-notices.mjs --check --target <triple>` for each one. The targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`.
 
+# Windows system sound check
+
+On Windows, while an app is playing through the default playback device, run the following in `link` to test the actual playback capture before replacing the running application.
+
+```powershell
+cargo run --locked --release -p link-audio --example check-speakers -- --levels-only
+```
+
+This opt-in check runs for eight seconds. It prints only counts and peak magnitude. It does not open a microphone, keep samples, start a personal agent, modify defaults or send anything over the link. A silent output fails the signal check. The normal build uses generated audio only.
+
 # Building the Windows preview
 
 Use the Windows x64 MSVC Rust toolchain, Visual Studio C++ build tools with a recent Windows 11 SDK and C++/WinRT headers, and WebView2. Node.js enables the UI tests. From the source root, run the following in PowerShell.

@@ -318,9 +318,18 @@ mod audio {
         assert!(a.c.screen_sources().await.unwrap().sources.is_empty());
         state(&mut speaker, "started").await;
         blocks(&mut speaker, 12).await;
+        assert_eq!(
+            b.c.screen_share()
+                .await
+                .unwrap()
+                .sound_status
+                .get(listener.as_str()),
+            Some(&link_api::SoundStatus::Sending)
+        );
         b.c.set_screen_speaker(None).await.unwrap();
         state(&mut speaker, "paused").await;
         quiet(&mut speaker).await;
+        assert!(b.c.screen_share().await.unwrap().sound_status.is_empty());
         // A legacy picture-only share never grants new desktop sound.
         assert!(!b.c.set_screen_share(true).await.unwrap().sound);
         let mut view =
@@ -432,10 +441,20 @@ mod audio {
         assert_eq!(s.screen_to.unwrap().id, first_id);
         state(&mut c_sound, "started").await;
         blocks(&mut c_sound, 5).await;
+        let reports = b.c.screen_share().await.unwrap().sound_status;
+        assert_eq!(reports.len(), 2);
+        assert!(
+            reports
+                .values()
+                .all(|s| *s == link_api::SoundStatus::Sending)
+        );
         assert!(c.c.screen_stream(&owner, &q).await.is_err());
         b.c.set_peripherals(&second_id, false).await.unwrap();
         state(&mut c_sound, "paused").await;
-        assert!(b.c.screen_share().await.unwrap().sound_to.is_none());
+        let current = b.c.screen_share().await.unwrap();
+        assert!(current.sound_to.is_none());
+        assert_eq!(current.sound_status.len(), 1);
+        assert!(current.sound_status.contains_key(first_id.as_str()));
         pictures(&mut v, 4, false).await;
         // Toggling another computer's independent speaker must not restart this mix.
         blocks(&mut a_sound, 24).await;

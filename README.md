@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.10 for Mac and Windows** lets Link and Evani Live watch the same PC at once. Update the viewing computer for this fix and both computers for computer sound. The agent and Codex plugin keep protocol version 0.7.0. Published releases may lag this source branch.
+Build **0.7.11** fixes the Windows playback capture path and shows whether sound is actually being sent. Update the Windows sender first. A Mac running 0.7.10 can already receive this audio. Link and Evani Live can watch the same PC at once on receivers running 0.7.10 or later. The agent and Codex plugin keep protocol version 0.7.0. Published releases may lag this source branch.
 
 Home puts each sharing switch next to a settings cog. Pair two Windows PCs, two Macs, or a Mac and a PC. Either computer can send and receive.
 
@@ -21,6 +21,7 @@ This preview uses the existing preview entitlements. Windows builds are unsigned
 
 - **Picture and sound.** On the sending computer, choose the receiver on Home and turn on **Share from → Screen**. The screen cog lets you choose picture quality and whether to include computer sound. On the receiver, turn on **Use from → Screen**. Link and Evani Live can share the same feed. Mute Link to silence local playback. Use the desktop audio control in Live to mute the stream independently.
 - **Sound alone.** With Screen off, turn on **Share from → Computer sound** on the sender and **Use from → Computer sound** on the receiver. To continue after closing a picture, use the sound cog on each end to send and play without a picture. Turn off Computer sound when finished. The speaker feed carries apps, games and alerts from the sending computer’s output. It does not include the separate microphone feed or sound made by the TV itself.
+- **Test Windows sound.** Play an app through the default Windows output. Keep that device selected. Link reads its playback mix and does not add a Windows speaker. On the Windows sender, **Ready for** means the other computer can connect. **Connected · Waiting for sound** means the receiver is listening but Link has no audible samples yet. **Sending audio** appears after Link sends samples with a signal. If the receiver still shows a previous failure, use its sound cog and **Retry sound**. Check the Windows app’s output assignment in Volume mixer if the link is quiet.
 - On a Mac, allow system audio capture in macOS when asked. On the receiver, use the **Computer sound** cog to choose **Play through**. Pick built-in speakers or headphones just for Link, or keep the system default. Link remembers this choice for each computer. On Windows, keep a working playback device selected even if the display has no speakers. If Link pauses a return feed to prevent echo, use one direction at a time.
 - Home remembers your preferences. New screen and speaker grants end when the sending agent quits. Existing combined **Allow peripherals** grants stay separate. Check **Screens** for current watchers. Under **Share from**, **Share resources** lets paired computers run approved jobs here. Its cog opens Settings. Switching jobs off and on keeps your approval rules and limits.
 

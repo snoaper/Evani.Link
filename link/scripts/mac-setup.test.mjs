@@ -38,7 +38,7 @@ function setup(overrides = {}, os = 'macos', previous = '') {
     } } },
     // This webview has no browser confirm dialog. Setup must still work.
   })
-  for (const file of ['mac-startup.js','home.js','input.js']) vm.runInContext(source(file),ui)
+  for (const file of ['mac-startup.js','home.js','home-quick.js','screen-audio.js','screens.js','input.js']) vm.runInContext(source(file),ui)
   vm.runInContext('home.loaded = true; globalThis.setup = macSetup;', ui)
   ui.renderMacStartup = () => {}
   ui.renderInput = () => {}

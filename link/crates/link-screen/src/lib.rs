@@ -31,6 +31,7 @@ pub mod make;
 pub mod proto;
 pub mod quality;
 pub mod share;
+pub mod sound;
 pub mod watch;
 pub mod wifi;
 

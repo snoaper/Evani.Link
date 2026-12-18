@@ -1379,7 +1379,7 @@ impl Core for ProductCore {
     }
 
     async fn set_screen_share(&self, req: api::ShareRequest) -> ApiResult<api::ShareState> {
-        Ok(self.0.api_set_screen_share(req.sharing, req.quality))
+        self.0.api_set_screen_share(req)
     }
 
     async fn camera(&self) -> ApiResult<api::CameraState> {
@@ -1503,6 +1503,17 @@ impl Core for ProductCore {
 
     async fn screen_sources(&self) -> ApiResult<api::ScreenSources> {
         Ok(self.0.api_screen_sources().await)
+    }
+
+    async fn set_screen_speaker(&self, req: api::SpeakerRequest) -> ApiResult<api::ShareState> {
+        self.0.api_set_screen_speaker(req)
+    }
+    async fn screen_sound(
+        &self,
+        id: &api::DeviceId,
+        standalone: bool,
+    ) -> ApiResult<tokio::sync::mpsc::Receiver<bytes::Bytes>> {
+        self.0.api_screen_sound(id, standalone)
     }
 
     async fn screen_stream(

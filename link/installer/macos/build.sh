@@ -10,14 +10,18 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/link/target}"
 cd "$root/link"
 if command -v node >/dev/null 2>&1; then
-    node --test scripts/home.test.mjs scripts/mac-setup.test.mjs
+    node --test scripts/home.test.mjs scripts/mac-setup.test.mjs scripts/screens.test.mjs
 fi
 # Run the AVFoundation delegate with generated pixels only.
 testdir="$(mktemp -d)"
-trap 'rm -f "$testdir/check-camera"; rmdir "$testdir"' EXIT
+trap 'rm -f "$testdir/check-camera" "$testdir/check-sound"; rmdir "$testdir"' EXIT
 xcrun clang -fobjc-arc -fblocks -framework AVFoundation -framework CoreVideo \
     -framework CoreMedia -framework Foundation scripts/test-mac-camera.m -o "$testdir/check-camera"
 "$testdir/check-camera"
+# Validate the audio buffer without opening a capture device.
+xcrun clang -fobjc-arc -fblocks -framework Foundation -framework ScreenCaptureKit \
+    -framework CoreMedia -framework CoreAudio scripts/test-mac-sound.m -o "$testdir/check-sound"
+"$testdir/check-sound"
 args=(--locked --release --target aarch64-apple-darwin --features link-agent/preview
       -p link-cli -p link-codex -p link-tray -p link-agent -p link-jobs)
 cargo build "${args[@]}"

@@ -286,7 +286,7 @@ async function followEvents() {
 // ---------------------------------------------------------------- navigation
 
 function show(screen) {
-  if (state.screen === 'screens' && screen !== 'screens' && typeof leaveScreens === 'function') leaveScreens()
+  if (['home','screens'].includes(state.screen) && !['home','screens'].includes(screen) && typeof leaveScreens === 'function') leaveScreens()
   if (!document.getElementById('screen-' + screen)) return
   state.screen = screen
   $('#more').open = false
@@ -1082,7 +1082,7 @@ function renderAbout() {
   el.innerHTML = `
     <h1>About Evani.Link</h1>
     <div class="card">
-      ${s ? `<p>App build 0.7.9 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
+      ${s ? `<p>App build 0.7.10 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
       <p class="muted small">${esc(s.introductions.text)}</p>` : ''}
       ${state.stats ? `<p class="muted small">Connection record: ${esc(state.stats.text)}</p>` : ''}
       <p class="small">Evani.Link uses Iroh (n0-computer), https://github.com/n0-computer/iroh, MIT OR Apache-2.0.</p>

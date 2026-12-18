@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 
 const ui = file => readFileSync(new URL('../crates/link-tray/ui/' + file, import.meta.url), 'utf8')
-const home = ui('home.js')
+const home = [ui('home.js'),ui('home-quick.js'),ui('screen-audio.js')].join('\n')
 const app = ui('app.js')
 const esc = app.slice(app.indexOf('function esc('),app.indexOf('function gb('))
 
@@ -24,7 +24,7 @@ function fixture(local='macos', remote='windows') {
   const node = {contains:()=>false,querySelectorAll:()=>[]}
   const received = {}
   const ctx=vm.createContext({
-    state, dismissed:new Set(), kvm:{input,clip:{peers:[]}},window:{addEventListener(){}},
+    state, screens:{share:{sharing:false,sound:false}},viewer:{id:null},QUALITIES:[['best','Best quality'],['balanced','Balanced']],loadShare(){}, dismissed:new Set(), kvm:{input,clip:{peers:[]}},window:{addEventListener(){}},
     document:{activeElement:null},$:()=>node,show:screen=>{state.screen=screen},toast(){},
     async api(method,path,body) {
       if(method!=='GET')calls.push([path,body])
@@ -69,7 +69,8 @@ for (const local of ['windows','macos']) for (const remote of ['windows','macos'
     const html=f.view()
     assert.match(html,local==='macos'?/Share from this Mac/:/Share from this PC/)
     assert.match(html,remote==='macos'?/Use from Mac/:/Use from Windows PC/)
-    assert.equal(html.match(/role="switch"/g).length,4)
+    assert.equal(html.match(/role="switch"/g).length,7)
+    assert.equal(html.match(/class="home-gear"/g).length,7)
     assert.equal(html.match(/aria-checked="true"/g).length,2)
     assert.match(html,/Connected/)
     await f.click('receive')
@@ -514,4 +515,89 @@ test('Settings exposes the active network policy before advanced connection choi
   assert.match(panel.innerHTML,/id="s-direct" checked/)
   assert.match(panel.innerHTML,/id="o-ask" checked/)
   assert.doesNotMatch(panel.innerHTML,/<details open/)
+})
+
+test('Home settings save without sharing, then toggles reuse the saved choices',async()=>{
+  const f=fixture()
+  f.view()
+  const store=new Map()
+  f.ctx.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}
+  await f.click('prefs-mic')
+  f.model.micDraft.input='usb'
+  await f.click('save-mic')
+  assert.deepEqual(f.per.peers[0].media,{mic:false,camera:false})
+  assert.equal(f.model.micSetup.preferences.input,'usb')
+  await f.click(null,'mic')
+  assert.equal(f.per.peers[0].media.mic,true)
+  await f.click(null,'mic',true)
+  await f.click(null,'mic')
+  assert.equal(f.calls().filter(([path])=>path==='/v1/mic/setup').length,1)
+  const changes=[]
+  const limits={ask_each_job:true,max_jobs:2}
+  f.state.status.open={open:false,conditions:limits}
+  f.ctx.api=async(_,path,body)=>{
+    changes.push([path,JSON.parse(JSON.stringify(body))])
+    if(path==='/v1/open')return {...body,conditions:limits}
+    return {...body,screen_to:body.to?f.peer:null}
+  }
+  f.ctx.onScreenEvent=e=>{f.ctx.screens.share=e.share}
+  await f.click('prefs-screen')
+  await f.ctx.quickDefault({id:'home-screen-default',checked:false})
+  assert.deepEqual(changes,[])
+  await f.click(null,'share-screen')
+  await f.click(null,'share-screen',true)
+  await f.click(null,'share-screen')
+  await f.click(null,'resources')
+  await f.click(null,'resources',true)
+  const start=['/v1/screen/share',{sharing:true,to:f.peer.id,sound:false}]
+  assert.deepEqual(changes,[start,['/v1/screen/share',{sharing:false}],start,
+    ['/v1/open',{open:true}],['/v1/open',{open:false}]])
+  assert.equal(f.state.status.open.conditions,limits)
+  await f.click('prefs-resources')
+  assert.equal(f.state.screen,'settings')
+})
+
+test('Idle native audio status respects saved mute, and a speaker session cannot overwrite it',async()=>{
+  const f=fixture()
+  f.view()
+  const store=new Map()
+  f.ctx.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}
+  const id=f.peer.id
+  f.ctx.TAURI.core.invoke=async(_,opts)=>({id,muted:opts.action==='mute',viewing:false,standalone:opts.action==='listen'})
+  await f.ctx.controlScreenAudio(id,'mute')
+  await f.ctx.controlScreenAudio(id,'status')
+  assert.equal(f.ctx.monitorMuted(id),true)
+  await f.ctx.controlScreenAudio(id,'listen')
+  assert.equal(f.ctx.monitorMuted(id),false)
+  await f.ctx.controlScreenAudio(id,'stop')
+  assert.equal(f.ctx.monitorMuted(id),true)
+  assert.equal(f.ctx.monitorMuted('another'),false)
+  await f.ctx.controlScreenAudio(id,'unmute')
+  assert.equal(f.ctx.monitorMuted(id),false)
+})
+
+test('The speaker cog remembers one receiver output without opening audio or changing other defaults', async()=>{
+  const f=fixture()
+  const store=new Map()
+  f.ctx.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}
+  f.view()
+  await f.click('receive')
+  await f.click('prefs-sound')
+  assert.match(f.view(),/Headphones/)
+  assert.deepEqual(f.calls(),[])
+  await f.ctx.quickDefault({id:'home-speakers',value:'headset'})
+  const id=f.peer.id
+  assert.deepEqual(f.calls(),[['screen_audio',{id,action:'output',output:'headset'}]])
+  assert.equal(f.ctx.speakerOutput(id),'headset')
+  assert.equal(f.ctx.speakerOutput('someone-else'),'')
+  await f.click('prefs-sound')
+  await f.click('prefs-sound')
+  assert.match(f.view(),/value="headset" selected/)
+  await f.click(null,'play-sound')
+  assert.deepEqual(f.calls()[1],['screen_audio',{id,action:'listen',output:'headset'}])
+  f.model.speakerOutputs=[]
+  assert.match(f.view(),/Saved speakers unavailable/)
+  await f.ctx.quickDefault({id:'home-speakers',value:''})
+  assert.equal(f.ctx.speakerOutput(id),'')
+  assert.equal(f.model.micSetup.preferences.receive,null)
 })

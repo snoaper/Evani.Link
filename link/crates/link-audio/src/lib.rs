@@ -18,6 +18,7 @@
 //! previews on an output explicitly selected by the listener.
 
 pub mod capture;
+pub mod desktop;
 pub mod listen;
 pub mod playback;
 pub mod proto;

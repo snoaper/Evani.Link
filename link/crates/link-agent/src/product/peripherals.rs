@@ -375,9 +375,15 @@ impl Product {
         )
     }
 
-    /// Whether this screen is lent to `key`: On yes, Off never; not chosen as before 0.6.4
+    /// An explicit Home share lasts until stopped or the group is disabled.
+    /// Otherwise follow the combined choice, or the pre-0.6.4 behaviour
     /// ("Share this screen", or the PC controls this one in its full-screen view).
     pub(crate) fn screen_lend(&self, key: &EndpointId) -> Result<(), String> {
+        // A per-session screen switch never changes the legacy group grant,
+        // microphone, camera, keyboard or Codex permissions.
+        if self.screen_sound.screen_target() == Some(*key) {
+            return Ok(());
+        }
         match self.peripherals_choice(key) {
             Choice::On => Ok(()),
             Choice::Off => Err(self.turned_off_for(key)),
@@ -472,7 +478,9 @@ impl Product {
     /// is no longer lent. Returns which devices' sharing changed (screen, camera, microphone).
     pub(crate) fn apply_peripherals(&self) -> (bool, bool, bool) {
         let any_on = self.any_peripherals_on();
-        let screen_on = self.peripherals.share_screen.load(Ordering::SeqCst) || any_on;
+        let screen_on = self.peripherals.share_screen.load(Ordering::SeqCst)
+            || self.screen_sound.screen_target().is_some()
+            || any_on;
         let camera_on = self.any_media_allowed(api::MediaDevice::Camera)
             && !self.peripherals.camera_stopped.load(Ordering::SeqCst);
         let mic_on = !self.paused.load(Ordering::SeqCst)
@@ -871,6 +879,13 @@ impl Product {
                     Choice::NotChosen => "not set",
                 }
             );
+        }
+        // An explicit group denial also cancels a previous session grant.
+        // Leave the reverse direction and all the other computers alone.
+        for (key, allowed) in &changes {
+            if !allowed {
+                self.screen_sound.revoke(key);
+            }
         }
         self.peripherals_to_input(&turned);
         self.apply_peripherals();

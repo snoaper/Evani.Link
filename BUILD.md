@@ -6,7 +6,7 @@ For signed upgrades, set `EVANI_MAC_SIGN_IDENTITY` to your Developer ID Applicat
 
 The Mac packager compares the new app and agent against the installed copy’s designated signing requirements and warns about changes. To enforce continuity on a release build, set `EVANI_MAC_PREVIOUS_APP` to the verified previous production `Evani.Link.app`. The native build stops before creating a ZIP if either old requirement fails, if the baseline is invalid or if the comparison cannot run. A changed ad hoc binary normally fails this strict check. Never weaken a requirement to pass it. A match cannot guarantee that macOS will retain a user’s privacy decision.
 
-The Mac desktop integration test runs isolated loopback agents with synthetic input and in-memory keys. The build restores the normal agent before packaging. Run `node --test link/scripts/home.test.mjs link/scripts/mac-setup.test.mjs` for offline UI checks. Set `EVANI_LINK_LONG_MEDIA_TEST=1` for a sustained synthetic audio session in the desktop suite.
+The Mac desktop integration test runs isolated loopback agents with synthetic input and in-memory keys. The build restores the normal agent before packaging. Run `node --test link/scripts/home.test.mjs link/scripts/mac-setup.test.mjs link/scripts/screens.test.mjs` for offline UI checks. Set `EVANI_LINK_LONG_MEDIA_TEST=1` for a sustained synthetic audio session in the desktop suite.
 
 The Windows and Mac editions share a wire protocol and use version 0.7.0. The optional Mac plugin lives inside the app at `Contents/Resources/Codex`. See [Setup](link/installer/macos/Start%20here.txt) for installation.
 

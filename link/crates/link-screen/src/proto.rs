@@ -113,6 +113,8 @@ pub enum ScreenRequest {
     Watch(WatchRequest),
     /// "I just started (or stopped) sharing my screen." No answer.
     Announce(ShareStatus),
+    /// Optional computer playback alongside an existing screen watch. Added last.
+    Sound,
 }
 
 /// Why the sharing side said no.

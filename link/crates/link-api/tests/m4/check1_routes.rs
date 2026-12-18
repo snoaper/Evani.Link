@@ -269,7 +269,23 @@ async fn check1_every_route_round_trips_over_the_real_pipe_or_socket() {
     let share = c.screen_share().await.unwrap();
     assert!(!share.sharing);
     assert_eq!(share.text, "This screen isn't shared.");
-    assert!(c.set_screen_share(true).await.unwrap().sharing);
+    let shared = c.set_screen_share(true).await.unwrap();
+    assert!(shared.sharing && !shared.sound && shared.sound_to.is_none());
+    assert!(c.screen_sound(&omen).await.is_err());
+    let speaker = c.set_screen_speaker(Some(&omen)).await.unwrap();
+    assert_eq!(speaker.sound_to.as_ref().unwrap().id, omen);
+    assert_eq!(speaker, c.screen_share().await.unwrap());
+    let mut listen = c.speaker_stream(&omen).await.unwrap();
+    assert!(
+        matches!(listen.next().await, Some(Ok(mic::MicRecord::Json(v))) if v["type"]=="paused")
+    );
+    assert!(c.set_screen_speaker(None).await.unwrap().sound_to.is_none());
+    let target = c.share_screen_to(&omen, true).await.unwrap();
+    assert!(target.sound);
+    assert_eq!(target.screen_to.unwrap().id, omen);
+    let muted = c.share_screen_with_sound(false).await.unwrap();
+    assert!(!muted.sound);
+    assert_eq!(muted.screen_to.unwrap().id, omen);
     let none = c.screen_sources().await.unwrap();
     assert!(none.sources.is_empty());
     assert_eq!(none.text, NO_SOURCES_TEXT);
@@ -287,6 +303,10 @@ async fn check1_every_route_round_trips_over_the_real_pipe_or_socket() {
     assert_eq!((e.status(), e.code()), (Some(409), "conflict"));
     let mut stream = c.screen_stream(&omen, &q).await.unwrap();
     assert!(c.screen_key(&omen).await.unwrap().asked);
+    let mut listen = c.screen_sound(&omen).await.unwrap();
+    assert!(
+        matches!(listen.next().await, Some(Ok(mic::MicRecord::Json(v))) if v["reason"]=="sound_off")
+    );
     let ScreenRecord::Json(started) = stream.next().await.unwrap().unwrap() else {
         panic!("the stream starts with JSON");
     };

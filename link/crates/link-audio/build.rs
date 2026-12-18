@@ -3,6 +3,14 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(evani_signed_microphone)");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         cc::Build::new()
+            .file("native/screen-mac.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("evani_screen_sound");
+        for framework in ["ScreenCaptureKit", "CoreMedia", "Foundation"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+        cc::Build::new()
             .file("native/microphone-mac.c")
             .compile("evani_mic_client");
         println!("cargo:rustc-link-lib=framework=CoreAudio");

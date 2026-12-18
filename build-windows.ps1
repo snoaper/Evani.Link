@@ -7,7 +7,7 @@ if ($env:OS -ne 'Windows_NT') { throw 'Run this script on Windows x64 with MSVC 
 $root = $PSScriptRoot
 $link = Join-Path $root 'link'
 if (!$Destination) {
-    $Destination = Join-Path $root ('dist\Evani-Link-0.7.9-Windows-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $Destination = Join-Path $root ('dist\Evani-Link-0.7.10-Windows-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if ((Test-Path -LiteralPath $Destination) -or (Test-Path -LiteralPath "$Destination.zip")) {
@@ -46,7 +46,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or !$state.state) { throw 'The read-only camera component check failed.' }
     Write-Output "Windows camera component on this machine is $($state.state)."
     if (Get-Command node -ErrorAction SilentlyContinue) {
-        & node --test scripts/home.test.mjs scripts/mac-setup.test.mjs
+        & node --test scripts/home.test.mjs scripts/mac-setup.test.mjs scripts/screens.test.mjs
         if ($LASTEXITCODE -ne 0) { throw 'The sharing interface tests failed.' }
     }
 } finally {

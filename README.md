@@ -2,9 +2,9 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.9 for Mac and Windows** updates the security dependencies and adds Windows screenshot shortcuts for controlling a Mac. Update both computers for the fixes. The agent and Codex plugin keep protocol version 0.7.0. Published releases may lag this source branch.
+Build **0.7.10 for Mac and Windows** lets Link and Evani Live watch the same PC at once. Update the viewing computer for this fix and both computers for computer sound. The agent and Codex plugin keep protocol version 0.7.0. Published releases may lag this source branch.
 
-Home shows your two computers and four sharing controls. Pair two Windows PCs, two Macs, or a Mac and a PC. Either computer can send and receive.
+Home puts each sharing switch next to a settings cog. Pair two Windows PCs, two Macs, or a Mac and a PC. Either computer can send and receive.
 
 For a home network, check **More → Settings → Connections** on both computers. **Same network only** keeps internet linking off. A direct connection can still cross the internet if you enable internet linking. Enable **Ask me before each job** if you accept jobs and leave unused sharing switches off. Upgrading keeps existing settings and pairings.
 
@@ -13,9 +13,16 @@ For a home network, check **More → Settings → Connections** on both computer
 1. Quit the old tray or menu bar app before updating. Keep your pairings and preferences. On Windows x64, extract the whole ZIP and run **Launch Evani Link.cmd**. On an Apple silicon Mac with macOS 14 or later, move the app to Applications and open that copy. See [Mac setup](link/installer/macos/Start%20here.txt) for updates and permissions.
 2. On the same local network, choose **Add computer** on each. Start on one side and join on the other. Compare the fingerprints on both computers before confirming. Already paired computers reconnect automatically.
 3. On Home, pick the other computer by name. Matching names have a short ID. Choose **Share from** to send devices from here, or **Use from** to receive them here. Choosing a computer or direction gives no permissions.
-4. Use **More** for screens, Codex, jobs and settings. Click the Evani.Link name to return Home.
+4. Use the cog beside a switch to change its settings. Use **More** for additional screen, Codex, job and connection controls. Click the Evani.Link name to return Home.
 
 This preview uses the existing preview entitlements. Windows builds are unsigned and use WebView2. The optional installer offers startup and firewall integration. Portable and installed copies share settings. A local Mac build normally has an ad hoc signature and lacks notarization. Verify your source and archive before installing.
+
+## Watch a screen or use the other computer as a speaker
+
+- **Picture and sound.** On the sending computer, choose the receiver on Home and turn on **Share from → Screen**. The screen cog lets you choose picture quality and whether to include computer sound. On the receiver, turn on **Use from → Screen**. Link and Evani Live can share the same feed. Mute Link to silence local playback. Use the desktop audio control in Live to mute the stream independently.
+- **Sound alone.** With Screen off, turn on **Share from → Computer sound** on the sender and **Use from → Computer sound** on the receiver. To continue after closing a picture, use the sound cog on each end to send and play without a picture. Turn off Computer sound when finished. The speaker feed carries apps, games and alerts from the sending computer’s output. It does not include the separate microphone feed or sound made by the TV itself.
+- On a Mac, allow system audio capture in macOS when asked. On the receiver, use the **Computer sound** cog to choose **Play through**. Pick built-in speakers or headphones just for Link, or keep the system default. Link remembers this choice for each computer. On Windows, keep a working playback device selected even if the display has no speakers. If Link pauses a return feed to prevent echo, use one direction at a time.
+- Home remembers your preferences. New screen and speaker grants end when the sending agent quits. Existing combined **Allow peripherals** grants stay separate. Check **Screens** for current watchers. Under **Share from**, **Share resources** lets paired computers run approved jobs here. Its cog opens Settings. Switching jobs off and on keeps your approval rules and limits.
 
 ## Use one keyboard and mouse
 

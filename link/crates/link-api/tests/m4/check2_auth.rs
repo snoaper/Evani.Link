@@ -172,7 +172,7 @@ async fn read_only_scoped_token_may_look_but_not_change() {
         assert_eq!(resp.status, 403, "{}", spec.label());
         assert_eq!(resp.json().unwrap()["error"]["code"], "read_only_token");
     }
-    for id in [RouteId::MicStream, RouteId::MicSetup] {
+    for id in [RouteId::MicStream, RouteId::MicSetup, RouteId::ScreenSound] {
         assert!(RouteSpec::of(id).full_scope_only());
     }
     for id in [

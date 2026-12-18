@@ -35,6 +35,8 @@ pub enum RouteId {
     SetScreenShare,
     ScreenSources,
     ScreenStream,
+    ScreenSound,
+    SetScreenSpeaker,
     ScreenKey,
     Input,
     SetInput,
@@ -132,11 +134,18 @@ pub const ROUTES: &[RouteSpec] = &[
     // Screen sharing (API.md section 6).
     r(RouteId::ScreenShare, "GET", "/v1/screen/share", false),
     r(RouteId::SetScreenShare, "PUT", "/v1/screen/share", true),
+    r(RouteId::SetScreenSpeaker, "PUT", "/v1/screen/sound", true),
     r(RouteId::ScreenSources, "GET", "/v1/screen/sources", false),
     r(
         RouteId::ScreenStream,
         "GET",
         "/v1/screen/sources/{id}/stream",
+        false,
+    ),
+    r(
+        RouteId::ScreenSound,
+        "GET",
+        "/v1/screen/sources/{id}/sound",
         false,
     ),
     r(
@@ -235,7 +244,11 @@ impl RouteSpec {
     pub fn full_scope_only(&self) -> bool {
         matches!(
             self.id,
-            RouteId::MicStream | RouteId::CameraStream | RouteId::AudioOutputs | RouteId::MicSetup
+            RouteId::ScreenSound
+                | RouteId::MicStream
+                | RouteId::CameraStream
+                | RouteId::AudioOutputs
+                | RouteId::MicSetup
         )
     }
 

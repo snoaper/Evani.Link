@@ -906,3 +906,6 @@ async fn microphone_handoffs() {
         "Follow mouse delivered silent and audible PCM for both mouse locations. Both computers kept the call live."
     );
 }
+
+#[path = "shared_screen.rs"]
+mod shared_screen;

@@ -20,6 +20,8 @@ const msg = document.getElementById('msg')
 const view = {
   target: null, // { id, name, back }
   token: null,
+  generation: 0,
+  painter: null,
   decoder: null,
   codec: null,
   waitingForKey: true,
@@ -53,21 +55,34 @@ async function canShowH264() {
 function stop() {
   if (view.retry) clearTimeout(view.retry)
   view.retry = null
-  const t = view.token
+  view.generation++
+  releaseScreenWatch(view.token)
   view.token = null
-  if (t !== null && t !== undefined && TAURI) TAURI.core.invoke('screen_unwatch', { watch: t }).catch(() => {})
+  closeDecoder()
+  view.buf = new Uint8Array(0)
+}
+
+function closeDecoder() {
+  if (view.painter) view.painter.close()
+  view.painter = null
   if (view.decoder) {
     try {
       view.decoder.close()
     } catch (_) {}
   }
   view.decoder = null
-  view.buf = new Uint8Array(0)
+}
+
+function remoteSoundButton() {
+  audioButton(document.getElementById('remote-sound'), view.target?.id)
 }
 
 async function start(target) {
   stop()
+  const generation = view.generation
+  if (target && target.id !== view.target?.id) ctx.clearRect(0, 0, canvas.width, canvas.height)
   view.target = target
+  remoteSoundButton()
   if (!target) {
     say('')
     ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -78,17 +93,19 @@ async function start(target) {
   say(`Connecting to ${target.name}…`)
   showHint(hintText(target))
   const h264 = await canShowH264()
+  if (view.generation !== generation) return
   const query = streamQuery(target.query, h264)
   const ch = new TAURI.core.Channel()
-  const mine = target
   ch.onmessage = (m) => {
-    if (view.target !== mine) return
+    if (view.generation !== generation) return
     feed(new Uint8Array(m))
   }
   try {
-    view.token = await TAURI.core.invoke('screen_watch', { id: target.id, query, onRecord: ch })
+    const token = await TAURI.core.invoke('screen_watch', { id: target.id, query, onRecord: ch, muted: monitorMuted(target.id), output: speakerOutput(target.id) || null })
+    if (view.generation === generation) view.token = token
+    else releaseScreenWatch(token)
   } catch (e) {
-    ended(String((e && e.message) || e))
+    if (view.generation === generation) ended(String((e && e.message) || e))
   }
 }
 
@@ -111,6 +128,7 @@ function streamQuery(q, h264) {
 // (with the reason) and asks again every 2 seconds, so a link blip, an encoder
 // restart or a path change is only a pause in the pictures.
 function ended(text) {
+  stop()
   say(text ? `Reconnecting… (${text})` : 'Reconnecting…')
   const t = view.target
   if (!t) return
@@ -122,6 +140,7 @@ function ended(text) {
 
 // Records: 4-byte big-endian length, then kind 1 (JSON) or kind 2 (picture).
 function feed(chunk) {
+  const generation = view.generation
   const joined = new Uint8Array(view.buf.length + chunk.length)
   joined.set(view.buf)
   joined.set(chunk, view.buf.length)
@@ -134,6 +153,7 @@ function feed(chunk) {
     off += 4 + len
     if (body[0] === 1) onJson(JSON.parse(new TextDecoder().decode(body.subarray(1))))
     else if (body[0] === 2) onPicture(body)
+    if (view.generation !== generation) return
   }
   view.buf = joined.slice(off)
 }
@@ -141,24 +161,26 @@ function feed(chunk) {
 function onJson(m) {
   if (m.type === 'started') {
     view.codec = m.codec
-    canvas.width = m.width
-    canvas.height = m.height
-    if (view.decoder) {
-      try {
-        view.decoder.close()
-      } catch (_) {}
-      view.decoder = null
-    }
+    closeDecoder()
+    view.frames = 0
     view.waitingForKey = true
+    const painter = new ScreenPainter(canvas, m, () => {
+      if (++view.frames === 1) say('')
+    })
+    view.painter = painter
     if (m.codec === 'h264') {
-      view.decoder = new VideoDecoder({
-        output: (frame) => {
-          ctx.drawImage(frame, 0, 0, canvas.width, canvas.height)
-          frame.close()
-        },
-        error: (e) => ended(`This window can't show the picture: ${e.message}`),
-      })
-      view.decoder.configure({ codec: m.codec_string || 'avc1.42E028', optimizeForLatency: true })
+      try {
+        view.decoder = new VideoDecoder({
+          output: frame => painter.draw(frame),
+          error: e => {
+            if (!painter.closed) ended(`This window can't show the picture: ${e.message}`)
+          },
+        })
+        view.decoder.configure({ codec: m.codec_string || 'avc1.42E028', optimizeForLatency: true })
+      } catch (e) {
+        ended(`This window can't show the picture: ${e.message}`)
+        return
+      }
     }
     say(view.target ? `Waiting for ${view.target.name}'s screen…` : '')
   } else if (m.type === 'stalled') {
@@ -166,6 +188,12 @@ function onJson(m) {
   } else if (m.type === 'resumed') {
     say('')
   } else if (m.type === 'ended') {
+    if (m.reason === 'sharing_stopped' || m.reason === 'viewer_stopped') {
+      stop()
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      say(m.message || 'Screen sharing stopped.')
+      return
+    }
     ended(m.message || 'The other PC stopped sending its screen.')
   }
 }
@@ -175,19 +203,17 @@ function onPicture(body) {
   const key = (body[1] & 1) === 1
   const pts = Number(dv.getBigUint64(14))
   const data = body.subarray(30)
-  view.frames++
-  if (view.frames === 1) say('')
+  if (!view.painter) return
   if (view.codec === 'h264' && view.decoder) {
     if (view.waitingForKey && !key) return
     view.waitingForKey = false
-    view.decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: pts, data: data.slice() }))
+    try {
+      view.decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: pts, data }))
+    } catch (e) {
+      ended(`This window can't show the picture: ${e.message}`)
+    }
   } else {
-    createImageBitmap(new Blob([data.slice()], { type: 'image/jpeg' }))
-      .then((bmp) => {
-        ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height)
-        bmp.close()
-      })
-      .catch(() => {})
+    view.painter.jpeg(data)
   }
 }
 
@@ -196,12 +222,15 @@ async function boot() {
     say('This page is part of the Evani.Link app.')
     return
   }
+  followScreenAudio()
   await TAURI.event.listen('remote-target', (e) => {
     const t = e.payload || null
     if (t && view.target && t.id === view.target.id && view.token !== null) return
     start(t)
   })
-  start(await TAURI.core.invoke('remote_target').catch(() => null))
+  const generation = view.generation
+  const target = await TAURI.core.invoke('remote_target').catch(() => null)
+  if (view.generation === generation) start(target)
 }
 
 boot()

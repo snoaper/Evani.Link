@@ -13,7 +13,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use bytes::Bytes;
@@ -25,12 +25,11 @@ use link_core::{
     path::{self, PathKind, Scope},
 };
 use link_screen::{
-    Codec, Dialer, FastEvent, FastWatching, Gate, LinkStats, PathCheck, PathFault, ProbeAnswer,
-    Quality, RefuseReason, ScreenShare, ShareConfig, ShareStatus, Source, WatchError, WatchEvent,
-    WatchRequest, Watching,
+    Codec, Dialer, Gate, LinkStats, PathCheck, PathFault, ProbeAnswer, Quality, RefuseReason,
+    ScreenShare, ShareConfig, ShareStatus, Source, WatchError, WatchRequest,
 };
 use link_trust::paired::PairedList;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::mpsc;
 use tracing::info;
 
 use crate::product::{Product, convert};
@@ -186,44 +185,18 @@ impl SeenSources {
     }
 }
 
-/// The watches running through the local API, by the computer watched. Each
-/// stream's task keeps its own bell; a watch that ended is forgotten by itself.
-#[derive(Default)]
-pub(crate) struct RunningWatches {
-    map: Mutex<HashMap<EndpointId, Vec<std::sync::Weak<Notify>>>>,
-}
-
-impl RunningWatches {
-    /// A new watch of that computer: its bell rings when a key picture is asked for.
-    fn add(&self, peer: EndpointId) -> Arc<Notify> {
-        let bell = Arc::new(Notify::new());
-        let mut map = self.map.lock().unwrap_or_else(|p| p.into_inner());
-        map.retain(|_, v| {
-            v.retain(|w| w.strong_count() > 0);
-            !v.is_empty()
-        });
-        map.entry(peer).or_default().push(Arc::downgrade(&bell));
-        bell
-    }
-
-    /// Asks every running watch of that computer for a key picture; `false` when
-    /// none is running.
-    fn ask_key(&self, peer: &EndpointId) -> bool {
-        let map = self.map.lock().unwrap_or_else(|p| p.into_inner());
-        let mut asked = false;
-        for bell in map
-            .get(peer)
-            .into_iter()
-            .flatten()
-            .filter_map(|w| w.upgrade())
-        {
-            // Kept until the watch's task looks, so an ask is never lost.
-            bell.notify_one();
-            asked = true;
-        }
-        asked
-    }
-}
+#[path = "shared.rs"]
+mod shared;
+#[path = "sound_in.rs"]
+mod sound_in;
+#[path = "sound_out.rs"]
+mod sound_out;
+pub(crate) use sound_out::Sharing as SoundSharing;
+#[path = "transport.rs"]
+mod transport;
+pub(crate) use shared::RunningWatches;
+use transport::Transport;
+pub(crate) use transport::stream_fast;
 
 /// The link is on this network (or this computer).
 pub(crate) fn home_network(path: &PathStatus) -> bool {
@@ -413,6 +386,7 @@ fn home_peers(p: &Product) -> Vec<PeerStatus> {
 impl Product {
     /// Wiring done once at start: announcements in, watcher changes out.
     pub(crate) fn start_screen(self: &Arc<Self>) {
+        sound_out::register(self);
         // Over the internet, the computer using this one with its mouse and
         // keyboard sees this screen while it does (sharing off or not).
         let weak = Arc::downgrade(self);
@@ -468,12 +442,25 @@ impl Product {
             .iter()
             .map(|k| screen_peer(self, k))
             .collect();
-        let own = self
-            .peripherals
-            .share_screen
-            .load(std::sync::atomic::Ordering::SeqCst);
+        let target = self.screen_sound.screen_target();
+        let own = target.is_some()
+            || self
+                .peripherals
+                .share_screen
+                .load(std::sync::atomic::Ordering::SeqCst);
         let lent = !own && self.screen.sharing();
         let mut s = api::ShareState::new(own || lent, watchers);
+        s.sound = own && self.screen_sound.enabled();
+        s.screen_to = target.map(|key| screen_peer(self, &key));
+        if let Some(peer) = &s.screen_to
+            && s.watchers.is_empty()
+        {
+            s.text = format!("Sharing this screen with {}.", peer.name);
+        }
+        s.sound_to = self
+            .screen_sound
+            .destination()
+            .map(|key| screen_peer(self, &key));
         if lent {
             s.sharing = false;
             if s.watchers.is_empty() {
@@ -553,9 +540,24 @@ impl Product {
     /// settings folder).
     pub(crate) fn api_set_screen_share(
         self: &Arc<Self>,
-        on: bool,
-        quality: Option<api::ScreenQuality>,
-    ) -> api::ShareState {
+        req: api::ShareRequest,
+    ) -> ApiResult<api::ShareState> {
+        let api::ShareRequest {
+            sharing: on,
+            quality,
+            sound,
+            to,
+        } = req;
+        let old_target = self.screen_sound.screen_target();
+        let target = match (on, to) {
+            (false, _) => None,
+            (true, None) => old_target,
+            (true, Some(id)) => {
+                let key = convert::endpoint_id(&id).ok_or_else(ApiError::unknown_peer)?;
+                self.screen_link(&key)?;
+                Some(key)
+            }
+        };
         if let Some(q) = quality.map(from_api_quality)
             && self.screen.set_quality(q)
         {
@@ -564,14 +566,19 @@ impl Product {
                 tracing::warn!("couldn't keep the screen picture quality: {e}");
             }
         }
-        if !on {
+        if !on || target.is_some() {
             self.input.revoke_codex();
         }
-        let was = self
+        let broad = self
             .peripherals
             .share_screen
-            .swap(on, std::sync::atomic::Ordering::SeqCst);
-        if was != on {
+            .swap(on && target.is_none(), std::sync::atomic::Ordering::SeqCst);
+        let was = broad || old_target.is_some();
+        self.screen_sound.set(
+            on && sound.unwrap_or(was && self.screen_sound.enabled()),
+            target,
+        );
+        if was != on || old_target != target {
             info!("Share this screen is {}.", if on { "on" } else { "off" });
             // The screen itself stays lent to the PCs "Allow peripherals" is on for; a PC
             // that isn't lent it any more stops seeing it at once.
@@ -583,7 +590,42 @@ impl Product {
         self.bus.publish(Event::ScreenShare {
             share: Box::new(state.clone()),
         });
-        state
+        Ok(state)
+    }
+
+    /// Sound-only grants are local, named and cleared on quit or unpair.
+    pub(crate) fn api_set_screen_speaker(
+        &self,
+        req: api::SpeakerRequest,
+    ) -> ApiResult<api::ShareState> {
+        let to = match req.to {
+            Some(id) => {
+                let key = convert::endpoint_id(&id).ok_or_else(ApiError::unknown_peer)?;
+                self.screen_link(&key)?;
+                Some(key)
+            }
+            None => None,
+        };
+        self.screen_sound.set_destination(to);
+        self.publish_screen_share();
+        Ok(self.share_state())
+    }
+
+    pub(crate) fn api_screen_sound(
+        self: &Arc<Self>,
+        id: &api::DeviceId,
+        standalone: bool,
+    ) -> ApiResult<mpsc::Receiver<Bytes>> {
+        let key = convert::endpoint_id(id).ok_or_else(ApiError::unknown_peer)?;
+        self.screen_link(&key)?;
+        let until = if standalone {
+            tokio_util::sync::CancellationToken::new()
+        } else {
+            self.screen_watches.lifetime(&key).ok_or_else(|| {
+                ApiError::conflict("conflict", "Open this screen before listening.")
+            })?
+        };
+        self.screen_sound.receiving.listen(self, key, until)
     }
 
     /// `GET /v1/screen/sources`: asks every linked computer on this network now.
@@ -620,32 +662,7 @@ impl Product {
         q: api::StreamQuery,
     ) -> ApiResult<mpsc::Receiver<Bytes>> {
         let key = convert::endpoint_id(id).ok_or_else(ApiError::unknown_peer)?;
-        if !self.paired_list().contains(&key) {
-            return Err(ApiError::unknown_peer());
-        }
-        let peer = screen_peer(self, &key);
-        let st = self.node.peer(&key).ok_or_else(ApiError::unknown_peer)?;
-        if st.state != LinkState::Ready {
-            // Retryable: the link is being made again (or never came up; the person
-            // may need to open Evani there, which the message says).
-            return Err(ApiError::link_not_ready(format!(
-                "{} isn't linked right now. Check that Evani is open on it.",
-                peer.name
-            )));
-        }
-        if !direct_link(&st.path) {
-            return Err(ApiError::conflict(
-                "conflict",
-                format!(
-                    "Screen sharing needs a direct link, and {} is on \"{}\".",
-                    peer.name,
-                    st.path.label()
-                ),
-            ));
-        }
-        let conn = self.node.connection(&key).ok_or_else(|| {
-            ApiError::conflict("conflict", format!("{} isn't linked right now.", peer.name))
-        })?;
+        let st = self.screen_link(&key)?;
         let mut q = q;
         cap_for_old_sender(st.version.as_deref(), &mut q);
         let req = WatchRequest {
@@ -658,6 +675,48 @@ impl Product {
             max_width: q.max_width,
             max_height: q.max_height,
         };
+        self.screen_watches.join(self, key, req).await
+    }
+
+    /// Check every local reader, including later readers of an existing stream.
+    fn screen_link(&self, key: &EndpointId) -> ApiResult<PeerStatus> {
+        if !{
+            let list = self.paired_list();
+            list.refusal().is_none() && list.contains(key)
+        } {
+            return Err(ApiError::unknown_peer());
+        }
+        let peer = screen_peer(self, key);
+        let st = self.node.peer(key).ok_or_else(ApiError::unknown_peer)?;
+        if st.state != LinkState::Ready {
+            // Retryable: the link is being made again (or never came up; the person
+            // may need to open Evani there, which the message says).
+            return Err(ApiError::link_not_ready(format!(
+                "{} isn't linked right now. Check that Evani is open on it.",
+                peer.name
+            )));
+        }
+        if !direct_link(&st.path)
+            || (self.node.link_scope().is_local() && st.path == PathStatus::DirectInternet)
+        {
+            return Err(ApiError::conflict(
+                "conflict",
+                format!(
+                    "Screen sharing needs a direct link, and {} is on \"{}\".",
+                    peer.name,
+                    st.path.label()
+                ),
+            ));
+        }
+        Ok(st)
+    }
+
+    async fn open_screen(&self, key: EndpointId, req: &WatchRequest) -> ApiResult<Transport> {
+        let st = self.screen_link(&key)?;
+        let peer = screen_peer(self, &key);
+        let conn = self.node.connection(&key).ok_or_else(|| {
+            ApiError::conflict("conflict", format!("{} isn't linked right now.", peer.name))
+        })?;
         let refused = |me: &Self, reason: RefuseReason, message: String| {
             if reason == RefuseReason::NotSharing {
                 me.screen_seen.forget(&key);
@@ -680,8 +739,8 @@ impl Product {
                 let node = node.clone();
                 Box::pin(async move { node.dial_screen(&key).await })
             });
-            match link_screen::watch_fast(dial, &req).await {
-                Ok(w) => return Ok(stream_fast(peer, w, self.screen_watches.add(key))),
+            match link_screen::watch_fast(dial, req).await {
+                Ok(w) => return Ok(Transport::Fast(w)),
                 Err(WatchError::Refused { reason, message }) => {
                     return Err(refused(self, reason, message));
                 }
@@ -691,8 +750,8 @@ impl Product {
                 ),
             }
         }
-        match link_screen::watch(&conn, &req).await {
-            Ok(w) => Ok(stream_classic(peer, w, self.screen_watches.add(key))),
+        match link_screen::watch(&conn, req).await {
+            Ok(w) => Ok(Transport::classic(w)),
             Err(WatchError::Refused { reason, message }) => Err(refused(self, reason, message)),
             Err(WatchError::Failed(e)) => Err(ApiError::unavailable(format!(
                 "{}'s screen couldn't be shown: {e}.",
@@ -719,115 +778,6 @@ impl Product {
         }
         Ok(api::KeyAsked { asked: true })
     }
-}
-
-/// Sends one record to the local viewer; `false` when it has gone (or takes
-/// longer than 30 s to read one).
-async fn send_record(tx: &mpsc::Sender<Bytes>, rec: Vec<u8>) -> bool {
-    matches!(
-        tokio::time::timeout(Duration::from_secs(30), tx.send(Bytes::from(rec))).await,
-        Ok(Ok(()))
-    )
-}
-
-/// A watch on the link's own screen stream as API records (the other computer is
-/// older than 0.4.0, or a screen connection didn't open).
-fn stream_classic(
-    peer: api::ScreenPeer,
-    mut watching: Watching,
-    key_asked: Arc<Notify>,
-) -> mpsc::Receiver<Bytes> {
-    let s = &watching.started;
-    let started = serde_json::json!({
-        "type": "started",
-        "codec": s.codec.name(),
-        "codec_string": s.codec_string,
-        "width": s.width,
-        "height": s.height,
-        "fps": s.fps,
-        "transport": "classic",
-        "source": { "id": peer.id, "name": peer.name },
-    });
-    info!(
-        "Watching {}'s screen ({} {}x{}, on the link's own stream).",
-        peer.name,
-        s.codec.name(),
-        s.width,
-        s.height
-    );
-    let (tx, rx) = mpsc::channel::<Bytes>(2);
-    let name = peer.name;
-    tokio::spawn(async move {
-        if !send_record(&tx, api::json_record(&started)).await {
-            watching.stop().await;
-            return;
-        }
-        let mut second = ClassicSecond::default();
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        tick.tick().await;
-        let ended = loop {
-            // `next` loses nothing when another arm wins: what it had read of a
-            // picture is kept for the next call.
-            let next = tokio::select! {
-                n = watching.next() => n,
-                _ = tick.tick() => {
-                    // A summary never waits for a slow viewer.
-                    let _ = tx.try_send(Bytes::from(api::json_record(&second.record())));
-                    continue;
-                }
-                _ = key_asked.notified() => {
-                    if let Err(e) = watching.request_key().await {
-                        tracing::debug!("screen: couldn't ask {name} for a key picture: {e:#}");
-                    }
-                    continue;
-                }
-                _ = tx.closed() => {
-                    info!("Stopped watching {name}'s screen.");
-                    watching.stop().await;
-                    return;
-                }
-            };
-            match next {
-                Some(Ok(WatchEvent::Picture(h, data))) => {
-                    second.add(data.len(), h.key);
-                    let header = api::PictureHeader {
-                        key: h.key,
-                        width: h.width.min(u16::MAX as u32) as u16,
-                        height: h.height.min(u16::MAX as u32) as u16,
-                        seq: h.seq,
-                        pts_us: h.pts_us,
-                        captured_unix_ms: h.captured_unix_ms,
-                    };
-                    // Waiting here holds the next acknowledgement back, so a slow
-                    // viewer slows the pictures instead of queueing them.
-                    if !send_record(&tx, api::picture_record(&header, &data)).await {
-                        info!("Stopped watching {name}'s screen.");
-                        watching.stop().await;
-                        return;
-                    }
-                }
-                Some(Ok(WatchEvent::Ended { reason, message })) => {
-                    break serde_json::json!({"type": "ended", "reason": reason.name(), "message": message});
-                }
-                Some(Err(e)) => {
-                    break serde_json::json!({
-                        "type": "ended", "reason": "error",
-                        "message": format!("The link to {name} stopped: {e:#}."),
-                    });
-                }
-                None => {
-                    break serde_json::json!({
-                        "type": "ended", "reason": "error",
-                        "message": format!("{name} stopped sending pictures."),
-                    });
-                }
-            }
-        };
-        info!("{name}'s screen: {}", ended["message"]);
-        let _ = tx.send(Bytes::from(api::json_record(&ended))).await;
-    });
-    rx
 }
 
 /// The `stalled` record: the watch is being made again by itself. `reason` says
@@ -863,112 +813,6 @@ fn fast_started_record(s: &link_screen::FastStarted, peer: &api::ScreenPeer) -> 
         "hardware": s.hardware,
         "source": { "id": peer.id, "name": peer.name },
     })
-}
-
-/// A watch on a screen connection as API records: pictures, a `stats` record once a
-/// second, `stalled` while the connection is made again and `resumed` (or `started`
-/// again, when the picture's size or encoding changed) when it is back. Picture
-/// numbers and times keep going up across a reconnection.
-pub(crate) fn stream_fast(
-    peer: api::ScreenPeer,
-    mut watching: FastWatching,
-    key_asked: Arc<Notify>,
-) -> mpsc::Receiver<Bytes> {
-    let mut now = watching.started.clone();
-    info!(
-        "Watching {}'s screen ({} {}x{} at {}, {}, on a connection of its own).",
-        peer.name,
-        now.codec.name(),
-        now.width,
-        now.height,
-        now.fps,
-        now.encoder
-    );
-    let (tx, rx) = mpsc::channel::<Bytes>(2);
-    tokio::spawn(async move {
-        let name = peer.name.clone();
-        if !send_record(&tx, api::json_record(&fast_started_record(&now, &peer))).await {
-            watching.stop().await;
-            return;
-        }
-        // The sharing computer counts from 1 again after a reconnection; the
-        // viewer's numbers and times carry on from the last picture it got.
-        let (mut seq_base, mut pts_base) = (0u64, 0u64);
-        let (mut last_seq, mut last_pts) = (0u64, 0u64);
-        let ended = loop {
-            let next = tokio::select! {
-                n = watching.next() => n,
-                _ = key_asked.notified() => {
-                    watching.request_key();
-                    continue;
-                }
-                _ = tx.closed() => {
-                    info!("Stopped watching {name}'s screen.");
-                    watching.stop().await;
-                    return;
-                }
-            };
-            let record = match next {
-                Some(FastEvent::Picture(h, data)) => {
-                    last_seq = seq_base + h.seq;
-                    last_pts = pts_base + h.pts_us;
-                    let header = api::PictureHeader {
-                        key: h.key,
-                        width: h.width.min(u16::MAX as u32) as u16,
-                        height: h.height.min(u16::MAX as u32) as u16,
-                        seq: last_seq,
-                        pts_us: last_pts,
-                        captured_unix_ms: h.captured_unix_us / 1000,
-                    };
-                    // A viewer that reads slowly makes the watch drop pictures and
-                    // ask for a key picture (newest wins); nothing queues up here.
-                    if !send_record(&tx, api::picture_record(&header, &data)).await {
-                        info!("Stopped watching {name}'s screen.");
-                        watching.stop().await;
-                        return;
-                    }
-                    continue;
-                }
-                Some(FastEvent::Stats(s)) => {
-                    // A summary never waits for a slow viewer.
-                    let rec = fast_stats_record(&s, &now.encoder, now.hardware);
-                    let _ = tx.try_send(Bytes::from(api::json_record(&rec)));
-                    continue;
-                }
-                Some(FastEvent::Stalled { reason, waited_ms }) => {
-                    stalled_record(&name, reason, waited_ms)
-                }
-                Some(FastEvent::Resumed { started, changed }) => {
-                    seq_base = last_seq;
-                    pts_base = last_pts + 1_000_000 / now.fps.max(1) as u64;
-                    info!("{name}'s screen is back.");
-                    now = started;
-                    if changed {
-                        fast_started_record(&now, &peer)
-                    } else {
-                        serde_json::json!({"type": "resumed"})
-                    }
-                }
-                Some(FastEvent::Ended { reason, message }) => {
-                    break serde_json::json!({"type": "ended", "reason": reason.name(), "message": message});
-                }
-                None => {
-                    break serde_json::json!({
-                        "type": "ended", "reason": "error",
-                        "message": format!("{name} stopped sending pictures."),
-                    });
-                }
-            };
-            if !send_record(&tx, api::json_record(&record)).await {
-                info!("Stopped watching {name}'s screen.");
-                watching.stop().await;
-                return;
-            }
-        };
-        info!("{name}'s screen: {}", ended["message"]);
-        let _ = tx.send(Bytes::from(api::json_record(&ended))).await;
-    });
-    rx
 }
 
 #[cfg(test)]

@@ -22,6 +22,10 @@ tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 serde.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# Local speaker monitoring. No core, capture or peer networking in the tray.
+cpal.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation.workspace = true
 

@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.9     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.10     •     Apple silicon     •     macOS 14+
 
 Updating an existing Mac installation
 
@@ -29,13 +29,29 @@ Updating an existing Mac installation
 
 New installation or a second Mac
 
-1. Move Evani.Link.app to Applications and open it there. Use build 0.7.9
-   on both computers for the security and shortcut fixes. A plugin is optional.
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.10
+   on both computers for computer sound. The Codex plugin is optional.
 2. Connect to the same local network. Choose Add computer on both.
    Start on one computer and join from the other. Check the names and
    fingerprints on both computers before confirming. Skip this if paired.
 3. Pick the other computer by name on Home. Two Macs, two Windows PCs,
    or a Mac and a Windows PC can share in either direction.
+
+Screen, sound and jobs
+
+1. On Home, pick the receiver. Turn on Share from → Screen. The cog
+   next to Screen sets picture quality and whether to send computer sound.
+   On the receiver, turn on Use from → Screen. Mute affects Link speakers.
+   Evani Live has its own desktop audio control.
+2. For sound alone, with Screen off, turn on Share from → Computer sound.
+   On the other computer, turn on Use from → Computer sound. Use the
+   Computer sound cog to choose speakers for Link under Play through.
+   This sends apps, games and alerts. Microphone sharing stays separate.
+3. Approve screen or system audio capture on the sender if macOS asks.
+   Screen and speaker session grants end when Link quits. Your preferences
+   are kept. Check Screens for any other existing permissions and watchers.
+4. Share resources allows approved jobs from paired computers. Its cog
+   opens Settings. Switching it off and on keeps the saved job limits.
 
 Keyboard and mouse
 

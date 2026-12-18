@@ -49,7 +49,7 @@ pub struct FakeState {
     pub cache_bytes: u64,
     pub newest_version: Option<String>,
     /// "Share this screen" on this (fake) computer; off at start.
-    pub screen_sharing: bool,
+    pub screen: ShareState,
     /// "Let my other PC use this PC's camera" on this (fake) computer; off at start.
     pub camera_sharing: bool,
     /// "Allow peripherals" per paired (fake) computer, once set (0.6.4).
@@ -244,7 +244,7 @@ impl FakeCore {
                 quit_requested: false,
                 cache_bytes: 0,
                 newest_version: None,
-                screen_sharing: false,
+                screen: ShareState::new(false, Vec::new()),
                 camera_sharing: false,
                 peripherals: Vec::new(),
                 media: Vec::new(),
@@ -1697,7 +1697,7 @@ impl Core for FakeCore {
     }
 
     async fn screen_share(&self) -> ApiResult<ShareState> {
-        Ok(ShareState::new(self.lock().screen_sharing, Vec::new()))
+        Ok(self.lock().screen.clone())
     }
 
     async fn camera(&self) -> ApiResult<crate::camera::CameraState> {
@@ -1946,8 +1946,28 @@ impl Core for FakeCore {
     async fn set_screen_share(&self, req: ShareRequest) -> ApiResult<ShareState> {
         let share = {
             let mut s = self.lock();
-            s.screen_sharing = req.sharing;
-            ShareState::new(s.screen_sharing, Vec::new())
+            let mut next = ShareState::new(req.sharing, Vec::new());
+            next.quality = req.quality.unwrap_or(s.screen.quality);
+            next.sound_to = s.screen.sound_to.clone();
+            if req.sharing {
+                next.sound = req.sound.unwrap_or(s.screen.sound);
+                next.screen_to = match req.to {
+                    Some(id) => {
+                        let p = s
+                            .peers
+                            .iter()
+                            .find(|p| p.id == id)
+                            .ok_or_else(ApiError::unknown_peer)?;
+                        Some(ScreenPeer {
+                            id,
+                            name: p.name.clone(),
+                        })
+                    }
+                    None => s.screen.screen_to.clone(),
+                };
+            }
+            s.screen = next.clone();
+            next
         };
         self.changed();
         self.bus.publish(Event::ScreenShare {
@@ -1968,6 +1988,59 @@ impl Core for FakeCore {
             linked,
             now_ms(),
         ))
+    }
+
+    async fn set_screen_speaker(&self, req: crate::SpeakerRequest) -> ApiResult<ShareState> {
+        let state = {
+            let mut s = self.lock();
+            s.screen.sound_to = if let Some(id) = req.to {
+                let p = s
+                    .peers
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(ApiError::unknown_peer)?;
+                Some(ScreenPeer {
+                    id,
+                    name: p.name.clone(),
+                })
+            } else {
+                None
+            };
+            s.screen.clone()
+        };
+        self.changed();
+        self.bus.publish(Event::ScreenShare {
+            share: Box::new(state.clone()),
+        });
+        Ok(state)
+    }
+
+    async fn screen_sound(
+        &self,
+        id: &DeviceId,
+        standalone: bool,
+    ) -> ApiResult<mpsc::Receiver<Bytes>> {
+        if !self.lock().peers.iter().any(|p| &p.id == id) {
+            return Err(ApiError::unknown_peer());
+        }
+        if !standalone
+            && !self
+                .screen_watches
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .any(|(d, w)| d == id && w.strong_count() > 0)
+        {
+            return Err(ApiError::conflict(
+                "conflict",
+                "Open this screen before listening.",
+            ));
+        }
+        // Mock sources offer pictures alone. Report the real waiting state.
+        let (tx, rx) = mpsc::channel(1);
+        let paused = serde_json::json!({"type":"paused","reason":"sound_off"});
+        let _ = tx.try_send(Bytes::from(json_record(&paused)));
+        Ok(rx)
     }
 
     async fn screen_stream(

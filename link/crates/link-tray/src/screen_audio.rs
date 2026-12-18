@@ -1,0 +1,337 @@
+//! A single speaker monitor per computer, shared by both tray windows. A
+//! separate local API subscriber (for example a studio mix) has its own mute.
+use crate::Shared;
+use link_api::{Client, DeviceId, mic::MicRecord};
+use serde::Serialize;
+use std::{collections::HashMap, sync::Mutex, time::Duration};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+#[path = "sound_output.rs"]
+mod output;
+
+#[derive(Default)]
+pub(crate) struct Monitors(Mutex<HashMap<String, Entry>>);
+
+#[derive(Default)]
+struct Entry {
+    views: usize,
+    standalone: bool,
+    muted: bool,
+    output: Option<String>,
+    blocked: bool,
+    status: &'static str,
+    generation: u64,
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+#[derive(Serialize, Clone)]
+pub(crate) struct Snapshot {
+    id: String,
+    viewing: bool,
+    standalone: bool,
+    muted: bool,
+    status: &'static str,
+}
+
+impl Entry {
+    fn snapshot(&self, id: &DeviceId) -> Snapshot {
+        Snapshot {
+            id: id.to_string(),
+            viewing: self.views > 0,
+            standalone: self.standalone,
+            muted: self.muted,
+            status: if self.status.is_empty() {
+                "off"
+            } else {
+                self.status
+            },
+        }
+    }
+
+    fn mode(&self) -> Option<bool> {
+        if self.muted || self.blocked || (self.views == 0 && !self.standalone) {
+            None
+        } else {
+            Some(self.standalone)
+        }
+    }
+
+    fn refresh(&mut self, app: &AppHandle, id: &DeviceId, previous: Option<bool>, force: bool) {
+        let desired = self.mode();
+        if force || desired != previous || desired.is_none() {
+            if let Some(task) = self.task.take() {
+                task.abort();
+            }
+            self.generation += 1;
+            self.status = if self.views == 0 && !self.standalone {
+                "off"
+            } else if self.muted {
+                "muted"
+            } else if self.blocked {
+                "feedback"
+            } else {
+                "connecting"
+            };
+            if let Some(standalone) = desired {
+                let app = app.clone();
+                let id = id.clone();
+                let generation = self.generation;
+                let output = self.output.clone();
+                self.task = Some(tauri::async_runtime::spawn(async move {
+                    let shared = app.state::<Shared>().inner().clone();
+                    let Ok(client) = shared.client() else {
+                        return;
+                    };
+                    let update = |status: &'static str| {
+                        let change = {
+                            let mut map =
+                                shared.monitors.0.lock().unwrap_or_else(|p| p.into_inner());
+                            let Some(e) = map.get_mut(id.as_str()) else {
+                                return;
+                            };
+                            if e.generation != generation || e.status == status {
+                                return;
+                            }
+                            e.status = status;
+                            e.snapshot(&id)
+                        };
+                        let _ = app.emit("screen-audio", change);
+                    };
+                    monitor(client, &id, standalone, output, update).await;
+                }));
+            }
+        }
+    }
+}
+
+/// A picture viewer owns one lease. Dropping a late, failed or closed viewer
+/// releases only its lease. The independent speaker switch remains untouched.
+pub(crate) struct Lease(AppHandle, DeviceId);
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = change(&self.0, &self.1, "detach", None);
+    }
+}
+
+pub(crate) fn attach(
+    app: AppHandle,
+    id: DeviceId,
+    muted: Option<bool>,
+    output: Option<String>,
+) -> Lease {
+    let _ = change(
+        &app,
+        &id,
+        if muted == Some(true) {
+            "attach_muted"
+        } else {
+            "attach"
+        },
+        output,
+    );
+    Lease(app, id)
+}
+
+fn change(
+    app: &AppHandle,
+    id: &DeviceId,
+    action: &str,
+    output: Option<String>,
+) -> Result<Snapshot, String> {
+    let output = output.filter(|s| !s.is_empty() && s.len() <= 4096);
+    let shared = app.state::<Shared>();
+    let result = {
+        let mut map = shared.monitors.0.lock().unwrap_or_else(|p| p.into_inner());
+        let e = map.entry(id.to_string()).or_default();
+        let before = e.mode();
+        match action {
+            "status" => return Ok(e.snapshot(id)),
+            "attach" | "attach_muted" => {
+                if e.views == 0 && !e.standalone {
+                    e.muted = action == "attach_muted";
+                    e.output = output;
+                }
+                e.views += 1;
+            }
+            "detach" => e.views = e.views.saturating_sub(1),
+            "listen" => {
+                e.output = output;
+                e.standalone = true;
+                e.muted = false;
+            }
+            "stop" => {
+                e.standalone = false;
+                if e.views > 0 {
+                    e.muted = true;
+                }
+            }
+            "output" => e.output = output,
+            "mute" => e.muted = true,
+            "unmute" => e.muted = false,
+            "retry" => {}
+            _ => return Err("Unknown computer sound action.".into()),
+        }
+        e.refresh(app, id, before, matches!(action, "retry" | "output"));
+        e.snapshot(id)
+    };
+    let _ = app.emit("screen-audio", result.clone());
+    Ok(result)
+}
+
+#[tauri::command]
+pub(crate) fn screen_audio(
+    window: WebviewWindow,
+    id: String,
+    action: String,
+    output: Option<String>,
+) -> Result<Snapshot, String> {
+    if !matches!(
+        action.as_str(),
+        "status" | "mute" | "unmute" | "retry" | "listen" | "stop" | "output"
+    ) || (window.label() != "main"
+        && (window.label() != crate::REMOTE_WINDOW
+            || matches!(action.as_str(), "listen" | "stop" | "output")))
+    {
+        return Err("Use the Evani.Link sound controls.".into());
+    }
+    let id = DeviceId::parse(&id).map_err(|e| e.message.clone())?;
+    change(window.app_handle(), &id, &action, output)
+}
+
+// WASAPI includes our own playback. When this PC is also sending its speaker
+// mix to that peer, suppress the return monitor to avoid an audio feedback loop.
+#[cfg(windows)]
+pub(crate) fn sending(app: &AppHandle, share: &link_api::ShareState) {
+    let shared = app.state::<Shared>();
+    let mut map = shared.monitors.0.lock().unwrap_or_else(|p| p.into_inner());
+    for id in share
+        .sound_to
+        .iter()
+        .chain(share.watchers.iter())
+        .map(|p| p.id.to_string())
+    {
+        map.entry(id).or_default();
+    }
+    let mut changed = Vec::new();
+    for (name, e) in map.iter_mut() {
+        let Ok(id) = DeviceId::parse(name) else {
+            continue;
+        };
+        let blocked = share.sound_to.as_ref().is_some_and(|p| p.id == id)
+            || (share.sharing && share.sound && share.watchers.iter().any(|p| p.id == id));
+        if blocked != e.blocked {
+            let before = e.mode();
+            e.blocked = blocked;
+            e.refresh(app, &id, before, false);
+            changed.push(e.snapshot(&id));
+        }
+    }
+    drop(map);
+    for one in changed {
+        let _ = app.emit("screen-audio", one);
+    }
+}
+
+async fn monitor(
+    client: &Client,
+    id: &DeviceId,
+    standalone: bool,
+    output: Option<String>,
+    update: impl Fn(&'static str),
+) {
+    let mut failures = 0u32;
+    loop {
+        let result = if standalone {
+            client.speaker_stream(id).await
+        } else {
+            client.screen_sound(id).await
+        };
+        let mut player = None;
+        if let Ok(mut stream) = result {
+            while let Ok(Some(Ok(record))) =
+                tokio::time::timeout(Duration::from_secs(12), stream.next()).await
+            {
+                match record {
+                    MicRecord::Json(v) if v["type"] == "started" => {
+                        if v["channels"] != 2
+                            || v["sample_rate"] != output::HZ
+                            || v["frame_samples"] != output::SAMPLES
+                            || v["codec"] != "pcm_s16le"
+                            || v["source"]["id"] != id.as_str()
+                        {
+                            update("unsupported");
+                            return;
+                        }
+                        let preferred = output.clone();
+                        player = tokio::task::spawn_blocking(move || {
+                            output::Player::open(preferred.as_deref())
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        if player.is_none() {
+                            update("output");
+                            return;
+                        }
+                        failures = 0;
+                        update("playing");
+                    }
+                    MicRecord::Json(v) if v["type"] == "paused" => {
+                        player = None;
+                        update("waiting");
+                        failures = 0;
+                    }
+                    MicRecord::Json(v) if v["type"] == "ended" => match v["reason"].as_str() {
+                        Some("unsupported") => {
+                            update("unsupported");
+                            return;
+                        }
+                        Some("unavailable") => {
+                            update("source");
+                            return;
+                        }
+                        _ => break,
+                    },
+                    MicRecord::Audio(block) if !player.as_ref().is_some_and(|p| p.push(&block)) => {
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        drop(player);
+        failures += 1;
+        if failures > 5 {
+            update("disconnected");
+            return;
+        }
+        update("reconnecting");
+        tokio::time::sleep(Duration::from_millis(300 * (1 << failures.min(4)))).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn closing_a_window_keeps_speaker_mode_and_muting_stops_only_monitor() {
+        let mut e = Entry {
+            views: 2,
+            ..Default::default()
+        };
+        assert_eq!(e.mode(), Some(false));
+        e.views -= 1;
+        assert_eq!(e.mode(), Some(false));
+        e.standalone = true;
+        e.views -= 1;
+        assert_eq!(e.mode(), Some(true));
+        e.muted = true;
+        assert_eq!(e.mode(), None);
+        e.muted = false;
+        e.blocked = true;
+        assert_eq!(e.mode(), None);
+        e.blocked = false;
+        e.standalone = false;
+        assert_eq!(e.mode(), None);
+    }
+}

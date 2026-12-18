@@ -23,7 +23,7 @@
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Share your screen with paired computers when you enable Screens in Evani Link.</string>
+  <string>Share your screen and, when selected, computer sound with paired computers in Evani Link.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Share microphone audio with a paired computer when you enable microphone sharing.</string>
   <key>NSCameraUsageDescription</key>

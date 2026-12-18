@@ -138,7 +138,7 @@ pub struct MicRequest {
 }
 
 /// A sound record: 4-byte big-endian length, then kind 3, flags, seq, pts_us and
-/// captured_unix_ms (big-endian), then the samples (s16le, mono, 48 kHz).
+/// captured_unix_ms (big-endian), then the samples (s16le at 48 kHz, mono for a microphone or stereo for screen sound).
 pub fn audio_record(
     gap: bool,
     seq: u64,

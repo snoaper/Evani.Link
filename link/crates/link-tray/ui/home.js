@@ -6,10 +6,10 @@ const home = {
   keychain: null, granting: {},
   micSetup: null, macInput: null, micDraft: null, micVersion: 0, pickerVersion: 0,
   peer: null, direction: 'send', panel: null, pending: new Set(),
-  camera: null, mic: null, peripherals: null, receiving: {}, outputs: null, output: '',
+  camera: null, mic: null, speakerOutputs: null, peripherals: null, receiving: {}, outputs: null, output: '',
   versions: {}, receiverVersion: 0, error: '', loaded: false, lastView: null,
 }
-const deviceNames = { keyboard: 'Keyboard & mouse', clipboard: 'Clipboard', mic: 'Microphone', camera: 'Camera' }
+const deviceNames = { keyboard: 'Keyboard & mouse', clipboard: 'Clipboard', mic: 'Microphone', camera: 'Camera', screen:'Screen', sound:'Computer sound', resources:'Share resources' }
 
 function homeIcon(kind) {
   const shape = {
@@ -17,6 +17,10 @@ function homeIcon(kind) {
     clipboard: '<path d="M9 4.5H6.5a2 2 0 0 0-2 2V20a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2H15"/><rect x="9" y="2" width="6" height="4" rx="2"/>',
     mic: '<rect x="8.5" y="1.7" width="7" height="13" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22"/>',
     camera: '<rect x="1.5" y="5.8" width="15" height="12.4" rx="2.2"/><path d="m16.5 10 5.7-3.8v11.6L16.5 14"/>',
+    screen: '<rect x="2" y="3.5" width="20" height="14" rx="2"/><path d="M12 17.5V21m-5 0h10"/>',
+    sound: '<path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
+    resources: '<rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>',
+    gear: '<path d="m9.7 3 .5-1h3.6l.6 2.4 2 .9 2.2-1.2 2.5 2.5-1.2 2.2.9 2 2.2.5v3.4l-2.3.6-.9 2 1.2 2.1-2.5 2.5-2.2-1.2-2 .9-.5 2.4h-3.6l-.6-2.4-2-.9-2.2 1.2L3 19.4l1.2-2.1-.9-2-2.3-.6v-3.4l2.3-.6.9-2L3 6.6l2.5-2.5 2.2 1.2 2-.9Z" transform="translate(1 1) scale(.91)"/><circle cx="12" cy="12.8" r="3.25"/>',
     arrange: '<rect x="9" y="9" width="14" height="10" rx="1.8"/><path d="M6 14H3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2"/>',
     down: '<path d="m5 9 7 7 7-7"/>',
   }
@@ -123,6 +127,8 @@ async function refreshHome() {
     }).catch(() => {})
   }
   refreshMicSetup().catch(() => {})
+  loadShare()
+  if (TAURI && selectedComputer()) controlScreenAudio(selectedComputer().id,'status').catch(() => {})
   const keys = ['input', 'clipboard', 'peripherals', 'mic', 'camera']
   await Promise.all(keys.map(async key => {
     const version = home.versions[key] = (home.versions[key] || 0) + 1
@@ -172,7 +178,7 @@ function renderMediaActive() {
 function homeRow(kind, action, note = '') {
   return `<div class="home-row">
     ${homeIcon(kind)}<div class="device-label"><strong>${esc(deviceNames[kind])}</strong>${note ? `<small>${esc(note)}</small>` : ''}</div>
-    ${action}</div>`
+    <div class="row-control">${action}</div>${homeGear(kind)}</div>${quickSettings(kind)}`
 }
 
 function homeSwitch(kind, on, label, disabled = false) {
@@ -196,7 +202,7 @@ function shareRows(peer, name, input, mobile) {
   const hint = unavailable ? (narrow ? 'Requires Evani Premium' : 'Update Evani.Link on this computer') :
     waiting ? 'On ' + name + ', allow this computer under Use from.' :
     receive ? 'Allow ' + name + ' to control this computer.' : ''
-  let rows = homeRow('keyboard', homeSwitch(role, on, label, unavailable && !on), hint)
+  let rows = quickRows(peer,name) + homeRow('keyboard', homeSwitch(role, on, label, unavailable && !on), hint)
   const copied = kvm.clip?.peers?.find(x => x.peer.id === peer.id)
   if (receive) {
     rows += homeRow('clipboard', homeAction('paste', 'Copy here', !copied || !!kvm.pasting), copied?.text || 'Nothing shared yet')
@@ -279,13 +285,13 @@ function micControls(peer, name, receive, mobile) {
   }
   const chosen = setup?.inputs?.find(x => x.id === prefs.input)
   const hint = typeof granted !== 'boolean' ? 'Update Evani.Link on this computer' :
-    picking && !share ? 'Choose a mic to finish sharing' :
+    picking && !share ? (home.micDraft.setupOnly ? 'Choose your default' : 'Choose a mic to finish sharing') :
     share ? [(chosen?.name || (prefs.input ? 'Mic disconnected' : 'System microphone')),
       prefs.follow ? 'Follow mouse' : 'Both computers',
       home.mic?.in_use_by?.id === id ? 'In use' : prefs.local && setup?.live ? 'In use here' : ''].filter(Boolean).join(' · ') :
     mobile ? 'Local network only' : ''
-  const change = share && !picking ? homeAction('choose-mic', 'Change') : ''
-  const toggle = homeSwitch('mic', share || picking, 'Share microphone with ' + name, typeof granted !== 'boolean')
+  const change = ''
+  const toggle = homeSwitch('mic', share || (picking && !home.micDraft?.setupOnly), 'Share microphone with ' + name, typeof granted !== 'boolean')
   return homeRow('mic', '<div class="mic-actions">' + change + toggle + '</div>', hint) +
     (picking ? pickerPanel(peer, name, share) : '')
 }
@@ -396,7 +402,7 @@ function pickerPanel(peer, name, sharing) {
       ${home.peripherals?.peers?.some(p=>p.id!==peer.id && p.media?.mic) ? '<p>This choice also applies to the other computers you share your mic with.</p>' : ''}
       <div class="mic-actions mic-footer">
         ${homeAction('dismiss-mic','Cancel')}
-        <button class="btn primary" data-home="save-mic" ${disabled ? 'disabled' : ''}>${sharing ? 'Save' : 'Share microphone'}</button>
+        <button class="btn primary" data-home="save-mic" ${disabled ? 'disabled' : ''}>${sharing || d.setupOnly ? 'Save' : 'Share microphone'}</button>
       </div>
     </div>`
 }
@@ -412,14 +418,14 @@ async function refreshMicSetup() {
   }
 }
 
-function chooseMicrophone(id) {
+function chooseMicrophone(id, setupOnly=false) {
   const request = ++home.pickerVersion
   return saveChoice('pick-mic', async () => {
     await refreshMicSetup()
     if (request !== home.pickerVersion || home.peer !== id || home.direction !== 'send') return
     const prefs = home.micSetup?.preferences
     if (!prefs) throw new Error('Update Evani.Link on this computer to choose a microphone.')
-    home.micDraft = {peer:id, input:prefs.input || '', follow:prefs.follow, mouse:prefs.mouse || ''}
+    home.micDraft = {peer:id, setupOnly, input:prefs.input || '', follow:prefs.follow, mouse:prefs.mouse || ''}
     home.panel = 'choose-mic'
   })
 }
@@ -444,7 +450,7 @@ function saveMicrophone(id) {
     await configureMic({action:'choose',input:d.input,follow:d.follow,mouse:d.follow && d.mouse || null})
     if (home.micDraft !== d || home.peer !== id || home.panel !== 'choose-mic') return
     dismissMic()
-    if (!update) await setMedia(id,'mic',true)
+    if (!update && !d.setupOnly) await setMedia(id,'mic',true)
   })
 }
 
@@ -572,6 +578,7 @@ function drawHome() {
     ${notice}
     ${keychainCard()}
     ${home.error ? `<div class="home-error" role="alert"><span>${esc(home.error)}</span>${homeAction('dismiss','Dismiss')}</div>` : ''}
+    ${viewer.id ? `<div id="home-preview" data-view="${esc(viewer.id)}"></div>` : ''}
     <section class="share-card" aria-label="Share devices">
       <div class="direction" role="group" aria-label="Sharing direction">
         <button data-home="send" aria-pressed="${!receive}">Share from ${mac ? 'this Mac' : 'this PC'}</button>
@@ -587,7 +594,7 @@ function renderHome() {
   if (state.screen !== 'home' || state.macStartup) return
   const el = $('#screen-home')
   const html = drawHome()
-  if (home.lastView === html) return
+  if (home.lastView === html && (!viewer.id || el.contains(viewer.el))) return
   const current = el.contains(document.activeElement) ? document.activeElement : null
   const focus = current?.id ? '#' + current.id :
     current?.dataset.macAccess ? '[data-mac-access="' + current.dataset.macAccess + '"]' :
@@ -595,6 +602,10 @@ function renderHome() {
     current?.dataset.toggle ? '[data-toggle="' + current.dataset.toggle + '"]' : null
   home.lastView = html
   el.innerHTML = html
+  if (viewer.id && el.querySelector('#home-preview')) {
+    el.querySelector('#home-preview').appendChild(viewerElement())
+    updateViewerText()
+  }
   if (focus) el.querySelector(focus)?.focus({ preventScroll: true })
 }
 
@@ -665,10 +676,16 @@ async function homeClick(button) {
   const peer = selectedComputer()
   if (!peer || peer.id !== home.peer || state.down) return
   const {id} = peer
+  if (action?.startsWith('prefs-') || ['wide-screen','retry-sound','speaker-only','local-mute','send-speaker','stop-speaker'].includes(action)) return quickClick(action,id)
   if (toggle) {
     const allowed = button.getAttribute('aria-checked') !== 'true'
+    if (['view-screen','share-screen','play-sound','send-sound','resources'].includes(toggle)) return quickToggle(toggle, allowed, peer)
     if (toggle === 'mic') {
-      if (allowed) return chooseMicrophone(id)
+      if (allowed) {
+        const saved = home.micSetup?.preferences?.input
+        if (saved && home.micSetup.inputs?.some(x => x.id === saved) && !home.micDraft) return setMedia(id,'mic',true)
+        return chooseMicrophone(id)
+      }
       dismissMic()
       if (!home.peripherals?.peers?.find(x => x.id === id)?.media?.mic || !home.mic?.sharing) return renderHome()
       return setMedia(id, 'mic', false)
@@ -767,13 +784,16 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }, 3000)
   el.addEventListener('change', e => {
+    if (['home-screen-default','home-monitor-default','home-quality','home-speakers'].includes(e.target.id)) return quickDefault(e.target)
     if (e.target.id === 'home-peer') {
       if (e.target.value === '+') {
         e.target.value = home.peer
         return show('add')
       }
       dismissMic()
+      if (viewer.id && viewer.id !== e.target.value) stopWatching()
       home.peer = e.target.value
+      if (TAURI) controlScreenAudio(home.peer,'status').catch(() => {})
       home.output = ''
       home.panel = null
       home.error = ''

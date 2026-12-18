@@ -4,6 +4,13 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Shared viewers, computer sound and Home, Mac and Windows build 0.7.10 — 18 December 2026
+
+- Link and other local viewers such as Evani Live share one picture stream per remote computer. Late joiners start with a key picture. A slow or closing viewer no longer replaces an active one. Update the receiving computer to stop the reconnect loop.
+- Share stereo computer sound alongside a screen or send it by itself to a selected paired computer. The Link speaker mute is independent of a studio mix. Sound needs this build on both sides. A picture from an older computer can still be viewed.
+- Home has switches and settings cogs for Screen, Computer sound, Share resources, Keyboard & mouse, Clipboard, Microphone and Camera. A saved microphone can be used again with one click. The job switch preserves the existing conditions and applies to paired computers.
+- Starting Link does not enable a new picture or computer sound grant. The existing microphone driver, Codex plugin and Link protocol remain compatible.
+
 ## Security and Windows keyboard shortcuts, Mac and Windows build 0.7.9 — 18 December 2026
 
 - Updated the locked versions of `serde_json`, `url`, `cookie` and `curve25519-dalek` and their related dependencies. Regenerated the third-party notices for both platforms.

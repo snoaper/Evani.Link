@@ -402,6 +402,7 @@ pub struct Product {
     pub(crate) screen_seen: screen::SeenSources,
     /// The screens watched through the local API now (to ask one for a key picture).
     pub(crate) screen_watches: screen::RunningWatches,
+    pub(crate) screen_sound: screen::SoundSharing,
     /// This PC's camera, lent to the PCs "Allow peripherals" is on for, and who uses it
     /// (0.6.4).
     pub camera: link_screen::ScreenShare,
@@ -738,6 +739,7 @@ impl Product {
             screen: screen_share.clone(),
             screen_seen: screen::SeenSources::default(),
             screen_watches: screen::RunningWatches::default(),
+            screen_sound: screen::SoundSharing::default(),
             camera: camera_share.clone(),
             camera_seen: screen::SeenSources::default(),
             camera_rx: camera::Receiving::new(camera::host_from_env()),
@@ -1090,6 +1092,8 @@ impl Product {
         }
         self.jobs_forget(key);
         self.app_forget_peer(key);
+        self.screen_watches.forget(key);
+        self.screen_sound.forget(key);
         self.camera_forget(key);
         self.mic_forget(key);
         self.peripherals_forget(key);
@@ -1292,6 +1296,8 @@ impl Product {
 
     /// Clean stop: `Goodbye (quitting)`, engines, the API, then the endpoint.
     pub async fn stop(&self) {
+        self.screen_watches.close();
+        self.screen_sound.close();
         // Once this stop ends, or is cut short, nothing more is written to the key
         // store: a check still running then writes no more, so `uninstall --purge`
         // after the stop is final.

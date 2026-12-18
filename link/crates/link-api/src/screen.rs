@@ -45,6 +45,14 @@ pub enum ScreenQuality {
 pub struct ShareState {
     /// "Share this screen" is on. Always off when the agent starts.
     pub sharing: bool,
+    /// Explicitly include speaker audio with this screen session.
+    #[serde(default)]
+    pub sound: bool,
+    /// Independent speaker destination for this session, off at startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_to: Option<ScreenPeer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_to: Option<ScreenPeer>,
     /// The computers watching this screen now.
     pub watchers: Vec<ScreenPeer>,
     pub text: String,
@@ -75,6 +83,9 @@ impl ShareState {
         };
         ShareState {
             sharing,
+            sound: false,
+            sound_to: None,
+            screen_to: None,
             watchers,
             text,
             quality: ScreenQuality::default(),
@@ -99,12 +110,26 @@ impl ShareState {
 
 /// `PUT /v1/screen/share` body. `quality`, when given, also sets the picture
 /// quality (watchers' pictures restart at the new quality).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShareRequest {
+    /// Home starts a narrow picture share. Omit to keep the current scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<DeviceId>,
     pub sharing: bool,
+    /// Omit for a picture-only start or an unchanged running session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<ScreenQuality>,
+}
+
+/// A named paired computer may play this PC's sound without its picture.
+/// `null` stops this grant and never changes screen sharing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeakerRequest {
+    pub to: Option<DeviceId>,
 }
 
 /// One paired computer that shares its screen.

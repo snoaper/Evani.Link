@@ -585,6 +585,28 @@ async fn handle_inner<C: Core>(
             let rx = core.screen_stream(&id, q).await?;
             base_response(StatusCode::OK, SCREEN_STREAM_TYPE, ApiBody::Lines(rx))
         }
+        RouteId::SetScreenSpeaker => {
+            let req: crate::SpeakerRequest = parse_json(&headers, &body)?;
+            ok(&core.set_screen_speaker(req).await?)
+        }
+        RouteId::ScreenSound => {
+            let id = param(&p, DeviceId::parse)?;
+            let standalone = match query.as_deref() {
+                None | Some("") | Some("standalone=0") => false,
+                Some("standalone=1") => true,
+                _ => {
+                    return Err(ApiError::bad_request(
+                        "Use standalone=1 for sound without a picture.",
+                    ));
+                }
+            };
+            let rx = core.screen_sound(&id, standalone).await?;
+            base_response(
+                StatusCode::OK,
+                crate::mic::MIC_STREAM_TYPE,
+                ApiBody::Lines(rx),
+            )
+        }
         RouteId::ScreenKey => ok(&core.screen_key(&param(&p, DeviceId::parse)?).await?),
         RouteId::Input => ok(&core.input().await?),
         RouteId::SetInput => {

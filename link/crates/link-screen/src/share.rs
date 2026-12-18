@@ -54,6 +54,10 @@ pub type AnnounceHook = Arc<dyn Fn(EndpointId, ShareStatus) + Send + Sync>;
 /// side's own decision and isn't asked here.
 pub type LendHook = Arc<dyn Fn(&EndpointId) -> Result<(), String> + Send + Sync>;
 
+/// A stereo side stream for a named, active screen watcher. The agent
+/// applies the separate owner consent and stops capture on permission changes.
+pub type SoundHook = Arc<dyn Fn(EndpointId, SendStream, RecvStream) + Send + Sync>;
+
 /// The per-computer watch signal on a connection of its own: running, ended quietly (the
 /// computer connected again, it was unpaired, its link went away), or no longer lent to it.
 pub(crate) const WATCH_RUNNING: u8 = 0;
@@ -202,6 +206,7 @@ pub(crate) struct Inner {
     watchers_tx: watch::Sender<usize>,
     next_id: AtomicU64,
     announce: RwLock<Option<AnnounceHook>>,
+    sound: RwLock<Option<SoundHook>>,
     remote_view: RwLock<Option<RemoteViewHook>>,
     lend: RwLock<Option<LendHook>>,
     last_size: Mutex<Option<(u32, u32)>>,
@@ -249,6 +254,7 @@ impl ScreenShare {
                 watchers_tx: watch::Sender::new(0),
                 next_id: AtomicU64::new(1),
                 announce: RwLock::new(None),
+                sound: RwLock::new(None),
                 remote_view: RwLock::new(None),
                 lend: RwLock::new(None),
                 last_size: Mutex::new(None),
@@ -438,6 +444,30 @@ impl ScreenShare {
             .unwrap_or_else(|p| p.into_inner()) = Some(hook);
     }
 
+    pub fn on_sound(&self, hook: SoundHook) {
+        *self.inner.sound.write().unwrap_or_else(|p| p.into_inner()) = Some(hook);
+    }
+
+    /// Common pairing, connection and shutdown checks for both sound modes.
+    pub fn sound_link_ok(&self, peer: &EndpointId) -> bool {
+        self.inner.cfg.kind == ShareKind::Screen
+            && !*self.inner.closing.borrow()
+            && (self.inner.gate)(peer).is_ok()
+    }
+
+    /// A camera grant, input-only view or stale stream cannot authorize sound.
+    pub fn may_send_sound(&self, peer: &EndpointId) -> bool {
+        let watching = self
+            .inner
+            .watchers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .any(|(_, key)| key == peer);
+        // Gate and lending callbacks may re-enter the product. Hold no locks here.
+        watching && self.sharing() && self.sound_link_ok(peer) && self.lend_to(peer).is_ok()
+    }
+
     /// Sets who may watch while sharing is off (see [`RemoteViewHook`]).
     pub fn on_remote_view(&self, hook: RemoteViewHook) {
         *self
@@ -555,6 +585,23 @@ impl ScreenShare {
             return Ok(());
         }
         match req {
+            ScreenRequest::Sound => {
+                let hook = self
+                    .inner
+                    .sound
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone();
+                if let Some(hook) = hook
+                    && self.sound_link_ok(&peer)
+                {
+                    hook(peer, send, recv);
+                } else {
+                    crate::sound::send(&mut send, &crate::sound::Sound::Ended).await?;
+                    let _ = send.finish();
+                }
+                Ok(())
+            }
             ScreenRequest::Announce(st) => {
                 let hook = self
                     .inner

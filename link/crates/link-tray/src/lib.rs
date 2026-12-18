@@ -427,7 +427,11 @@ pub fn one_copy_names(api_address: &str) -> (String, String) {
 /// `GET /v1/screen/sources/{id}/stream`: a picture stream, not one answer.
 pub fn is_screen_stream(path: &str) -> bool {
     let path = path.split('?').next().unwrap_or(path);
-    path.starts_with("/v1/screen/sources/") && path.trim_end_matches('/').ends_with("/stream")
+    path.starts_with("/v1/screen/sources/")
+        && matches!(
+            path.trim_end_matches('/').rsplit('/').next(),
+            Some("stream" | "sound")
+        )
 }
 
 // ------------------------------------------------ the windows' web view (WebView2)
@@ -865,6 +869,7 @@ mod tests {
         assert!(allowed_request("GET", "/v1/screen/sources").is_ok());
         assert!(allowed_request("PUT", "/v1/screen/share").is_ok());
         assert!(allowed_request("GET", "/v1/screen/sources/abcd/stream?codec=jpeg").is_err());
+        assert!(allowed_request("GET", "/v1/screen/sources/abcd/sound").is_err());
         assert!(allowed_request("GET", "/v1/camera/sources/abcd/stream").is_err());
         assert!(allowed_request("GET", "/v1/mic/sources/abcd/stream?foo").is_err());
         assert!(allowed_request("POST", "/v1/mic/sources/abcd/listen").is_err());

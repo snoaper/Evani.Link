@@ -701,7 +701,7 @@ Typical use (the "Receive from Evani PCs" panel):
 
 1. On opening the panel and on **Look again**: `GET /v1/screen/sources`. Empty list: show `text` (it says to open Evani on the other PC and turn on sharing) and a **Look again** button.
 2. Follow `screen_sources` events from `GET /v1/events`: a computer that turns sharing on or off is announced at once, so the list updates without polling.
-3. On picking a source: `GET /v1/screen/sources/{id}/stream?codec=h264,jpeg`; show pictures until the `ended` record or until you close the request (closing it stops the other computer's capture at once).
+3. On picking a source: `GET /v1/screen/sources/{id}/stream?codec=h264,jpeg`; show pictures until the `ended` record or until you close the request (the last local viewer releases the shared watch).
 4. "Share this screen" toggle: `GET` / `PUT /v1/screen/share`; follow `screen_share` events (they also say who is watching).
 
 ### `GET /v1/screen/share`
@@ -716,6 +716,8 @@ Typical use (the "Receive from Evani PCs" panel):
 
 `text`: "This screen isn't shared.", "Sharing this screen with your paired computers on this network.", "Omen 16 is watching this screen." or "2 computers are watching this screen."
 
+Build 0.7.10 adds `sound` (computer sound included with this screen session), optional `screen_to` (the selected screen recipient) and optional `sound_to` (the separate speaker recipient). Each recipient has `id` and `name`. Older agents omit these fields. A speaker can be enabled while `sharing` is false.
+
 Also, when known: `quality` (`best`, `balanced` or `low_delay`) and `encoder`, the graphics card's video encoder this computer shares with (for example `"NVIDIA (NVIDIA H.264 Encoder MFT)"`), absent when it has none that works now.
 
 **Picture mode (0.6.3).** Evani.Link makes video (H.264) only on the graphics card: NVIDIA's encoder called directly, or any card's (NVIDIA, AMD, Intel) through Windows' Media Foundation. There is no software video encoder. A computer whose card has no video encoder, or whose encoder doesn't open, sends its screen as pictures (JPEG, up to 1920 × 1080 at 30 a second): picture mode. Every viewer shows pictures, older ones too. If the card's encoder stops part way through a watch, that watch starts again by itself (a `stalled` record, then a new `started` with `"codec":"jpeg"` on the same open stream) and carries on in picture mode; for a minute after, new watches are in picture mode too. While a computer is in picture mode its share state says so in one short plain line, `picture_mode`, for the screen card:
@@ -727,9 +729,13 @@ Also, when known: `quality` (`best`, `balanced` or `low_delay`) and `encoder`, t
 
 ### `PUT /v1/screen/share`
 
-Body `{"sharing": true}` or `{"sharing": false}`. Answers as `GET /v1/screen/share`. Turning it on tells every linked computer on this network at once (they get a `screen_sources` event); turning it off ends every watcher's pictures with an `ended` record (`sharing_stopped`). Errors: 400 `bad_request`, 403 `read_only_token`.
+Send `{"sharing":true,"to":"<DeviceId>","sound":true}` for a Home session with one paired computer on a direct link. The optional `quality` field sets the saved picture quality. Omitting `to` keeps the current scope for a running session. Starting from off without `to` uses the general Screens switch. Omitting `sound` starts with pictures alone or preserves a running session’s choice. A legacy `{"sharing":true}` request cannot enable sound by itself. The response has the same shape as `GET /v1/screen/share`. This write requires the full local token.
 
-With "Allow peripherals" (0.6.4, section 11): `sharing` stays this computer's own "Share this screen" switch, for the PCs the switch isn't chosen for. A PC the switch is on for sees the screen either way (it is listed in `watchers` while it watches, and `text` says "Shared only with the PCs Allow peripherals is on for." when nobody does); a PC it is off for never does, whatever `sharing` says, and turning `sharing` off ends only the pictures of the PCs it no longer lends to.
+A named session grants the selected computer this screen independently of older combined settings. `{"sharing":false}` ends this session and its included sound. Any viewer losing access receives `ended` with `sharing_stopped`. Existing combined **Allow peripherals** grants, remote-control views and explicitly enabled separate speakers have their own lifetimes. Switching **Allow peripherals** off for a computer also revokes its named screen and speaker grants. Check `watchers` for current viewers.
+
+### `PUT /v1/screen/sound`
+
+With the full local token, send `{"to":"<DeviceId>"}` to allow a selected paired computer on a direct link to play this computer’s output without a picture. Send `{"to":null}` to stop this independent grant. The response is the updated `ShareState`. This request changes neither microphone access nor screen sharing. A screen that includes sound can still supply sound to a viewer while it is watching. Both new session grants clear when the agent exits.
 
 ### `GET /v1/screen/sources`
 
@@ -775,7 +781,7 @@ Picture record header (big-endian):
 | 1 | 1 | flags: bit 0 = key picture (a decoder can start here) |
 | 2 | 2 | width |
 | 4 | 2 | height |
-| 6 | 8 | `seq`: always going up. No gaps on the link's own stream (`"transport":"classic"`); on a screen connection (`"fast"`) a gap means pictures were given up on the way, and the picture after a gap is a key picture |
+| 6 | 8 | `seq`: always going up. A gap means pictures were dropped in transit or by a slow local reader. The picture after a gap is a key picture |
 | 14 | 8 | `pts_us`: microseconds since the first picture (use as the WebCodecs timestamp) |
 | 22 | 8 | `captured_unix_ms`: when the screen was captured, on the sharing computer's clock |
 | 30 | rest | the picture: one H.264 access unit in **Annex-B** form (start codes; each key picture carries its SPS and PPS), or one JPEG |
@@ -824,7 +830,15 @@ ctx.drawImage(bmp, 0, 0); bmp.close()
 
 From Node (Evani.App's main process), read the stream with `http.request({ socketPath, path: '/v1/screen/sources/<id>/stream?codec=h264,jpeg', ... })` as in section 1.4, split it into records by their 4-byte length, and pass each record (an `ArrayBuffer`) to the window; `req.destroy()` stops watching. The tray window's `link-tray/ui/screens.js` is a complete reference viewer (both codecs).
 
-Pictures are paced end to end: the sharing computer keeps at most 2 pictures waiting for the watching agent, and the watching agent passes the next one on only after you read the last, so a slow viewer or link lowers the frame rate instead of building a delay.
+**Local viewers in build 0.7.10.** Each local app opens its own HTTP request. The receiving agent shares one remote watch per computer across up to 16 local viewers. The `stats.local_viewers` field reports the local count. A new viewer receives the current description and starts at a key picture. If the combined codec, size or frame rate limits require a change, the viewers receive a new `started` description. An incompatible request fails without replacing the existing view. A slow reader has a bounded queue and must resynchronise at a key picture. Closing one request leaves the others running. Closing the final request releases the remote watch.
+
+### `GET /v1/screen/sources/{id}/sound`
+
+Requires the full local token and an open picture watch for this computer. A request without an active watch returns 409. Closing the last picture reader also releases its associated sound readers. For an independent speaker, append `?standalone=1`. This permits a local request to remain open without a picture. Only the sender can grant sound. Without a watching computer the sender requires a matching separate speaker grant. Several local readers can use the same incoming audio stream. Close just your audio request to mute your output.
+
+Success returns `application/x-evani-audio`, with the same four-byte big-endian record lengths as the picture stream. Kind 1 contains JSON. A `started` record declares `pcm_s16le`, 48,000 Hz, two channels. A `paused` record with `sound_off` means to wait for the sender. Skip `idle` records. An `ended` record gives the reason, including `unsupported` for an older sender or `unavailable` for a capture problem. Sound failure leaves the picture open.
+
+Kind 3 carries a 26-byte header. Byte 1 has bit 0 set after a gap. Three unsigned 64-bit big-endian integers at offsets 2, 10 and 18 contain sequence, presentation time in microseconds and capture time in Unix milliseconds. The payload is 960 interleaved stereo frames (3,840 bytes, 20 ms) of signed little-endian 16-bit samples. The microphone uses a separate permission and stream.
 
 ### `POST /v1/screen/sources/{id}/key`
 

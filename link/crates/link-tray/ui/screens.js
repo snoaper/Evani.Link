@@ -26,6 +26,8 @@ const viewer = {
   id: null,
   name: '',
   token: null, // screen_watch number (app) or AbortController (bridge)
+  generation: 0,
+  painter: null,
   decoder: null,
   codec: null,
   waitingForKey: true,
@@ -51,6 +53,7 @@ function viewerElement() {
   el.innerHTML = `
     <div class="between viewer-head">
       <div class="grow"><h3 id="viewer-name"></h3><p class="muted small" id="viewer-status" role="status"></p></div>
+      <button class="btn" id="viewer-sound" hidden>Mute</button>
       <button class="btn" id="viewer-stop">Stop watching</button>
     </div>
     <div class="viewer-frame"><canvas id="viewer-canvas" width="1280" height="720" aria-label="The other PC's screen"></canvas></div>`
@@ -70,7 +73,9 @@ function updateViewerText() {
   let text = viewer.status
   if (!viewer.ended && !viewer.stalled && viewer.frames > 0) text = `Live · ${viewer.fps} pictures a second · ${viewer.size}`
   if (viewer.ended) text = viewer.ended
-  viewer.el.querySelector('#viewer-status').textContent = text
+  const sound = viewer.ended ? '' : audioText(viewer.id)
+  viewer.el.querySelector('#viewer-status').textContent = sound ? text + ' · ' + sound : text
+  audioButton(viewer.el.querySelector('#viewer-sound'), viewer.ended ? null : viewer.id)
 }
 
 // ---------------------------------------------------------------- loading
@@ -113,15 +118,20 @@ function qualityHint(share) {
 
 async function loadShare() {
   try {
-    screens.share = await api('GET', '/v1/screen/share')
+    const version = screens.shareVersion = (screens.shareVersion || 0) + 1
+    const share = await api('GET', '/v1/screen/share')
+    if (version === screens.shareVersion) screens.share = share
   } catch (_) {}
   renderScreens()
 }
 
 function onScreenEvent(ev) {
-  if (ev.type === 'screen_share') screens.share = ev.share
+  if (ev.type === 'screen_share') {
+    screens.shareVersion = (screens.shareVersion || 0) + 1
+    screens.share = ev.share
+  }
   if (ev.type === 'screen_sources') screens.sources = ev.sources
-  if (state.screen === 'screens') renderScreens()
+  if (state.screen === 'screens' || state.screen === 'home') renderScreens()
 }
 
 function leaveScreens() {
@@ -150,6 +160,7 @@ async function watch(id, name) {
     frames: 0,
     fps: 0,
     lastSeq: 0,
+    stalled: false,
     ended: null,
     size: '',
     waitingForKey: true,
@@ -160,7 +171,7 @@ async function watch(id, name) {
   renderScreens()
   let counted = 0
   viewer.timer = setInterval(() => {
-    viewer.fps = viewer.frames - counted
+    viewer.fps = Math.max(0, viewer.frames - counted)
     counted = viewer.frames
     updateViewerText()
   }, 1000)
@@ -174,15 +185,22 @@ const RECONNECT_FOR_MS = 30000
 // Opens the picture stream once. A failure or an end that a short link blip
 // explains is not final: the viewer says "Reconnecting…" and asks again by itself.
 async function connect(id) {
+  const generation = ++viewer.generation
+  const current = () => generation === viewer.generation && viewer.id === id
   const h264 = await canShowH264()
-  if (viewer.id !== id) return
+  if (!current()) return
   // The sharing computer caps this by its own picture quality (older ones get 1080p30).
   const query = h264 ? 'codec=h264,jpeg&max_fps=60&max_width=2560&max_height=1600' : 'codec=jpeg&max_fps=30&max_width=1920&max_height=1080'
   try {
     if (TAURI) {
       const ch = new TAURI.core.Channel()
-      ch.onmessage = (m) => feed(m instanceof ArrayBuffer ? new Uint8Array(m) : new Uint8Array(m))
-      viewer.token = await TAURI.core.invoke('screen_watch', { id, query, onRecord: ch })
+      ch.onmessage = (m) => {
+        if (current()) feed(new Uint8Array(m))
+      }
+      const token = await TAURI.core.invoke('screen_watch', { id, query, onRecord: ch, muted: monitorMuted(id), output: speakerOutput(id) || null })
+      // Stop, a different PC or an early error may have won the race.
+      if (current()) viewer.token = token
+      else releaseScreenWatch(token)
     } else {
       const ctl = new AbortController()
       viewer.token = ctl
@@ -204,13 +222,13 @@ async function connect(id) {
       for (;;) {
         const { value, done } = await reader.read()
         if (done) break
-        if (viewer.id !== id) return
+        if (!current()) return
         feed(value)
       }
-      if (viewer.id === id && !viewer.ended) retryOrEnd('The picture stream stopped.', true)
+      if (current() && !viewer.ended) retryOrEnd('The picture stream stopped.', true)
     }
   } catch (e) {
-    if (viewer.id === id && !(e && e.name === 'AbortError')) {
+    if (current() && !(e && e.name === 'AbortError')) {
       // A refusal that needs a person to change something (not paired, not
       // sharing, nothing there) stays final; everything else is the link, which
       // comes back. The window's own errors say so with `retryable`.
@@ -225,20 +243,13 @@ async function connect(id) {
 // Reconnecting…: closes this stream, keeps the picture on screen and tries again
 // after a moment, for up to RECONNECT_FOR_MS since the last good picture.
 function retryOrEnd(message, retryable, wait) {
-  if (viewer.id === null || viewer.ended) return
+  if (viewer.id === null || viewer.ended || viewer.retryTimer) return
   if (!retryable || Date.now() - viewer.lastGood > RECONNECT_FOR_MS) {
     end(message)
     return
   }
   const id = viewer.id
-  const t = viewer.token
-  viewer.token = null
-  if (t !== null && t !== undefined) {
-    if (TAURI) TAURI.core.invoke('screen_unwatch', { watch: t }).catch(() => {})
-    else if (t.abort) t.abort()
-  }
-  closeViewerDecoder()
-  viewer.buf = new Uint8Array(0)
+  closeViewerStream()
   viewer.waitingForKey = true
   viewer.retries++
   setReconnecting()
@@ -250,6 +261,8 @@ function retryOrEnd(message, retryable, wait) {
 
 // Closes the viewer's H.264 decoder, if there is one.
 function closeViewerDecoder() {
+  if (viewer.painter) viewer.painter.close()
+  viewer.painter = null
   if (viewer.decoder) {
     try {
       viewer.decoder.close()
@@ -265,30 +278,37 @@ function setReconnecting() {
   updateViewerText()
 }
 
+function closeViewerStream() {
+  viewer.generation++
+  if (viewer.retryTimer) clearTimeout(viewer.retryTimer)
+  viewer.retryTimer = null
+  releaseScreenWatch(viewer.token)
+  viewer.token = null
+  closeViewerDecoder()
+  viewer.buf = new Uint8Array(0)
+}
+
 function stopWatching() {
   if (viewer.timer) clearInterval(viewer.timer)
   viewer.timer = null
-  if (viewer.retryTimer) clearTimeout(viewer.retryTimer)
-  viewer.retryTimer = null
-  const t = viewer.token
-  viewer.token = null
-  if (t !== null && t !== undefined) {
-    if (TAURI) TAURI.core.invoke('screen_unwatch', { watch: t }).catch(() => {})
-    else if (t.abort) t.abort()
-  }
-  closeViewerDecoder()
+  closeViewerStream()
+  if (viewer.ctx) viewer.ctx.clearRect(0, 0, viewer.canvas.width, viewer.canvas.height)
   viewer.id = null
 }
 
 function end(message) {
+  const id = viewer.id
+  stopWatching()
+  // Keep the reason in the viewer, with Watch available for a fresh attempt.
+  viewer.id = id
   viewer.ended = message
-  if (viewer.timer) clearInterval(viewer.timer)
-  viewer.timer = null
+  renderScreens()
   updateViewerText()
 }
 
 // Records: 4-byte big-endian length, then kind 1 (JSON) or kind 2 (picture).
 function feed(chunk) {
+  const generation = viewer.generation
   const joined = new Uint8Array(viewer.buf.length + chunk.length)
   joined.set(viewer.buf)
   joined.set(chunk, viewer.buf.length)
@@ -301,6 +321,7 @@ function feed(chunk) {
     off += 4 + len
     if (body[0] === 1) onJson(JSON.parse(new TextDecoder().decode(body.subarray(1))))
     else if (body[0] === 2) onPicture(body)
+    if (viewer.generation !== generation) return
   }
   viewer.buf = joined.slice(off)
 }
@@ -309,22 +330,32 @@ function onJson(msg) {
   if (msg.type === 'started') {
     viewer.codec = msg.codec
     viewer.size = `${msg.width} × ${msg.height}`
-    viewer.canvas.width = msg.width
-    viewer.canvas.height = msg.height
+    viewer.stalled = true
     viewer.status = 'Waiting for the first picture…'
     // A second `started` (the other computer made the watch again): the old decoder
     // goes first, so decoders don't pile up.
     closeViewerDecoder()
     viewer.waitingForKey = true
+    const painter = new ScreenPainter(viewer.canvas, msg, () => {
+      const wasWaiting = viewer.stalled
+      viewer.lastGood = Date.now()
+      viewer.stalled = false
+      viewer.frames++
+      if (wasWaiting || viewer.frames === 1) updateViewerText()
+    })
+    viewer.painter = painter
     if (msg.codec === 'h264') {
-      viewer.decoder = new VideoDecoder({
-        output: (frame) => {
-          viewer.ctx.drawImage(frame, 0, 0, viewer.canvas.width, viewer.canvas.height)
-          frame.close()
-        },
-        error: (e) => end(`This window can't show the picture: ${e.message}`),
-      })
-      viewer.decoder.configure({ codec: msg.codec_string || 'avc1.42E028', optimizeForLatency: true })
+      try {
+        viewer.decoder = new VideoDecoder({
+          output: frame => painter.draw(frame),
+          error: e => {
+            if (!painter.closed) end(`This window can't show the picture: ${e.message}`)
+          },
+        })
+        viewer.decoder.configure({ codec: msg.codec_string || 'avc1.42E028', optimizeForLatency: true })
+      } catch (e) {
+        end(`This window can't show the picture: ${e.message}`)
+      }
     }
     updateViewerText()
   } else if (msg.type === 'stalled') {
@@ -355,23 +386,19 @@ function onPicture(body) {
   const seq = Number(dv.getBigUint64(6))
   const pts = Number(dv.getBigUint64(14))
   const data = body.subarray(30)
+  if (!viewer.painter) return
   viewer.lastSeq = seq
-  viewer.lastGood = Date.now()
-  viewer.stalled = false
-  viewer.frames++
   if (viewer.codec === 'h264' && viewer.decoder) {
     if (viewer.waitingForKey && !key) return
     viewer.waitingForKey = false
-    viewer.decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: pts, data: data.slice() }))
+    try {
+      viewer.decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: pts, data }))
+    } catch (e) {
+      end(`This window can't show the picture: ${e.message}`)
+    }
   } else {
-    createImageBitmap(new Blob([data.slice()], { type: 'image/jpeg' }))
-      .then((bmp) => {
-        viewer.ctx.drawImage(bmp, 0, 0, viewer.canvas.width, viewer.canvas.height)
-        bmp.close()
-      })
-      .catch(() => {})
+    viewer.painter.jpeg(data)
   }
-  if (viewer.frames === 1) updateViewerText()
 }
 
 // ---------------------------------------------------------------- render
@@ -387,7 +414,7 @@ function emptyCard() {
 }
 
 function sourceRow(s) {
-  const on = viewer.id === s.peer.id
+  const on = viewer.id === s.peer.id && !viewer.ended
   return `
     <div class="card source ${on ? 'picked' : ''}">
       <div class="between">
@@ -400,6 +427,10 @@ function sourceRow(s) {
 }
 
 function renderScreens() {
+  if (state.screen === 'home') {
+    if (typeof renderHome === 'function') renderHome()
+    return
+  }
   const el = $('#screen-screens')
   if (!el || state.screen !== 'screens') return
   if (!screens.share && !screens.loadingShare) {
@@ -422,6 +453,8 @@ function renderScreens() {
         </div>
         <label class="switch"><input type="checkbox" id="share-switch" ${share && share.sharing ? 'checked' : ''} ${share ? '' : 'disabled'} aria-label="Share this screen"><span>${share && share.sharing ? 'Sharing' : 'Off'}</span></label>
       </div>
+      <label class="check share-sound"><input type="checkbox" id="share-sound" ${(share?.sharing ? share.sound : screenSoundDefault(null)) ? 'checked' : ''} ${share ? '' : 'disabled'}>
+        <span>Include computer sound <small>Apps, games and alerts. Microphone stays separate.</small></span></label>
       <div class="field"><label for="share-quality">Picture quality</label>
         <span class="hint">${esc(qualityHint(share))}</span>
         <select id="share-quality" ${share ? '' : 'disabled'} data-test="share-quality">
@@ -442,11 +475,22 @@ function renderScreens() {
       }
       <div id="viewer-slot"></div>
     </section>`
+  const sound = $('#share-sound')
+  if (sound) sound.onchange = () => {
+    const include = sound.checked
+    const remember = () => screenPreference('include.' + (share?.screen_to?.id || 'all'), true, include)
+    if (!share?.sharing) return remember()
+    act(() => api('PUT', '/v1/screen/share', { sharing: true, sound: include }), r => r.text)
+      .then(result => {
+        if (result) { screens.share = result; remember() }
+        renderScreens()
+      })
+  }
   const sw = $('#share-switch')
   if (sw)
     sw.onchange = () =>
       act(
-        () => api('PUT', '/v1/screen/share', { sharing: sw.checked }),
+        () => api('PUT', '/v1/screen/share', { sharing: sw.checked, sound: sw.checked && !!sound?.checked }),
         (r) => r.text,
       ).then((r) => {
         if (r) screens.share = r
@@ -466,7 +510,7 @@ function renderScreens() {
   if (look) look.onclick = lookAgain
   el.querySelectorAll('[data-watch]').forEach((b) => {
     b.onclick = () => {
-      if (viewer.id === b.dataset.watch) return
+      if (viewer.id === b.dataset.watch && !viewer.ended) return
       watch(b.dataset.watch, b.dataset.name)
     }
   })
@@ -475,5 +519,14 @@ function renderScreens() {
     updateViewerText()
   }
 }
+
+// Closing the main window hides the app in the tray. Release this view
+// without interrupting an independent viewer such as Evani Live.
+followScreenAudio()
+if (TAURI && TAURI.event) TAURI.event.listen('close-screen-view', () => {
+  if (!viewer.id) return
+  stopWatching()
+  renderScreens()
+})
 
 if (state.screen === 'screens') render()

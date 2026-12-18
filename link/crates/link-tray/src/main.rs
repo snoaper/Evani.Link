@@ -18,6 +18,7 @@ mod mac_input;
 #[cfg(target_os = "macos")]
 mod mac_setup;
 mod media;
+mod screen_audio;
 
 #[cfg(windows)]
 use std::path::Path;
@@ -86,6 +87,7 @@ struct Shared {
     restart: Arc<Notify>,
     /// Screens being watched in the window, by the number `screen_watch` gave.
     watches: Arc<Mutex<WatchList>>,
+    monitors: Arc<screen_audio::Monitors>,
     /// The computer shown full screen now (while this PC's mouse and keyboard
     /// work on it, at home or over the internet): its ID, name and monitor here.
     remote: Arc<Mutex<Option<RemoteTarget>>>,
@@ -143,6 +145,7 @@ impl Shared {
             guard: Arc::new(Mutex::new(RestartGuard::new(Duration::from_secs(60)))),
             restart: Arc::new(Notify::new()),
             watches: Arc::new(Mutex::new(WatchList::default())),
+            monitors: Default::default(),
             remote: Arc::new(Mutex::new(None)),
             alert: Arc::new(Mutex::new(None)),
             log,
@@ -227,6 +230,8 @@ async fn screen_watch(
     state: tauri::State<'_, Shared>,
     id: String,
     query: String,
+    muted: Option<bool>,
+    output: Option<String>,
     on_record: Channel<InvokeResponseBody>,
 ) -> Result<u64, String> {
     if !matches!(window.label(), "main" | REMOTE_WINDOW) {
@@ -239,7 +244,9 @@ async fn screen_watch(
         .screen_stream(&id, &query)
         .await
         .map_err(|e| e.to_string())?;
+    let audio = screen_audio::attach(window.app_handle().clone(), id, muted, output);
     let task = tauri::async_runtime::spawn(async move {
+        let _audio = audio;
         while let Some(item) = stream.next().await {
             let bytes = match item {
                 Ok(ScreenRecord::Json(v)) => json_record(&v),
@@ -429,7 +436,7 @@ fn place_on_monitor(w: &WebviewWindow, m: (i32, i32, u32, u32)) {
     let _ = w.set_fullscreen(true);
 }
 
-/// Stops a `screen_watch` (the other computer stops capturing at once).
+/// Releases this view. The last local reader releases the remote capture.
 #[tauri::command]
 fn screen_unwatch(state: tauri::State<'_, Shared>, watch: u64) {
     let task = state
@@ -1128,12 +1135,20 @@ async fn follow(app: AppHandle) {
                     .started(Instant::now());
                 refresh_tray(&app, &client).await;
                 media::refresh_lending(&app, &client).await;
+                #[cfg(windows)]
+                if let Ok(share) = client.screen_share().await {
+                    screen_audio::sending(&app, &share);
+                }
                 while let Some(item) = stream.next().await {
                     let Ok(ev) = item else { break };
                     if let Ok(v) = serde_json::to_value(&ev) {
                         let _ = app.emit_to("main", "link-event", v);
                     }
                     media::observe(&app, &ev);
+                    #[cfg(windows)]
+                    if let Event::ScreenShare { share } = &ev {
+                        screen_audio::sending(&app, share);
+                    }
                     if matches!(ev, Event::Lagged { .. }) {
                         media::refresh_lending(&app, &client).await;
                     }
@@ -1342,6 +1357,7 @@ fn main() {
             fix_firewall,
             open_folder,
             screen_watch,
+            screen_audio::screen_audio,
             screen_unwatch,
             remote_target,
             notice_text
@@ -1419,6 +1435,9 @@ fn main() {
                     || window.label() == NOTICE_WINDOW)
             {
                 api.prevent_close();
+                if window.label() == "main" {
+                    let _ = window.emit("close-screen-view", ());
+                }
                 match window.app_handle().get_webview_window(window.label()) {
                     Some(w) => conceal(&w),
                     None => {

@@ -777,7 +777,7 @@ impl Client {
                     body,
                 })
                 .err()
-                .unwrap_or_else(|| ClientError::protocol("the microphone stream did not start")));
+                .unwrap_or_else(|| ClientError::protocol("the audio stream did not start")));
             }
             Ok(MicStream {
                 body: resp.into_body(),
@@ -803,9 +803,78 @@ impl Client {
             "PUT",
             "/v1/screen/share",
             Some(&ShareRequest {
+                to: None,
                 sharing,
+                sound: None,
                 quality: None,
             }),
+        )
+        .await
+    }
+
+    /// Start sharing, with an explicit choice about computer sound.
+    pub async fn share_screen_with_sound(&self, sound: bool) -> Result<ShareState, ClientError> {
+        self.call(
+            "PUT",
+            "/v1/screen/share",
+            Some(&ShareRequest {
+                to: None,
+                sharing: true,
+                sound: Some(sound),
+                quality: None,
+            }),
+        )
+        .await
+    }
+
+    /// Share a picture with just the selected computer for this session.
+    pub async fn share_screen_to(
+        &self,
+        id: &DeviceId,
+        sound: bool,
+    ) -> Result<ShareState, ClientError> {
+        self.call(
+            "PUT",
+            "/v1/screen/share",
+            Some(&ShareRequest {
+                to: Some(id.clone()),
+                sharing: true,
+                sound: Some(sound),
+                quality: None,
+            }),
+        )
+        .await
+    }
+
+    pub async fn set_screen_speaker(
+        &self,
+        to: Option<&DeviceId>,
+    ) -> Result<ShareState, ClientError> {
+        self.call(
+            "PUT",
+            "/v1/screen/sound",
+            Some(&crate::SpeakerRequest { to: to.cloned() }),
+        )
+        .await
+    }
+
+    /// Independent computer sound. The sender must choose this PC.
+    pub async fn speaker_stream(&self, id: &DeviceId) -> Result<MicStream, ClientError> {
+        self.audio_stream(
+            "GET",
+            format!("/v1/screen/sources/{}/sound?standalone=1", id.as_str()),
+            None,
+        )
+        .await
+    }
+
+    /// Stereo playback sound alongside a current screen view. The audio record
+    /// framing is shared with the microphone API, the source and grants are separate.
+    pub async fn screen_sound(&self, id: &DeviceId) -> Result<MicStream, ClientError> {
+        self.audio_stream(
+            "GET",
+            format!("/v1/screen/sources/{}/sound", id.as_str()),
+            None,
         )
         .await
     }
@@ -820,7 +889,9 @@ impl Client {
             "PUT",
             "/v1/screen/share",
             Some(&ShareRequest {
+                to: None,
                 sharing,
+                sound: None,
                 quality: Some(quality),
             }),
         )

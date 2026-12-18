@@ -196,6 +196,16 @@ pub trait Core: Send + Sync + 'static {
         id: &DeviceId,
         query: StreamQuery,
     ) -> impl Future<Output = ApiResult<mpsc::Receiver<Bytes>>> + Send;
+    fn set_screen_speaker(
+        &self,
+        req: crate::SpeakerRequest,
+    ) -> impl Future<Output = ApiResult<ShareState>> + Send;
+    /// `GET /v1/screen/sources/{id}/sound` listens with or without a picture.
+    fn screen_sound(
+        &self,
+        id: &DeviceId,
+        standalone: bool,
+    ) -> impl Future<Output = ApiResult<mpsc::Receiver<Bytes>>> + Send;
     /// `POST /v1/screen/sources/{id}/key`: asks the computer whose screen is being
     /// watched through this API for a key picture next (a decoder starts, or
     /// starts again, in the middle of the pictures). 409 `conflict` when no watch

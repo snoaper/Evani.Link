@@ -3561,6 +3561,23 @@ impl Controlled {
         None
     }
 
+    // The native loop sets its token before queuing Pressed. A Button-up
+    // can arrive on the higher-priority control channel in between. Adopt
+    // that press exactly once, so a quick drop is neither cancelled nor
+    // re-pressed when the notification eventually arrives.
+    fn adopt_native_press(&mut self) {
+        if self.active
+            && !self.drag_pressed
+            && self
+                .drag
+                .as_ref()
+                .is_some_and(|(_, t)| t.dragging() && !t.dropped() && !t.cancelled())
+        {
+            self.guard.button(Button::Left, true);
+            self.drag_pressed = true;
+        }
+    }
+
     fn on_drop_event(&mut self, drag: u64, e: DropEvent) -> Option<Answer> {
         let current = self.drag.as_ref().is_some_and(|(d, _)| *d == drag);
         match e {
@@ -3569,11 +3586,8 @@ impl Controlled {
                     && self.active
                     && self.drag.as_ref().is_some_and(|(_, t)| !t.cancelled());
                 if live {
-                    // From now on the left button here belongs to the guard: the
-                    // other computer's release drops, silence lets go.
-                    self.guard.button(Button::Left, true);
-                    self.drag_pressed = true;
-                } else {
+                    self.adopt_native_press();
+                } else if !current || !self.drag_pressed {
                     // Ended while starting: the button the drag pressed goes up.
                     self.sink().button(Button::Left, false);
                 }
@@ -3819,6 +3833,7 @@ impl Controlled {
             // A window is being moved or resized here: the edge stays shut (Snap).
             return None;
         }
+        self.adopt_native_press();
         // A gesture begun here may be a window, splitter, tab or native
         // file drag. Only an identified payload may leave this desktop.
         if Button::ALL
@@ -3861,6 +3876,7 @@ impl Controlled {
     async fn on_ctl(&mut self, m: Ctl) -> Option<Answer> {
         let now = Instant::now();
         self.guard.heard(now);
+        self.adopt_native_press();
         match m {
             Ctl::Enter { side, fraction, at } => {
                 if let Some(a) = self.check_blocked() {

@@ -1448,6 +1448,49 @@ async fn a_splitter_drag_stays_local_with_one_catch_per_press() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn releasing_before_the_native_press_notification_still_drops_once() {
+    let p = ready_pair().await;
+    let src = tempfile::tempdir().unwrap();
+    let path = src.path().join("quick.txt");
+    std::fs::write(&path, b"quick").unwrap();
+    *p.a.drag.next_catch.lock().unwrap() = Some(vec![path]);
+    p.a.drag.left.store(true, Ordering::SeqCst);
+    cross(&p).await;
+    until("ready to press", 3000, || p.b.drag.pending().is_some()).await;
+    assert!(p.b.drag.press_before_notification());
+    let left = link_input::proto::Button::Left;
+    p.a.source.feed(Captured::Button {
+        button: left,
+        down: false,
+    });
+    let releases = || {
+        p.b.sink
+            .events()
+            .iter()
+            .filter(|e| **e == Injected::Button(left, false))
+            .count()
+    };
+    until("the native press was released", 2000, || releases() == 1).await;
+    assert!(p.b.drag.press(), "deliver the delayed notification");
+    tokio::time::sleep(Duration::from_millis(330)).await;
+    assert_eq!(releases(), 1);
+    assert!(!p.b.drag.cancelled());
+    let dest = tempfile::tempdir().unwrap();
+    let dir = dest.path().to_owned();
+    let drag = p.b.drag.clone();
+    assert_eq!(
+        tokio::task::spawn_blocking(move || drag.drop_into(&dir))
+            .await
+            .unwrap(),
+        Ok((1, 5))
+    );
+    assert_eq!(
+        std::fs::read(dest.path().join("quick.txt")).unwrap(),
+        b"quick"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dragged_files_copy_through_the_link() {
     let p = ready_pair().await;
     let src = tempfile::tempdir().unwrap();

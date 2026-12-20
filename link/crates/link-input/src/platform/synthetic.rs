@@ -546,6 +546,16 @@ impl SyntheticDrag {
         lock(&self.started).as_ref().map(|s| s.list.clone())
     }
 
+    /// The native press has happened but the service notification is delayed.
+    pub fn press_before_notification(&self) -> bool {
+        let g = lock(&self.started);
+        let Some(s) = g.as_ref() else {
+            return false;
+        };
+        s.token.set_dragging();
+        true
+    }
+
     /// The drag loop starts (the button goes down here).
     pub fn press(&self) -> bool {
         let g = lock(&self.started);

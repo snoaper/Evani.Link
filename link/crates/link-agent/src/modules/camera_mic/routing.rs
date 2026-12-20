@@ -309,6 +309,7 @@ impl Product {
             {
                 self.mic.choose(MicSource::Selected(id.clone()));
             }
+            self.input.reset_idle_pointer();
             *prefs = next.clone();
             setup.preferences = next;
             self.mic_route.report(false, "");

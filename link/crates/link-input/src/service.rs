@@ -638,6 +638,7 @@ impl InputService {
     fn apply_config(&self, cfg: InputConfig, ask_on_enable: bool) {
         if !cfg.enabled {
             self.revoke_codex();
+            self.reset_idle_pointer();
         }
         let was = self.config();
         *self.inner.cfg.write().unwrap_or_else(|p| p.into_inner()) = cfg.clone();
@@ -732,6 +733,11 @@ impl InputService {
             Some(_) => None,
             None => fallback,
         }
+    }
+
+    /// A new local physical-mouse choice takes priority over an old crossing.
+    pub fn reset_idle_pointer(&self) {
+        *lock(&self.inner.activity.location) = None;
     }
 
     pub fn status(&self) -> Status {
@@ -2349,7 +2355,11 @@ impl Brain {
         self.buttons = 0;
         self.pass_up.clear();
         self.drag_pending = None;
-        *lock(&inner.activity.location) = Some(None);
+        // Full-screen views return to the explicitly selected mouse owner.
+        // Only a physical edge traversal identifies a new idle desktop.
+        if !by_hotkey {
+            *lock(&inner.activity.location) = Some(None);
+        }
         inner.activity.crossings.fetch_add(1, Ordering::Relaxed);
         info!("The mouse and keyboard are back on {}.", self.cfg.name);
         inner.status.send_modify(|s| {

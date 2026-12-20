@@ -129,6 +129,10 @@ function onScreenEvent(ev) {
   if (ev.type === 'screen_share') {
     screens.shareVersion = (screens.shareVersion || 0) + 1
     screens.share = ev.share
+    if (typeof pointerAudio !== 'undefined' && pointerAudio.peer &&
+        (!ev.share?.sharing || !ev.share?.sound || ev.share?.screen_to?.id !== pointerAudio.peer)) {
+      stopFollowingSound(pointerAudio.peer)
+    }
   }
   if (ev.type === 'screen_sources') screens.sources = ev.sources
   if (state.screen === 'screens' || state.screen === 'home') renderScreens()

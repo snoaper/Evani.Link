@@ -16,7 +16,10 @@ if command -v node >/dev/null 2>&1; then
 fi
 # Run the AVFoundation delegate with generated pixels only.
 testdir="$(mktemp -d)"
-trap 'rm -f "$testdir/check-camera" "$testdir/check-sound"; rmdir "$testdir"' EXIT
+trap 'rm -f "$testdir/check-drag" "$testdir/check-camera" "$testdir/check-sound"; rmdir "$testdir"' EXIT
+xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ImageIO \
+    -framework UniformTypeIdentifiers -framework CoreGraphics scripts/test-mac-drag.m -o "$testdir/check-drag"
+"$testdir/check-drag" "$root/link/crates/link-tray/icons/icon.png"
 xcrun clang -fobjc-arc -fblocks -framework AVFoundation -framework CoreVideo \
     -framework CoreMedia -framework Foundation scripts/test-mac-camera.m -o "$testdir/check-camera"
 "$testdir/check-camera"

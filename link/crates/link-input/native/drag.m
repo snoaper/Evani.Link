@@ -107,6 +107,17 @@ void el_park(bool hide) {
 
 // Never consult the general clipboard or a previous drag. Read only the
 // draggingInfo of a live operation that actually entered the catcher.
+static id el_read_drag(NSPasteboard *board) {
+    NSMutableArray *files = [NSMutableArray array];
+    NSString *site = nil;
+    for (NSURL *url in [board readObjectsForClasses:@[NSURL.class] options:@{}]) {
+        if (url.fileURL && url.path.isAbsolutePath) [files addObject:url.path];
+        else if ([url.scheme.lowercaseString isEqual:@"https"] || [url.scheme.lowercaseString isEqual:@"http"])
+            site = url.absoluteString;
+    }
+    return files.count ? (id)files : site;
+}
+
 @interface ELCatchView : NSView <NSDraggingDestination>
 @property(nonatomic,strong) dispatch_semaphore_t ready;
 @property(nonatomic,strong) NSData *payload;
@@ -116,14 +127,7 @@ void el_park(bool hide) {
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
     if (_closed || _payload || !el_button(0)) return NSDragOperationNone;
     NSPasteboard *board = sender.draggingPasteboard;
-    NSMutableArray *files = [NSMutableArray array];
-    NSString *site = nil;
-    for (NSURL *url in [board readObjectsForClasses:@[NSURL.class] options:@{}]) {
-        if (url.fileURL && url.path.isAbsolutePath) [files addObject:url.path];
-        else if ([url.scheme.lowercaseString isEqual:@"https"] || [url.scheme.lowercaseString isEqual:@"http"])
-            site = url.absoluteString;
-    }
-    id item = files.count ? (id)files : site;
+    id item = el_read_drag(board);
     if (item) {
         _payload = [NSJSONSerialization dataWithJSONObject:item options:NSJSONWritingFragmentsAllowed error:nil];
         if (_payload) {

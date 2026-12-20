@@ -69,3 +69,50 @@ function audioButton(button, id) {
 function followScreenAudio() {
   if (TAURI?.event) TAURI.event.listen('screen-audio', e => updateScreenAudio(e.payload))
 }
+
+// Simplified is a live session. It can start a speaker feed only for the
+// peer explicitly chosen for this screen and sound. Keep independent players
+// and manual mutes intact and serialize changes during fast crossings.
+const pointerAudio = { peer:null, mode:null, sending:null, playing:null, work:Promise.resolve() }
+function routePointerAudio(input) {
+  const a = pointerAudio
+  const id = a.peer
+  const target = id && input?.other?.id === id && !input.remote_view &&
+    input.peers?.some(p => p.id === id && p.place === 'home') &&
+    !state.status?.paused && screens.share?.screen_to?.id === id && screens.share?.sound && screens.share?.sharing
+  const mode = target ? input.mode : 'idle'
+  if (a.mode === mode && a.target === id) return a.work
+  a.mode = mode
+  a.target = id
+  a.work = a.work.then(async () => {
+    const current = () => a.mode === mode && a.peer === id
+    if (!current()) return
+    if (a.playing && (a.playing !== id || mode !== 'controlling')) {
+      const was = a.playing
+      a.playing = null
+      await controlScreenAudio(was,'stop')
+    }
+    if (a.sending && (a.sending !== id || mode !== 'controlled')) {
+      const was = a.sending
+      a.sending = null
+      if (screens.share?.sound_to?.id === was) await sendSpeaker(null)
+    }
+    if (!current() || !id || !screens.share?.sound || screens.share?.screen_to?.id !== id) return
+    if (mode === 'controlled' && !screens.share.sound_to) {
+      await sendSpeaker(id)
+      a.sending = id
+    } else if (mode === 'controlling' && !monitorMuted(id)) {
+      await controlScreenAudio(id,'status')
+      const audio = screenAudioStates.get(id)
+      if (!current() || audio?.viewing || audio?.standalone || monitorMuted(id)) return
+      await controlScreenAudio(id,'listen')
+      a.playing = id
+    }
+  }).catch(e => { home.error = 'Computer sound — ' + (e.message || String(e)); renderHome() })
+  return a.work
+}
+function stopFollowingSound(id) {
+  if (pointerAudio.peer !== id) return Promise.resolve()
+  pointerAudio.peer = null
+  return routePointerAudio(null)
+}

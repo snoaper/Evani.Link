@@ -556,7 +556,7 @@ function simplifiedButton(settings = false) {
   const offline = peer.link !== 'ready' || state.status?.paused || info?.state === 'not_home_network'
   const note = busy ? 'Applying sharing choices…' : ready ?
     'Sharing from here. Choose Simplified on ' + name + ' too.' :
-    'Share keyboard, mouse, clipboard, screen, sound, camera and microphone with ' + name + '. Choose once on each computer.'
+    'Share keyboard, mouse, clipboard, screen, sound, camera and microphone with ' + name + '. Sound follows the mouse. Choose once on each computer.'
   return '<div class="simple-share' + (settings ? ' card' : '') + '">' +
     '<button type="button" class="btn" aria-pressed="' + !!ready + '" data-home="simplified" data-target="' + esc(id) + '" ' +
     (busy || offline ? 'disabled' : '') + '>Simplified</button>' +
@@ -610,6 +610,10 @@ async function simplified(id) {
         if (!info.media[device] || home[device]?.sharing === false)
           homeUpdate('peripherals', await api('PUT','/v1/peripherals/media',{id,device,allowed:true}))
       })
+    }
+    if (valid() && screens.share?.screen_to?.id === id && screens.share?.sound && !share.sound_to) {
+      pointerAudio.peer = id
+      await routePointerAudio(kvm.input)
     }
     if (errors.length) throw new Error('Check these switches. ' + errors.join(' · '))
     if (state.screen !== 'home') toast('Sharing enabled here. Choose Simplified on the other computer too.')

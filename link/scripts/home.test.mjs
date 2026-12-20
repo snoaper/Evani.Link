@@ -674,3 +674,35 @@ test('Simplified reports partial grants and does not replay a denial on redraw',
   f.view()
   assert.deepEqual(f.calls(),before)
 })
+
+test('Simplified routes sound to the active computer and hands it back on return',async()=>{
+  const f=fixture()
+  f.view()
+  const id=f.peer.id
+  f.input.peers[0].place='home'
+  f.ctx.onScreenEvent=e=>{f.ctx.screens.share=e.share}
+  const api=f.ctx.api
+  f.ctx.api=async(method,path,body)=>{
+    if(path==='/v1/screen/sound'){
+      await api(method,path,body)
+      f.ctx.screens.share.sound_to=body.to?{id:body.to}:null
+      return f.ctx.screens.share
+    }
+    return api(method,path,body)
+  }
+  await f.ctx.simplified(id)
+  const mode=mode=>f.ctx.routePointerAudio({...f.input,mode,other:{id}})
+  await mode('controlling')
+  await mode('controlling')
+  await mode('ready')
+  await mode('controlled')
+  assert.equal(f.ctx.screens.share.sound_to.id,id)
+  await mode('ready')
+  assert.equal(f.ctx.screens.share.sound_to,null)
+  const actions=f.calls().filter(([key])=>key==='screen_audio').map(([,v])=>v.action)
+  assert.deepEqual(actions,['status','listen','stop'])
+  await f.ctx.stopFollowingSound(id)
+  const before=f.calls()
+  await mode('controlled')
+  assert.deepEqual(f.calls(),before)
+})

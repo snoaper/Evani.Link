@@ -198,3 +198,79 @@ pub(super) fn address() -> Option<String> {
     }
     None
 }
+
+#[test]
+#[ignore = "real Edge window in isolated Windows Sandbox only"]
+fn sandbox_edge_tab_carries_the_exact_address() {
+    use std::{thread::sleep, time::Duration};
+    if !super::windows_drag::real::in_sandbox() {
+        return;
+    }
+    let edge =
+        std::path::Path::new(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
+    let url = "https://example.org/handoff?first=1&second=2#mac";
+    let profile = tempfile::tempdir().unwrap();
+    // The Sandbox has no network and an empty disposable browser profile.
+    let mut child = std::process::Command::new(edge)
+        .arg(format!("--user-data-dir={}", profile.path().display()))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--force-renderer-accessibility",
+            "--new-window",
+            url,
+        ])
+        .spawn()
+        .unwrap();
+    start();
+    // SAFETY: this test is restricted to the disposable Sandbox desktop.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        let uia = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            .unwrap();
+        let tab = uia
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_TabItemControlTypeId.0),
+            )
+            .unwrap();
+        let mut found = false;
+        for _ in 0..50 {
+            sleep(Duration::from_millis(300));
+            let hwnd = GetForegroundWindow();
+            if browser_process(hwnd).is_none() {
+                continue;
+            }
+            let Ok(root) = uia.ElementFromHandle(hwnd) else {
+                continue;
+            };
+            let Ok(item) = root.FindFirst(TreeScope_Descendants, &tab) else {
+                continue;
+            };
+            let Ok(r) = item.CurrentBoundingRectangle() else {
+                continue;
+            };
+            if r.right <= r.left || r.bottom <= r.top {
+                continue;
+            }
+            button(
+                true,
+                POINT {
+                    x: (r.left + r.right) / 2,
+                    y: (r.top + r.bottom) / 2,
+                },
+            );
+            sleep(Duration::from_millis(220));
+            let link = address();
+            eprintln!("Edge tab recognized: {}, address: {link:?}", active());
+            button(false, POINT::default());
+            if link.as_deref() == Some(url) {
+                found = true;
+                break;
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(found, "Edge did not expose the active tab address");
+    }
+}

@@ -133,6 +133,7 @@ function quickToggle(kind, on, peer) {
     return
   }
   return saveChoice(kind, async () => {
+    if (['play-sound','send-sound','share-screen'].includes(kind)) await stopFollowingSound(id)
     if (kind === 'resources') {
       // Omitting conditions keeps every existing limit and approval rule.
       state.status.open = await api('PUT','/v1/open',{open:on})
@@ -195,6 +196,7 @@ function quickDefault(control) {
     } else if (control.id === 'home-monitor-default') {
       await controlScreenAudio(id,enabled ? 'unmute' : 'mute')
     } else if (control.id === 'home-screen-default') {
+      await stopFollowingSound(id)
       if (screenTarget(share,id)) await shareChange({sharing:true,sound:enabled})
       screenPreference('include.' + id,true,enabled)
     } else if (control.id === 'home-quality' && QUALITIES.some(([v]) => v === value)) {

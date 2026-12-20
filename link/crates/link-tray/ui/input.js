@@ -58,6 +58,7 @@ function onInputEvent(ev) {
   if (ev.type === 'input') {
     macSetup.version++
     kvm.input = ev.input
+    if (typeof routePointerAudio === 'function') routePointerAudio(ev.input)
     rememberMacListener(ev.input)
   }
   if (ev.type === 'clipboard') kvm.clip = ev.clipboard

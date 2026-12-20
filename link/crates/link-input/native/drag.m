@@ -228,7 +228,7 @@ static NSMutableSet<ELSource *> *sessions;
 - (void)dealloc {
     if (_ctx) el_finish(_ctx, _failed ? -1 : (_accepted && _completed == _roots.count ? 1 : 0));
 }
-- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent * _Nullable)event { return YES; }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c {
     return el_cancelled(_ctx) ? NSDragOperationNone : NSDragOperationCopy;
 }

@@ -19,6 +19,7 @@ mod mac_input;
 mod mac_setup;
 mod media;
 mod screen_audio;
+mod updates;
 
 #[cfg(windows)]
 use std::path::Path;
@@ -1009,7 +1010,9 @@ async fn on_menu(app: AppHandle, id: String) {
             }
         }
         "quit" => {
-            let _ = client.quit().await;
+            if client.quit().await.is_ok() {
+                updates::on_quit(&shared);
+            }
             app.exit(0);
         }
         "release" => {
@@ -1341,6 +1344,7 @@ fn main() {
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             api,
+            updates::release_updates,
             media::start_media,
             media::stop_media,
             media::active_captures,
@@ -1380,6 +1384,7 @@ fn main() {
                 ));
             }
             watch::start(handle.clone(), log);
+            updates::start(&handle);
             let start = TrayView::agent_down("starting");
             let menu = build_menu(&handle, &start)?;
             TrayIconBuilder::with_id(TRAY_ID)

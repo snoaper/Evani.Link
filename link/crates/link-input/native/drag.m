@@ -73,6 +73,38 @@ static NSPanel *panel(NSView *view, CGPoint p, CGFloat side) {
     return window;
 }
 
+// A background process may not own the active app's cursor. A tiny
+// nonactivating surface gives the parked pointer an empty cursor rect,
+// instead of leaving it on the app's resize handle.
+@interface ELParkView : NSView
+@end
+@implementation ELParkView
+- (void)resetCursorRects {
+    NSImage *blank = [[NSImage alloc] initWithSize:NSMakeSize(16,16)];
+    NSCursor *cursor = [[NSCursor alloc] initWithImage:blank hotSpot:NSZeroPoint];
+    [self addCursorRect:self.bounds cursor:cursor];
+    [cursor set];
+}
+@end
+void el_park(bool hide) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static NSPanel *park;
+        if (!hide) {
+            if (park) {
+                [park orderOut:nil];
+                park = nil;
+                [NSCursor.arrowCursor set];
+            }
+            return;
+        }
+        prepare();
+        [park orderOut:nil];
+        park = panel([ELParkView new],currentPoint(),10);
+        [park invalidateCursorRectsForView:park.contentView];
+        [park.contentView resetCursorRects];
+    });
+}
+
 // Never consult the general clipboard or a previous drag. Read only the
 // draggingInfo of a live operation that actually entered the catcher.
 @interface ELCatchView : NSView <NSDraggingDestination>
@@ -221,6 +253,7 @@ static NSMutableSet<ELSource *> *sessions;
     [sessions removeObject:self];
 }
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)pt operation:(NSDragOperation)op {
+    if (_ended) return;
     _ended = YES;
     _accepted = (op & NSDragOperationCopy) != 0 && !el_cancelled(_ctx);
     el_released(_ctx,_accepted);
@@ -261,14 +294,16 @@ static NSMutableSet<ELSource *> *sessions;
         return;
     }
     if (el_cancelled(_ctx) || expired) {
-        if (_started) escapeDrag();
-        post(CGEventCreateMouseEvent(NULL,kCGEventLeftMouseUp,currentPoint(),kCGMouseButtonLeft));
-        if (!_started) {
-            _failed = expired;
-            [self closeSession];
+        // Close exactly once, even if AppKit never delivers an end
+        // callback after a cancelled drag.
+        if (_started) {
+            escapeDrag();
+            _ended = YES;
+            el_released(_ctx,false);
         }
-        [_watch invalidate];
-        _watch = nil;
+        post(CGEventCreateMouseEvent(NULL,kCGEventLeftMouseUp,currentPoint(),kCGMouseButtonLeft));
+        _failed = expired;
+        [self closeSession];
     }
 }
 @end

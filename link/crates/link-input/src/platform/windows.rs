@@ -1315,6 +1315,49 @@ pub fn clipboard_sequence() -> u64 {
 mod watchdog_tests {
     use super::*;
 
+    #[test]
+    #[ignore = "real cursor, Windows Sandbox only"]
+    fn sandbox_old_display_hides_cursor_until_real_input_or_entry() {
+        use crate::platform::windows_drag::real::in_sandbox;
+        if !in_sandbox() {
+            return;
+        }
+        let hook = HookSource::new();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        hook.start(tx).unwrap();
+        let pin = hook.screens().center();
+        let wait = |expected| {
+            let start = Instant::now();
+            while hook.visible() != Some(expected) && start.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            assert_eq!(hook.visible(), Some(expected));
+        };
+        hook.set_grab(Some(Grab {
+            pin,
+            pass_up: vec![],
+        }));
+        wait(false);
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(cursor_pos(), Some(pin));
+        hook.warp(pin.0 + 80, pin.1);
+        hook.set_grab(None);
+        wait(true);
+        hook.park(true);
+        wait(false);
+        let mut move_input = mouse(12, 0, 0, MOUSEEVENTF_MOVE);
+        // SAFETY: this is a MOUSEINPUT, not a keyboard record. The Sandbox's
+        // synthetic physical movement has no Link marker.
+        move_input.Anonymous.mi.dwExtraInfo = 0;
+        send_inputs(&[move_input]);
+        wait(true);
+        assert!(!hook.parked());
+        hook.park(true);
+        wait(false);
+        hook.stop();
+        wait(true);
+    }
+
     /// The watch is "dropped" once real input is newer than anything the hooks saw
     /// by more than the lag limit, and not before (a slow moment is no drop).
     #[test]

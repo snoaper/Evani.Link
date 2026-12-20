@@ -8,7 +8,7 @@
 # introductions only (D14). NSIS 3 comes from Tauri's tools folder or the
 # NSIS_HOME environment variable; nothing is downloaded.
 param(
-  [string]$Version = '0.7.11',
+  [string]$Version = '0.7.12',
   [string]$Out = '',
   [switch]$NoBuild,
   # Parallel compile jobs (the shared PC: 2 when it is busy).

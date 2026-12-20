@@ -25,10 +25,11 @@ xcrun clang -fobjc-arc -fblocks -framework Foundation -framework ScreenCaptureKi
     -framework CoreMedia -framework CoreAudio scripts/test-mac-sound.m -o "$testdir/check-sound"
 "$testdir/check-sound"
 args=(--locked --release --target aarch64-apple-darwin --features link-agent/preview
-      -p link-cli -p link-codex -p link-tray -p link-agent -p link-jobs)
+      -p link-cli -p link-codex -p link-tray -p link-agent -p link-jobs -p link-updater)
 cargo build "${args[@]}"
 bin="$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
 cargo test "${args[@]}" --bin evani-link-codex
+cargo test --locked --release --target aarch64-apple-darwin -p link-updater -p link-input --lib --bins
 EVANI_BRIDGE_TEST_EXE="$bin/evani-link-codex" cargo test "${args[@]}" \
     --features link-agent/isolated-desktop-test --test product_loopback codex_desktop -- --ignored --nocapture
 # cargo test also builds binary targets. Restore the shipping feature set.

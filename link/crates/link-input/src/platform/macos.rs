@@ -64,6 +64,7 @@ use crate::layout::{Monitor, Rect};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
+    fn el_park(hide: bool);
     fn AXIsProcessTrusted() -> bool;
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
@@ -109,6 +110,8 @@ fn sync_cursor() {
     // including permission loss, repeated grabs and orderly shutdown.
     let mut hidden = HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
     let want = HELD.load(Ordering::Acquire) || PARKED.load(Ordering::Acquire);
+    // SAFETY: enqueues a main-thread cursor-rect update, no user input.
+    unsafe { el_park(want) };
     if want && !*hidden {
         *hidden = CGDisplay::main().hide_cursor().is_ok();
     } else if !want && *hidden && CGDisplay::main().show_cursor().is_ok() {
@@ -696,8 +699,8 @@ impl InputSource for TapSource {
                 self.shared.grabbing.store(true, Ordering::Release);
                 HELD.store(true, Ordering::Release);
                 PARKED.store(false, Ordering::Release);
-                sync_cursor();
                 warp_to(g.pin.0, g.pin.1);
+                sync_cursor();
                 if CGDisplay::associate_mouse_and_mouse_cursor_position(false).is_err() {
                     tracing::warn!("macOS cursor detach unavailable, holding at the event tap");
                 }
@@ -740,6 +743,10 @@ impl InputSource for TapSource {
     }
 
     fn warp(&self, x: i32, y: i32) {
+        // On return the tap still swallows events until the warp is
+        // complete. Its fallback must never re-pin to the old position.
+        self.shared.pin_x.store(x, Ordering::Release);
+        self.shared.pin_y.store(y, Ordering::Release);
         warp_to(x, y);
     }
 

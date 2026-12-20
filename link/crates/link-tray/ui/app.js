@@ -931,6 +931,10 @@ function renderSettings() {
     </div>
     <div class="card">
       <h3>Updates, results and space</h3>
+      <label class="check"><input type="checkbox" id="s-auto-release" disabled><span>Automatically download signed GitHub updates
+        <span class="hint">Install on Quit from the Link menu. Your paired computers and settings stay in place. macOS may ask for permission again.</span></span></label>
+      <div class="row"><button class="btn" id="s-check-release">Check for updates</button>
+        <span id="s-release-note" class="muted small" role="status"></span></div>
       <label class="check"><input type="checkbox" id="s-ask-update" ${s.ask_before_peer_update ? 'checked' : ''}><span>Ask me before my other computer updates this one</span></label>
       <label class="check"><input type="checkbox" id="s-awake" ${s.keep_awake_for_jobs ? 'checked' : ''}><span>Keep this computer awake while it runs a job (when plugged in)</span></label>
       <div class="inline field"><label for="s-keep">Keep results that weren't collected for</label>
@@ -944,6 +948,24 @@ function renderSettings() {
     </div>`
   const simple = el.querySelector('[data-home="simplified"]')
   if (simple) simple.onclick = () => simplified(simple.dataset.target)
+  if (typeof TAURI !== 'undefined' && TAURI?.core) {
+    const auto = $('#s-auto-release'), check = $('#s-check-release'), note = $('#s-release-note')
+    const update = async action => {
+      auto.disabled = check.disabled = true
+      note.textContent = action === 'status' ? '' : 'Checking…'
+      try {
+        const result = await TAURI.core.invoke('release_updates', {action})
+        auto.checked = result.automatic
+        note.textContent = result.message
+      } catch (e) {
+        note.textContent = e.message || String(e)
+        if (action === 'enable' || action === 'disable') auto.checked = !auto.checked
+      } finally { auto.disabled = check.disabled = false }
+    }
+    auto.onchange = () => update(auto.checked ? 'enable' : 'disable')
+    check.onclick = () => update('check')
+    update('status')
+  }
   const single = el.querySelector('[data-keys="combine"]')
   if (single) single.onclick = () => keychainAction('combine')
   const num = (id) => {
@@ -1085,7 +1107,7 @@ function renderAbout() {
   el.innerHTML = `
     <h1>About Evani.Link</h1>
     <div class="card">
-      ${s ? `<p>App build 0.7.11 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
+      ${s ? `<p>App build 0.7.12 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
       <p class="muted small">${esc(s.introductions.text)}</p>` : ''}
       ${state.stats ? `<p class="muted small">Connection record: ${esc(state.stats.text)}</p>` : ''}
       <p class="small">Evani.Link uses Iroh (n0-computer), https://github.com/n0-computer/iroh, MIT OR Apache-2.0.</p>

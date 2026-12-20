@@ -7,7 +7,7 @@ if ($env:OS -ne 'Windows_NT') { throw 'Run this script on Windows x64 with MSVC 
 $root = $PSScriptRoot
 $link = Join-Path $root 'link'
 if (!$Destination) {
-    $Destination = Join-Path $root ('dist\Evani-Link-0.7.11-Windows-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $Destination = Join-Path $root ('dist\Evani-Link-0.7.12-Windows-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if ((Test-Path -LiteralPath $Destination) -or (Test-Path -LiteralPath "$Destination.zip")) {
@@ -30,6 +30,7 @@ try {
     $build = @('build','--locked','--release','-p','link-agent','-p','link-codex','-p','link-cli',
         '-p','link-tray','-p','link-audio','-p','link-updater','-p','link-jobs','-p','link-vcam','--features','link-agent/preview')
     Invoke-LinkCargo @build
+    Invoke-LinkCargo test --locked --release -p link-updater
     Invoke-LinkCargo test --locked --release -p link-api --lib --test m4
     Invoke-LinkCargo test --locked --release -p link-audio -p link-input --lib --test loopback
     Invoke-LinkCargo test --locked --release -p link-vcam -p link-tray --lib --bins

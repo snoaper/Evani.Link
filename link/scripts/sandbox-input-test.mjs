@@ -60,7 +60,7 @@ fs.mkdirSync(dirOut, { recursive: true })
 
 const runs = []
 for (const p of PROGRAMS) {
-  const built = cargo(p.cargo)
+  const built = cargo(flag('--release') ? [...p.cargo,'--locked','--release'] : p.cargo)
   if (!built.ok) {
     if (p.optional) continue
     console.error(`✗ ${p.name} didn't build:\n${built.err}`)

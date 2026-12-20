@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.11** fixes the Windows playback capture path and shows whether sound is actually being sent. Update the Windows sender first. A Mac running 0.7.10 can already receive this audio. Link and Evani Live can watch the same PC at once on receivers running 0.7.10 or later. The agent and Codex plugin keep protocol version 0.7.0. Published releases may lag this source branch.
+Build **0.7.12** adds desktop file and web handoffs, stronger edge resistance, cursor hiding, a **Simplified** sharing button and an optional signed updater. Install this build on both computers. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
 Home puts each sharing switch next to a settings cog. Pair two Windows PCs, two Macs, or a Mac and a PC. Either computer can send and receive.
 
@@ -25,11 +25,28 @@ This preview uses the existing preview entitlements. Windows builds are unsigned
 - On a Mac, allow system audio capture in macOS when asked. On the receiver, use the **Computer sound** cog to choose **Play through**. Pick built-in speakers or headphones just for Link, or keep the system default. Link remembers this choice for each computer. On Windows, keep a working playback device selected even if the display has no speakers. If Link pauses a return feed to prevent echo, use one direction at a time.
 - Home remembers your preferences. New screen and speaker grants end when the sending agent quits. Existing combined **Allow peripherals** grants stay separate. Check **Screens** for current watchers. Under **Share from**, **Share resources** lets paired computers run approved jobs here. Its cog opens Settings. Switching jobs off and on keeps your approval rules and limits.
 
+## Use Simplified sharing
+
+On Home or in Settings, choose the intended paired computer and click **Simplified**. Do this once on each computer on the home network. Each click enables both keyboard directions, clipboard, screen with computer sound, and supported camera and microphone sharing on that computer. Finish any system permission prompts locally. Check Home for any device that could not start. Stop individual features with their switches. Screen and speaker grants end when Link quits. Switching views, opening Settings and selecting another computer never grants access.
+
+While you control the other desktop in Simplified, Link plays its shared computer sound here. Returning stops that extra feed. Existing players, manual speaker settings, mutes and feedback protection take priority. The microphone can follow the pointer when the virtual input is installed and available. Call apps still need to choose their camera and microphone. Job approvals and temporary Codex control stay separate.
+
 ## Use one keyboard and mouse
 
 On the computer with the physical keyboard, enable **Keyboard & mouse** under **Share from**. On the other computer, choose **Use from** that computer and enable **Keyboard & mouse** to let it control this one. For bidirectional control repeat with the roles reversed.
 
 Choose **Arrange displays** and put the screens where they sit on your desk. Push the pointer through the facing edge. The default shortcut to return is Ctrl+Alt+Esc (Control+Option+Esc on a Mac). Allow up to 15 seconds for the other computer to retry. Clipboard sharing has its own switch. Use **Copy here** on the receiver, then paste.
+
+### Cross the edge
+
+Hitting the wall stops the pointer. Continue pushing outward for approximately 38 logical pixels after contact, about 1 cm at 96 dpi. Mouse speed affects the physical distance. Sliding along the edge, touching a corner or moving a window does not switch computers. The old cursor hides and the new one appears 16 logical pixels inside the other display. Local physical input wakes an idle cursor. A dropped connection or the release shortcut ends control.
+
+### Drag files and websites
+
+- **Files.** Hold the left mouse button on a file or folder in Finder or Explorer, push through the shared edge and wait for its thumbnail or file icon. Release over the destination desktop or a folder. A file picked up on the other computer can travel back with the same mouse. Link copies the items. The originals stay on the source. Press Esc or return across the edge before dropping to cancel. A Windows drop on a surface that accepts nothing can go to Downloads.
+- **Websites.** Drag a normal HTTP or HTTPS link through the edge and release. A Mac opens Safari. Windows uses the default browser. Link also recognizes Edge and Chrome tabs when Windows exposes the actual tab and its full address. If the browser only exposes a moving window, drag the link from the address bar. The new browser loads the address, including its query and fragment. The original browser keeps its own history, sign-ins and unsaved form data.
+- **Saved logins.** For Safari and Edge, use [Apple’s iCloud Passwords setup for Windows](https://support.apple.com/guide/icloud-windows/icw2babf5e03/icloud). Link does not copy password databases, cookies or browser profiles. Clipboard sharing can still carry sensitive text you copy yourself. Turn it off before copying secrets.
+- **Availability.** File and website drags require a local connection with keyboard and mouse access for the selected pair. No drive is mounted. Some application-specific drag formats and protected windows cannot be transferred.
 
 **Take a screenshot on the Mac.** With the Windows keyboard controlling the Mac, press **Print Screen** or **Win+Shift+S** and drag over the area. Press Esc to cancel. The selection goes to the Mac clipboard. Press Ctrl+V to paste on the Mac with the default Ctrl and Command swap. Clipboard sharing and screen sharing can stay off.
 
@@ -75,6 +92,14 @@ codex plugin add evani-link@evani-link-local
 ~~~
 
 Open a new Codex chat and ask “Open Evani Link and list my computers.” On an attended worker choose **More → Screens** to allow viewing. For control, allow the controller under **Use from → Keyboard & mouse**. Then choose **More → Codex**, select the controller and click **Allow for 15 minutes**. Stop with the release hotkey or yellow banner. To end viewing, turn off sharing in Screens. Turn on **Open to jobs** separately for background work.
+
+## Check both displays from one Codex session
+
+With both apps and the local plugin updated, ask Codex to check a handoff while you move the physical mouse. The paired computer must share its screen and allow keyboard and mouse for this computer. For example, ask “Watch the Mac handoff for 20 seconds while I cross and return.” Codex can call `link_computers` with `computer` and `watch_seconds` (1 to 30) to compare the two agents. The screen tool reports local and remote pointer position, whether Link requested hiding, OS visibility where available, and counts of crossings, file previews, completed copies and website opens. A missing report means unavailable. The image may omit a hardware cursor. These observations grant no input access and contain no file names, URLs or keystrokes.
+
+## Install later updates
+
+In **More → Settings → Updates, results and space**, enable **Automatically download signed GitHub updates** on each computer. Link checks at startup and every six hours. **Check for updates** stages one update manually. Quit using the tray or menu bar and allow the update to finish before reopening. Closing the window alone keeps the agent running. Use the complete portable Windows folder or the Mac bundle in Applications. Keep the folder writable. The updater verifies the release signature, version, platform, size and digest before installation. It keeps the previous copy for recovery. macOS can request renewed Accessibility or Keychain approval for an ad hoc build. Restart Codex after a plugin update.
 
 ## Try it in Codex
 

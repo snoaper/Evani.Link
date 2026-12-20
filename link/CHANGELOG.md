@@ -4,6 +4,14 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Desktop handoffs, build 0.7.12
+
+- Require continued pressure after initial contact in both directions. Park the old cursor, clear resize borders on entry, keep ordinary drags local and restore the cursor on stop.
+- Send desktop files and folders either way, including a return on the same physical mouse. Add Finder file promises, previews and collision protection.
+- Pass a web address on release and support Safari on the Mac. Add consent-scoped read-only pointer diagnostics to the Codex screen result.
+- Add Simplified on Home and in Settings. Respect explicit mic choices, route shared sound with the pointer and keep the manual playback controls.
+- Add opt-in verified GitHub updates on Quit. Protocol 0.7.0 remains compatible with existing pairs.
+
 ## Windows playback capture and sound status, build 0.7.11 — 18 December 2026
 
 - Windows captures the active playback device’s own shared WASAPI mix. Startup is reported after Windows starts the client. A buffer discontinuity marks a gap and valid samples in the packet are still sent. Silent packets need no audio pointer. A changed or unavailable device triggers bounded retries.

@@ -133,6 +133,20 @@ async fn paired_console() {
     );
     let snap = m.call("link_screen", json!({"computer":ib})).unwrap();
     assert_eq!(snap["width"], 640);
+    assert_eq!(snap["pointer_there"]["mode"], "ready");
+    assert_eq!(snap["pointer_there"]["hidden_by_link"], false);
+    let watch = m
+        .call("link_computers", json!({"computer":ib,"watch_seconds":1}))
+        .unwrap();
+    let observation = &watch["handoff"];
+    assert!(observation["samples"].as_u64().unwrap() > 0);
+    assert_eq!(observation["access_ended"], false);
+    assert_eq!(observation["parked_motion_samples"], 0);
+    assert!(
+        m.call("link_computers", json!({"computer":ib,"watch_seconds":31}))
+            .is_err()
+    );
+    // Observation and taking a screenshot must not grant input access.
     let denied = m
         .call(
             "link_input",

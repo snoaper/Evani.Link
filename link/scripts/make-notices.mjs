@@ -69,7 +69,7 @@ const PROGRAMS = [
   },
   { id: 'codex', exe: 'evani-link-codex.exe', manifest: 'crates/link-codex/Cargo.toml', features: '', note: 'local Codex bridge' },
   { id: 'jobhost', exe: 'evani-link-jobhost.exe', manifest: 'crates/link-jobs/Cargo.toml', features: '', note: 'job host' },
-  { id: 'updater', exe: 'evani-link-updater.exe', manifest: 'crates/link-updater/Cargo.toml', features: '', note: 'Windows updater' },
+  { id: 'updater', exe: 'evani-link-updater.exe', manifest: 'crates/link-updater/Cargo.toml', features: '', note: 'signed release updater' },
   {
     id: 'camera-setup',
     exe: 'evani-link-camera-setup.exe',
@@ -81,7 +81,7 @@ const PROGRAMS = [
 
 if (!defaultTarget) {
   for (const p of PROGRAMS) p.exe = p.exe.replace(/\.exe$/, '')
-  for (const id of ['firewall','camera-setup','updater']) PROGRAMS.splice(PROGRAMS.findIndex(p => p.id === id), 1)
+  for (const id of ['firewall','camera-setup']) PROGRAMS.splice(PROGRAMS.findIndex(p => p.id === id), 1)
 }
 const outRoot = check ? fs.mkdtempSync(path.join(os.tmpdir(), 'evani-notices-')) : link
 const outDirName = defaultTarget ? 'notices' : path.join('notices', targets.join('+'))

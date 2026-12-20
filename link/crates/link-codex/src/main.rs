@@ -52,8 +52,8 @@ fn tools() -> Value {
         ),
         tool(
             "link_computers",
-            "List this controller and paired computers, their operating systems, link status, job capacity, and shared screens.",
-            json!({}),
+            "List paired computers, jobs and shared screens. To observe an attended mouse handoff, specify the computer and watch_seconds. Read-only, no keyboard or clipboard contents.",
+            json!({"computer":peer,"watch_seconds":{"type":"integer","minimum":1,"maximum":30}}),
             &[],
             true
         ),
@@ -205,6 +205,86 @@ fn job(a: &Value, to: DeviceId) -> Result<NewJob> {
     req.validate().map_err(|e| anyhow::anyhow!(e.message))?;
     Ok(req)
 }
+/// Sample both agents while the owner uses the physical selector. Return
+/// changes of state and totals, never a trajectory or a list of input events.
+async fn observe_pointer(c: &Client, peer: DeviceId, seconds: u64) -> Result<Value> {
+    ensure!(
+        (1..=30).contains(&seconds),
+        "Choose a duration from 1 to 30 seconds."
+    );
+    let begin = Instant::now();
+    let mut previous = None;
+    let mut changes = Vec::new();
+    let mut samples = 0;
+    let mut both_visible = 0;
+    let mut visible_checks = 0;
+    let mut parked_moves = 0;
+    let mut stationary = None;
+    let mut other_stationary = None;
+    let mut last = None;
+    let mut ended = false;
+    while begin.elapsed() < Duration::from_secs(seconds) {
+        let local = c.assist(&AssistRequest::Pointer { peer: None }).await?;
+        let remote = c
+            .assist(&AssistRequest::Pointer {
+                peer: Some(peer.clone()),
+            })
+            .await?;
+        if local.is_null() || remote.is_null() {
+            ensure!(
+                samples > 0,
+                "Pointer check unavailable. Update both apps, share the target screen and allow this computer's keyboard and mouse on the local network."
+            );
+            ended = true;
+            break;
+        }
+        let state = |p: &Value| {
+            json!({
+                "mode":p["mode"],"hidden_by_link":p["hidden_by_link"],"os_visible":p["os_visible"],
+                "crossings":p["crossings"],"file_previews":p["file_previews"],
+                "completed_drops":p["completed_drops"],"websites_opened":p["websites_opened"]
+            })
+        };
+        let pair = (state(&local), state(&remote));
+        if previous.as_ref() != Some(&pair) {
+            stationary = None;
+            other_stationary = None;
+            if changes.len() < 32 {
+                changes
+                    .push(json!({"ms":begin.elapsed().as_millis(),"here":pair.0,"there":pair.1}));
+            }
+            previous = Some(pair);
+        }
+        for (p, anchor) in [(&local, &mut stationary), (&remote, &mut other_stationary)] {
+            if p["hidden_by_link"] == true && p["position"].is_array() {
+                if anchor.as_ref().is_some_and(|last| last != &p["position"]) {
+                    parked_moves += 1;
+                }
+                *anchor = Some(p["position"].clone());
+            }
+        }
+        if (local["hidden_by_link"] == true || remote["hidden_by_link"] == true)
+            && let (Some(a), Some(b)) = (
+                local["os_visible"].as_bool(),
+                remote["os_visible"].as_bool(),
+            )
+        {
+            visible_checks += 1;
+            if a && b {
+                both_visible += 1;
+            }
+        }
+        samples += 1;
+        last = Some(json!({"here":local,"there":remote}));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(
+        json!({"computer":peer,"samples":samples,"states":changes,"last":last,
+        "parked_motion_samples":parked_moves,"visibility_checks":visible_checks,
+        "both_visible_samples":both_visible,"access_ended":ended}),
+    )
+}
+
 async fn send_file(c: &Client, to: DeviceId, path: &Path) -> Result<Value> {
     use std::io::Read;
     ensure!(
@@ -355,7 +435,20 @@ impl Console {
                     .map(|s| s.sources.clone())
                     .unwrap_or_default();
                 let pcs=peers.iter().map(|p|json!({"id":p.id,"name":p.name,"fingerprint":p.fingerprint,"os":p.os,"state":p.link,"connection":p.link_text,"version":p.version,"open_to_jobs":p.open,"resources":p.resources,"sharing_screen":screens.iter().any(|s|s.peer.id==p.id)})).collect::<Vec<_>>();
-                json!({"version":VERSION,"pointer":c.assist(&AssistRequest::Pointer{peer:None}).await.ok(),"local":local.device,"paused":local.paused,"paired":pcs,"screens_error":sources.err().map(|e|e.to_string()),"screens":screens,"local_control":c.assist(&AssistRequest::Status).await?})
+                let handoff = if let Some(seconds) = a.get("watch_seconds") {
+                    let peer = target()?;
+                    ensure!(
+                        !local.paused && screens.iter().any(|s| s.peer.id == peer),
+                        "Select an active shared screen."
+                    );
+                    Some(
+                        observe_pointer(&c, peer, seconds.as_u64().context("Use whole seconds.")?)
+                            .await?,
+                    )
+                } else {
+                    None
+                };
+                json!({"version":VERSION,"handoff":handoff,"pointer":c.assist(&AssistRequest::Pointer{peer:None}).await.ok(),"local":local.device,"paused":local.paused,"paired":pcs,"screens_error":sources.err().map(|e|e.to_string()),"screens":screens,"local_control":c.assist(&AssistRequest::Status).await?})
             }
             "link_screen" => {
                 let peer = target()?;

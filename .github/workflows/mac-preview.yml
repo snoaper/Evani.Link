@@ -1,0 +1,31 @@
+name: Build Mac preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/macos-preview]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check toolchain
+        working-directory: link
+        run: |
+          rustup show active-toolchain
+          cargo --version
+      - name: Test and build for Apple silicon
+        run: bash link/installer/macos/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-preview
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/macos/*.zip
+            dist/macos/*.sha256

@@ -55,9 +55,9 @@ use ::windows::Win32::{
     },
     Graphics::Gdi::{
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
-        CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits,
-        GetMonitorInfoW, GetObjectW, HBITMAP, HBRUSH, HGDIOBJ, MONITOR_DEFAULTTONEAREST,
-        MONITORINFO, MonitorFromPoint, ReleaseDC, SelectObject,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, GetObjectW,
+        HBITMAP, HBRUSH, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+        ReleaseDC, SelectObject,
     },
     Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
     Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
@@ -219,6 +219,21 @@ pub(super) fn pump(ms: u32) {
     }
 }
 
+/// Keep the edge clear of an opaque square during file detection. Alpha
+/// zero would make a layered window miss OLE hit tests entirely.
+pub(super) fn quiet_surface(hwnd: HWND) {
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
+        WS_EX_LAYERED,
+    };
+    // SAFETY: this window is ours and has not been shown yet.
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA);
+    }
+}
+
 /// Registers a window class once (per name) with a plain window procedure.
 fn class(name: PCWSTR, brush: Option<HBRUSH>) -> bool {
     unsafe extern "system" fn proc_(
@@ -251,11 +266,12 @@ fn class(name: PCWSTR, brush: Option<HBRUSH>) -> bool {
 
 /// A topmost window that never takes the focus, `side` pixels square, centred on
 /// `at` and kept on that monitor.
+#[cfg(test)]
 fn popup(name: PCWSTR, at: POINT, side: i32) -> Option<HWND> {
     popup_with(name, at, side, |_| {})
 }
 
-/// [`popup`], with `before_show` run on the window before it is shown.
+/// A non-activating popup with `before_show` run on the window before it is shown.
 pub(super) fn popup_with(
     name: PCWSTR,
     at: POINT,
@@ -687,14 +703,11 @@ fn run_catcher(at: POINT, wait: Duration, spool: PathBuf) -> Catch {
         return Catch::Website(url);
     }
     let name = w!("EvaniLinkDragCatcher");
-    // A solid, quiet colour: a fully see-through window isn't hit by the drag.
-    // SAFETY: plain call; the brush lives as long as the class.
-    let brush = unsafe { CreateSolidBrush(COLORREF(0x00F0_E6DC)) };
-    class(name, Some(brush));
+    class(name, None);
     let got = Arc::new(Mutex::new(None));
     let over = Arc::new(AtomicBool::new(false));
     let mut result = Catch::Nothing;
-    if let Some(hwnd) = popup(name, at, CATCHER_SIDE) {
+    if let Some(hwnd) = popup_with(name, at, CATCHER_SIDE, quiet_surface) {
         let target: IDropTarget = Catcher {
             got: got.clone(),
             over: over.clone(),
@@ -1744,21 +1757,10 @@ impl Drop for Starter {
 /// arrived. The pointer may be moving (the other computer's mouse keeps dragging),
 /// so the window is wider than one step of it, and all but see-through.
 fn press_here(token: &DragToken) -> Option<Starter> {
-    use ::windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
-        WS_EX_LAYERED,
-    };
     let name = w!("EvaniLinkDragStart");
     class(name, None);
     let at = cursor()?;
-    let starter = Starter(popup_with(name, at, STARTER_SIDE, |hwnd| {
-        // SAFETY: plain calls on our own window, before it is shown.
-        unsafe {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA);
-        }
-    })?);
+    let starter = Starter(popup_with(name, at, STARTER_SIDE, quiet_surface)?);
     let hwnd = starter.0;
     send(&[mouse_input(0, 0, MOUSEEVENTF_LEFTDOWN)]);
     let end = Instant::now() + PRESS_WAIT;
@@ -2047,6 +2049,7 @@ pub(crate) mod real {
     use super::*;
     use crate::platform::hidden;
     use crate::proto::DragItem;
+    use ::windows::Win32::Graphics::Gdi::CreateSolidBrush;
 
     /// Bytes that differ from file to file and from place to place.
     pub(crate) fn pattern(seed: u8, len: usize) -> Vec<u8> {

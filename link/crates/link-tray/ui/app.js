@@ -922,6 +922,11 @@ function renderSettings() {
         <div class="row"><button class="btn primary" id="save-conn">Save</button></div>
       </details>
     </div>
+    <details class="card">
+      <summary>Use the same saved logins</summary>
+      <p class="muted small">For Safari and Edge, turn on Passwords in iCloud for Windows and install Apple’s iCloud Passwords extension for Edge. For Edge on both computers, use the same profile and choose Settings → Profiles → Sync → Passwords.</p>
+      <p class="muted small">A website handoff sends the address. It leaves sign-ins in the original browser. Turn off clipboard sharing before copying a password.</p>
+    </details>
     <div class="card">
       <h3>Network adapter</h3>
       <div class="field"><label for="s-adapter">Use only this network adapter</label>

@@ -191,10 +191,13 @@ fn stage(cache: &Path) -> Result<String> {
         latest.len,
     )?;
     latest.verify(&zip)?;
+    ensure!(!cache.join("cancelled").exists(), "Update cancelled");
     if pending.exists() {
-        fs::rename(&pending, dir.with_extension("superseded"))?;
+        let retired = tempfile::tempdir_in(cache)?;
+        swap(&pending, dir, &retired.path().join("old"))?;
+    } else {
+        fs::rename(dir, pending)?;
     }
-    fs::rename(dir, pending)?;
     Ok(format!(
         "{} is ready. Quit Link from its menu to install.",
         latest.version
@@ -235,6 +238,7 @@ fn apply(cache: &Path, bin: &Path) -> Result<String> {
         .arg(&unpack)
         .status()?;
     ensure!(status.success(), "Could not unpack update");
+    ensure!(!cache.join("cancelled").exists(), "Update cancelled");
     install(bin, &unpack, &latest.version)?;
     // Keep the old binaries for manual recovery and preserve all user data.
     fs::rename(&pending, work.path().join("consumed"))?;
@@ -259,6 +263,20 @@ fn swap(old: &Path, new: &Path, backup: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
+const WINDOWS_FILES: [&str; 10] = [
+    "evani-link-agent.exe",
+    "evani-link-tray.exe",
+    "evani-link.exe",
+    "evani-link-codex.exe",
+    "evani-link-firewall.exe",
+    "evani-link-camera-setup.exe",
+    "evani-link-microphone-setup.exe",
+    "evani-link-jobhost.exe",
+    "evani-link-updater.exe",
+    "licences",
+];
+
+#[cfg(windows)]
 fn install(bin: &Path, unpack: &Path, version: &Version) -> Result<()> {
     ensure!(
         bin.file_name().is_some_and(|s| s == "bin")
@@ -268,18 +286,7 @@ fn install(bin: &Path, unpack: &Path, version: &Version) -> Result<()> {
         "Use the portable Evani Link package"
     );
     let src = unpack.join("plugins/evani-link/bin");
-    let names = [
-        "evani-link-agent.exe",
-        "evani-link-tray.exe",
-        "evani-link.exe",
-        "evani-link-codex.exe",
-        "evani-link-firewall.exe",
-        "evani-link-camera-setup.exe",
-        "evani-link-microphone-setup.exe",
-        "evani-link-jobhost.exe",
-        "evani-link-updater.exe",
-        "licences",
-    ];
+    let names = WINDOWS_FILES;
     // Keep unrelated files in place. Never replace another install or a Codex
     // cache. A previous app build is kept beside this installation.
     let parent = bin.parent().context("Missing plugin folder")?;
@@ -398,10 +405,14 @@ fn run() -> Result<String> {
         r.verify(Path::new(&args.next().context("ZIP required")?))?;
         return Ok(format!("Verified {} {}", r.version, PLATFORM));
     }
-    if action == "--apply" && !cache.join("ready").exists() {
+    if action == "--apply" && (!cache.join("ready").exists() || cache.join("cancelled").exists()) {
         return Ok("No pending update.".into());
     }
     fs::create_dir_all(&cache)?;
+    // A Stop during a slow download must win, including an immediate Quit.
+    if action == "--cancel" {
+        fs::write(cache.join("cancelled"), b"1")?;
+    }
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -409,7 +420,12 @@ fn run() -> Result<String> {
         .open(cache.join("update.lock"))?;
     lock.try_lock().context("Another update is in progress")?;
     let result = match action.as_str() {
-        "--check" => stage(&cache),
+        "--check" => {
+            if cache.join("cancelled").exists() {
+                fs::remove_file(cache.join("cancelled"))?;
+            }
+            stage(&cache)
+        }
         "--apply" => {
             // The tray requests application only after a normal Quit.
             std::thread::sleep(Duration::from_secs(3));
@@ -472,6 +488,48 @@ mod tests {
         release.verify(&file).unwrap();
         fs::write(&file, b"abd").unwrap();
         assert!(release.verify(&file).is_err());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn portable_swap_rolls_back_a_locked_file_and_keeps_unrelated_files() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let live = temp.path().join("live/bin");
+        let unpack = temp.path().join("unpack");
+        let from = unpack.join("plugins/evani-link/bin");
+        fs::create_dir_all(&live).unwrap();
+        fs::create_dir_all(&from).unwrap();
+        fs::write(live.parent().unwrap().join("plugin.json"), b"{}").unwrap();
+        fs::write(live.join("mine"), b"keep").unwrap();
+        for name in WINDOWS_FILES {
+            if name == "licences" {
+                fs::create_dir(live.join(name)).unwrap();
+                fs::create_dir(from.join(name)).unwrap();
+            } else {
+                fs::write(live.join(name), b"old").unwrap();
+                fs::write(from.join(name), b"new").unwrap();
+            }
+        }
+        let version = Version::new(1, 2, 3);
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(live.join(WINDOWS_FILES[4]))
+            .unwrap();
+        assert!(install(&live, &unpack, &version).is_err());
+        drop(lock);
+        for name in &WINDOWS_FILES[..9] {
+            assert_eq!(fs::read(live.join(name)).unwrap(), b"old");
+        }
+        install(&live, &unpack, &version).unwrap();
+        for name in &WINDOWS_FILES[..9] {
+            assert_eq!(fs::read(live.join(name)).unwrap(), b"new");
+            assert_eq!(
+                fs::read(live.parent().unwrap().join("before-1.2.3").join(name)).unwrap(),
+                b"old"
+            );
+        }
+        assert_eq!(fs::read(live.join("mine")).unwrap(), b"keep");
     }
     #[test]
     fn refuse_a_missing_candidate_and_keep_the_previous_app() {

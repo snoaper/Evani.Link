@@ -261,3 +261,15 @@
 .simple-share [aria-pressed="true"] { background:var(--primary); color:var(--home-bg); }
 .simple-share [aria-pressed="true"]::before { content:"✓ "; }
 .simple-share span { overflow-wrap:anywhere; }
+
+/* Keep both the pair and its settings on screen at the default window size. */
+#screen-home:has(.simple-share) { padding-block: 10px 14px; }
+#screen-home:has(.simple-share) .diagram { margin-bottom: 4px; }
+#screen-home:has(.simple-share) .computer-label { margin-top: 5px; }
+#screen-home:has(.simple-share) .arrange-link { margin-top: 14px; }
+#screen-home .simple-share { font-size: 15px; padding: 8px 2px 12px; }
+#screen-home .simple-share .btn { border-radius: 9px; padding: 8px 15px; }
+#screen-home .simple-share span { font-size: 13px; }
+@media (max-height: 800px) {
+  #screen-home:has(.simple-share) { --computer: clamp(80px, 14vh, 108px); --row-size: clamp(46px,6.45vh,52px); }
+}

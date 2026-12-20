@@ -294,10 +294,7 @@ fn close_shield() {
 }
 
 fn update_shield(s: &HookShared) {
-    use ::windows::{
-        Win32::{Foundation::COLORREF, UI::WindowsAndMessaging::*},
-        core::w,
-    };
+    use ::windows::{Win32::UI::WindowsAndMessaging::*, core::w};
     unsafe extern "system" fn shield_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         if msg == WM_SETCURSOR {
             // SAFETY: this window is the cursor's owner.
@@ -329,11 +326,12 @@ fn update_shield(s: &HookShared) {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let hwnd = super::windows_drag::popup_with(name, POINT { x, y }, 10, |hwnd| {
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA);
-        });
+        let hwnd = super::windows_drag::popup_with(
+            name,
+            POINT { x, y },
+            10,
+            super::windows_drag::quiet_surface,
+        );
         if hwnd.is_some() {
             SHIELD.set(hwnd);
             SetCursor(None);
@@ -1314,6 +1312,47 @@ pub fn clipboard_sequence() -> u64 {
 #[cfg(test)]
 mod watchdog_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "real cursor, Windows Sandbox only"]
+    fn sandbox_push_beyond_a_clamped_wall_but_never_skate_along_it() {
+        use crate::layout::{Edge, EdgeRules, Side};
+        if !crate::platform::windows_drag::real::in_sandbox() {
+            return;
+        }
+        let hook = HookSource::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        hook.start(tx).unwrap();
+        let screens = hook.screens();
+        let edge_pos = screens.entry_point(Side::Left, 0.5, 0.0);
+        hook.warp(edge_pos.0, edge_pos.1);
+        std::thread::sleep(Duration::from_millis(100));
+        while rx.try_recv().is_ok() {}
+        let mut edge = Edge::new(Side::Left, EdgeRules::default());
+        let mut step = |dx, dy| {
+            let mut input = mouse(dx, dy, 0, MOUSEEVENTF_MOVE);
+            input.Anonymous.mi.dwExtraInfo = 0;
+            send_inputs(&[input]);
+            std::thread::sleep(Duration::from_millis(18));
+            while let Ok(event) = rx.try_recv() {
+                if let Captured::Move { pos, delta } = event
+                    && edge.on_move(Instant::now(), &screens, pos, delta).is_some()
+                {
+                    return true;
+                }
+            }
+            false
+        };
+        for _ in 0..20 {
+            assert!(!step(0, 3), "sliding along an edge crossed it");
+        }
+        assert!(!step(-120, 0), "one hard impact crossed the edge");
+        assert!(
+            (0..24).any(|_| step(-5, 0)),
+            "Windows failed to report continued pressure"
+        );
+        hook.stop();
+    }
 
     #[test]
     #[ignore = "real cursor, Windows Sandbox only"]

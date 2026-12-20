@@ -216,9 +216,9 @@ fn sandbox_edge_tab_carries_the_exact_address() {
         .args([
             "--no-first-run",
             "--no-default-browser-check",
-            "--force-renderer-accessibility",
             "--new-window",
             url,
+            "about:blank",
         ])
         .spawn()
         .unwrap();
@@ -265,7 +265,35 @@ fn sandbox_edge_tab_carries_the_exact_address() {
             eprintln!("Edge tab recognized: {}, address: {link:?}", active());
             button(false, POINT::default());
             if link.as_deref() == Some(url) {
-                found = true;
+                // Now use the real hook, actual Edge tab tear-off and the
+                // same edge catcher used during a cross-platform handoff.
+                use crate::{
+                    InputSink, InputSource,
+                    drag::{Catch, FileDrag},
+                    proto::Button,
+                };
+                let hook = super::windows::HookSource::new();
+                let sink = super::windows::SendInputSink::new();
+                let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+                hook.start(tx).unwrap();
+                sink.warp((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                sleep(Duration::from_millis(100));
+                sink.button(Button::Left, true);
+                sleep(Duration::from_millis(160));
+                for _ in 0..15 {
+                    sink.move_by(-20, 12);
+                    sleep(Duration::from_millis(25));
+                }
+                let pos = sink.cursor().unwrap();
+                let catch = super::windows_drag::OleDrag::new().catch(
+                    pos,
+                    crate::drag::CATCH_WAIT,
+                    profile.path(),
+                );
+                sink.button(Button::Left, false);
+                hook.stop();
+                eprintln!("Edge drag at {pos:?} -> {catch:?}");
+                found = catch == Catch::Website(url.to_string());
                 break;
             }
         }

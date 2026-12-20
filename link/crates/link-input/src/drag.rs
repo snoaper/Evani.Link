@@ -787,6 +787,8 @@ pub struct DropStart {
 pub enum Catch {
     /// These files and folders were being dragged; the drag here was called off.
     Files(Vec<PathBuf>),
+    /// A browser link from an active drag, never the clipboard.
+    Website(String),
     /// Nothing was being dragged, or nothing that is a file.
     Nothing,
     /// Files were being dragged but can't be carried across, in a plain sentence

@@ -101,6 +101,28 @@ const ACTIVITY_OPTIONS: u64 = (0x00FF_FFFF & !(1u64 << 20)) | 0xFF_0000_0000;
 /// The pointer is held for another computer (between `set_grab(Some)` and
 /// `set_grab(None)`): a warp then leaves the mouse detached.
 static HELD: AtomicBool = AtomicBool::new(false);
+static PARKED: AtomicBool = AtomicBool::new(false);
+static HIDDEN: Mutex<bool> = Mutex::new(false);
+
+fn sync_cursor() {
+    // Core Graphics counts hides. Balance each successful hide exactly once,
+    // including permission loss, repeated grabs and orderly shutdown.
+    let mut hidden = HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
+    let want = HELD.load(Ordering::Acquire) || PARKED.load(Ordering::Acquire);
+    if want && !*hidden {
+        *hidden = CGDisplay::main().hide_cursor().is_ok();
+    } else if !want && *hidden && CGDisplay::main().show_cursor().is_ok() {
+        *hidden = false;
+    }
+}
+
+fn release_hold(s: &TapShared) {
+    if HELD.swap(false, Ordering::AcqRel) {
+        let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
+    }
+    s.grabbing.store(false, Ordering::Release);
+    sync_cursor();
+}
 
 /// Moves the cursor and, unless it is held for another computer, attaches the
 /// mouse to it again at once: otherwise macOS ignores the Mac's own mouse for
@@ -335,7 +357,20 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
     if e.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == INJECTED_MARK as i64 {
         return CallbackResult::Keep;
     }
-    let grabbing = s.grabbing.load(Ordering::Relaxed);
+    let grabbing = s.grabbing.load(Ordering::Acquire);
+    if !grabbing
+        && matches!(
+            ty,
+            CGEventType::MouseMoved
+                | CGEventType::LeftMouseDown
+                | CGEventType::RightMouseDown
+                | CGEventType::OtherMouseDown
+                | CGEventType::ScrollWheel
+        )
+        && PARKED.swap(false, Ordering::AcqRel)
+    {
+        sync_cursor();
+    }
     if grabbing {
         in_use();
     }
@@ -356,10 +391,20 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
             let dx = e.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X) as i32;
             let dy = e.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y) as i32;
             let pos = if grabbing {
-                (
-                    s.pin_x.load(Ordering::Relaxed) + dx,
-                    s.pin_y.load(Ordering::Relaxed) + dy,
-                )
+                let pin = (
+                    s.pin_x.load(Ordering::Relaxed),
+                    s.pin_y.load(Ordering::Relaxed),
+                );
+                // A background app can lose cursor disassociation (e.g. on
+                // a Space change). Swallow the original event, forward only
+                // device deltas and put the native pointer back without a post.
+                if pos != pin && HELD.load(Ordering::Acquire) {
+                    let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(
+                        f64::from(pin.0),
+                        f64::from(pin.1),
+                    ));
+                }
+                (pin.0.saturating_add(dx), pin.1.saturating_add(dy))
             } else {
                 pos
             };
@@ -378,7 +423,7 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
         | CGEventType::RightMouseUp
         | CGEventType::OtherMouseDown
         | CGEventType::OtherMouseUp => {
-            if grabbing {
+            {
                 let down = matches!(
                     ty,
                     CGEventType::LeftMouseDown
@@ -484,10 +529,8 @@ impl TapSource {
 
     fn tear_down(shared: &TapShared) {
         shared.stop.store(true, Ordering::Relaxed);
-        shared.grabbing.store(false, Ordering::Relaxed);
-        HELD.store(false, Ordering::Relaxed);
-        let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
-        let _ = CGDisplay::main().show_cursor();
+        PARKED.store(false, Ordering::Release);
+        release_hold(shared);
         let port = shared.port.swap(0, Ordering::Relaxed);
         if port != 0 {
             // SAFETY: the tap's port; turning it off stops it filtering at once.
@@ -650,20 +693,18 @@ impl InputSource for TapSource {
                     .unwrap_or_else(|p| p.into_inner()) = g.pass_up;
                 self.shared.pin_x.store(g.pin.0, Ordering::Relaxed);
                 self.shared.pin_y.store(g.pin.1, Ordering::Relaxed);
-                // Attached again straight after the warp (no quiet time), then held.
-                HELD.store(false, Ordering::Relaxed);
+                self.shared.grabbing.store(true, Ordering::Release);
+                HELD.store(true, Ordering::Release);
+                PARKED.store(false, Ordering::Release);
+                sync_cursor();
                 warp_to(g.pin.0, g.pin.1);
-                HELD.store(true, Ordering::Relaxed);
-                let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(false);
+                if CGDisplay::associate_mouse_and_mouse_cursor_position(false).is_err() {
+                    tracing::warn!("macOS cursor detach unavailable, holding at the event tap");
+                }
                 in_use();
-                let _ = CGDisplay::main().hide_cursor();
-                self.shared.grabbing.store(true, Ordering::Relaxed);
             }
             None => {
-                self.shared.grabbing.store(false, Ordering::Relaxed);
-                HELD.store(false, Ordering::Relaxed);
-                let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
-                let _ = CGDisplay::main().show_cursor();
+                release_hold(&self.shared);
                 self.shared
                     .pass_up
                     .lock()
@@ -671,6 +712,15 @@ impl InputSource for TapSource {
                     .clear();
             }
         }
+    }
+
+    fn park(&self, parked: bool) {
+        PARKED.store(parked, Ordering::Release);
+        sync_cursor();
+    }
+
+    fn parked(&self) -> bool {
+        PARKED.load(Ordering::Acquire)
     }
 
     fn warp(&self, x: i32, y: i32) {
@@ -845,9 +895,14 @@ impl InputSink for PostSink {
     fn move_by(&self, dx: i32, dy: i32) {
         let mut st = self.state();
         let Some(at) = st.here() else { return };
-        let (x, y) = st.screens().clamp(at.0 + dx, at.1 + dy);
+        let (x, y) = st
+            .screens()
+            .clamp(at.0.saturating_add(dx), at.1.saturating_add(dy));
         // While a button is held, moves are drags of that button.
-        let held = Button::ALL.into_iter().find(|b| st.buttons & b.bit() != 0);
+        let held = Button::ALL
+            .into_iter()
+            .find(|b| st.buttons & b.bit() != 0)
+            .or_else(|| super::mac_drag::dragging().then_some(Button::Left));
         let (ty, cg) = match held {
             Some(b) => {
                 let (_, _, drag, cg) = mouse_types(b);

@@ -18,6 +18,7 @@ pub struct SourceLog {
     pub permission_requests: usize,
     pub attempts: usize,
     pub started: bool,
+    pub parked: bool,
     pub grab: Option<Grab>,
     pub grabs: Vec<Option<Grab>>,
     pub warps: Vec<(i32, i32)>,
@@ -63,6 +64,7 @@ impl SyntheticSource {
         if let Captured::Move { pos, .. } = ev {
             let mut l = lock(&self.log);
             if l.grab.is_none() {
+                l.parked = false;
                 l.pointer = self.screens.clamp(pos.0, pos.1);
             }
         }
@@ -175,6 +177,13 @@ impl InputSource for SyntheticSource {
         }
         l.grab = grab.clone();
         l.grabs.push(grab);
+    }
+
+    fn park(&self, parked: bool) {
+        lock(&self.log).parked = parked;
+    }
+    fn parked(&self) -> bool {
+        lock(&self.log).parked
     }
 
     fn warp(&self, x: i32, y: i32) {

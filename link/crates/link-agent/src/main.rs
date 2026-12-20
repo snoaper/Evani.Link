@@ -88,6 +88,11 @@ fn run_with_mac_events(opts: AgentOptions, hooks: ProductHooks) -> link_agent::A
     };
     // A finite timeout also covers a worker panic and a stop during startup.
     while !worker.is_finished() {
+        // AppKit runs on this process's main thread only. Until the first
+        // native drag window the existing Core Foundation pump is sufficient.
+        if link_input::platform::mac_drag::pump() {
+            continue;
+        }
         let result = objc2::rc::autoreleasepool(|_| {
             // SAFETY: this is CoreFoundation's immutable default mode.
             CFRunLoop::run_in_mode(

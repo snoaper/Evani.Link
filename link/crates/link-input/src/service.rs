@@ -650,6 +650,7 @@ impl InputService {
                 }
             } else if !cfg.enabled && *on {
                 inner.sys.source.set_grab(None);
+                inner.sys.source.park(false);
                 inner.sys.source.stop();
                 *on = false;
             }
@@ -794,6 +795,7 @@ impl InputService {
     pub fn on_link(&self, peer: EndpointId, up: bool) {
         if !up {
             self.revoke_peer(peer);
+            self.inner.sys.source.park(false);
         }
         if !up {
             lock(&self.inner.linked_up).remove(&peer);
@@ -1714,6 +1716,14 @@ impl Brain {
             Captured::Key { key, down } => self.on_key(inner, key, down),
             Captured::Move { pos, delta } => match &mut self.at {
                 Where::Local => {
+                    // A receiving desktop is never a second controller for the
+                    // same crossing. Return motion belongs to Controlled only.
+                    if lock(&inner.controlled).is_some() {
+                        for (_, edge) in &mut self.edges {
+                            edge.reset();
+                        }
+                        return;
+                    }
                     self.last_pos = Some(pos);
                     if self.catching {
                         // The catcher is out: the pointer waits at the edge.
@@ -1749,6 +1759,7 @@ impl Brain {
                 if button == Button::Left && !down {
                     // Let go before the list was ready: nothing is dragged.
                     self.drag_pending = None;
+                    self.caught_hold = false;
                 }
                 if let Where::Remote { out, .. } = &mut self.at {
                     let at = self.merger.flush(now).unwrap_or(self.merger.sent());
@@ -2015,7 +2026,13 @@ impl Brain {
         }
         let fd = inner.sys.drag.clone();
         // Only the left button alone carries a drag across.
-        if fd.supported() && fd.left_down() && !fd.other_button_down() {
+        if fd.other_button_down() {
+            return;
+        }
+        if fd.left_down() {
+            if !fd.supported() {
+                return;
+            }
             if !self.caught_hold {
                 self.caught_hold = true;
                 self.catching = true;
@@ -2031,8 +2048,8 @@ impl Brain {
                         caught,
                     });
                 });
-                return;
             }
+            return;
         } else {
             self.caught_hold = false;
         }
@@ -2059,6 +2076,15 @@ impl Brain {
             // Files were dragged but can't be carried: said on screen, and the
             // pointer (with the drag) stays here.
             alert(inner, why.clone());
+            return;
+        }
+        // A text selection, splitter, window drag or resize must stay
+        // native. Never start a second mouse gesture on the far desktop.
+        if !matches!(caught, Catch::Files(_))
+            || inner.host.over_internet(&peer)
+            || inner.sys.source.moving_window()
+            || lock(&inner.controlled).is_some()
+        {
             return;
         }
         self.enter(inner, peer, side, fraction, pin, None);
@@ -2129,9 +2155,16 @@ impl Brain {
         let Some(out) = self.sessions.get(&peer).cloned() else {
             return;
         };
+        if lock(&inner.controlled).is_some() {
+            return;
+        }
         self.pass_up = self.local.keys();
+        // Keep the original crossing for return mapping, but hold the
+        // actual cursor away from hot corners, resize grips and clipped deltas.
+        let hold = inner.sys.source.screens().center();
+        inner.sys.source.park(false);
         inner.sys.source.set_grab(Some(Grab {
-            pin,
+            pin: hold,
             pass_up: self.pass_up.clone(),
         }));
         let at = self.merger.restart();
@@ -2174,7 +2207,6 @@ impl Brain {
         if tell {
             out.send(Ctl::Leave);
         }
-        inner.sys.source.set_grab(None);
         let screens = inner.sys.source.screens();
         if by_hotkey && fraction.is_none() {
             // Back where it was when the hotkey took it over.
@@ -2188,6 +2220,9 @@ impl Brain {
             let (x, y) = screens.entry_point(side, f, inset);
             inner.sys.source.warp(x, y);
         }
+        // Reveal only after it has landed, with no flash at the old pin.
+        inner.sys.source.set_grab(None);
+        self.caught_hold = false;
         if let Some((_, e)) = self.edges.iter_mut().find(|(p, _)| *p == out.peer) {
             e.cool_down(Instant::now());
         }
@@ -3472,7 +3507,10 @@ impl Controlled {
         }
         self.sink().move_by(dx, dy);
         let screens = self.sink().screens();
-        self.model = screens.clamp(self.model.0 + dx, self.model.1 + dy);
+        self.model = screens.clamp(
+            self.model.0.saturating_add(dx),
+            self.model.1.saturating_add(dy),
+        );
         let mut pos = self.sink().cursor().unwrap_or(self.model);
         if let Some(r) = self.view
             && !r.contains(pos.0, pos.1)
@@ -3494,6 +3532,9 @@ impl Controlled {
         }
         // Pushed back through the edge: control goes back (and a drag that came
         // over is called off).
+        // Hide this receiver until entry or physical input here. Do not
+        // keep a resize cursor on the shared edge when the hand moves back.
+        self.inner.sys.source.park(true);
         self.deactivate();
         Some(Answer::Returned { fraction: f })
     }
@@ -3519,6 +3560,13 @@ impl Controlled {
                 if let Some(a) = self.check_blocked() {
                     return Some(a);
                 }
+                if matches!(self.inner.status.borrow().mode, Mode::Controlling(_)) {
+                    return Some(Answer::Stopped {
+                        reason: StopReason::Off,
+                        message: "The mouse is already on another computer.".into(),
+                    });
+                }
+                self.inner.sys.source.park(false);
                 let screens = self.sink().screens();
                 let edge_rules = self.edge.rules;
                 let pos = screens.entry_point(side, fraction, edge_rules.inset);

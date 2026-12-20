@@ -344,11 +344,13 @@ pub struct EdgeRules {
 impl Default for EdgeRules {
     fn default() -> Self {
         EdgeRules {
-            push: 12.0,
+            // Approximately one centimetre at 96 logical pixels/inch.
+            push: 38.0,
             cooldown: Duration::from_millis(150),
             corner: 6.0,
             step: 4.0,
-            inset: 2.0,
+            // Clear thin resize borders on both sides of the handoff.
+            inset: 16.0,
         }
     }
 }
@@ -359,6 +361,7 @@ pub struct Edge {
     pub side: Side,
     pub rules: EdgeRules,
     pushed: f32,
+    contact: Option<(Instant, Rect, i32)>,
     quiet_until: Option<Instant>,
 }
 
@@ -368,17 +371,19 @@ impl Edge {
             side,
             rules,
             pushed: 0.0,
+            contact: None,
             quiet_until: None,
         }
     }
 
     /// Starts the cooldown (the pointer just came back through this edge).
     pub fn cool_down(&mut self, now: Instant) {
-        self.pushed = 0.0;
+        self.reset();
         self.quiet_until = Some(now + self.rules.cooldown);
     }
 
     pub fn reset(&mut self) {
+        self.contact = None;
         self.pushed = 0.0;
     }
 
@@ -393,12 +398,12 @@ impl Edge {
         delta: Option<(i32, i32)>,
     ) -> Option<f32> {
         if self.quiet_until.is_some_and(|t| now < t) {
-            self.pushed = 0.0;
+            self.reset();
             return None;
         }
         self.quiet_until = None;
         let Some(m) = screens.at_edge(pos.0, pos.1, self.side) else {
-            self.pushed = 0.0;
+            self.reset();
             return None;
         };
         let r = m.rect;
@@ -411,36 +416,44 @@ impl Edge {
             (r.x, r.right() - 1, pos.0)
         };
         if at < lo + corner || at > hi - corner {
-            self.pushed = 0.0;
+            self.reset();
             return None;
         }
-        // How far it went past the edge, in logical pixels.
-        let overshoot = match self.side {
-            Side::Left => r.x - pos.0,
-            Side::Right => pos.0 - (r.right() - 1),
-            Side::Above => r.y - pos.1,
-            Side::Below => pos.1 - (r.bottom() - 1),
-        }
-        .max(0) as f32
-            / scale;
-        let toward = delta.map(|(dx, dy)| match self.side {
-            Side::Left => -dx,
-            Side::Right => dx,
-            Side::Above => -dy,
-            Side::Below => dy,
-        });
-        let push = match toward {
-            // Moving away from (or along) the edge: start again.
-            Some(t) if t <= 0 && overshoot == 0.0 => {
-                self.pushed = 0.0;
-                return None;
-            }
-            Some(t) => (t as f32 / scale).max(overshoot),
-            None => overshoot.max(self.rules.step),
-        };
-        self.pushed += push;
-        if self.pushed >= self.rules.push {
+        // A hit is not a push. In particular a whole coalesced move from
+        // inside the display, however large, cannot hand the mouse back.
+        // Require fresh contact on the same display after a pause.
+        let previous = self.contact.replace((now, r, at));
+        let Some((_, _, last_at)) = previous.filter(|(t, rect, _)| {
+            r == *rect && now.saturating_duration_since(*t) <= Duration::from_millis(280)
+        }) else {
             self.pushed = 0.0;
+            return None;
+        };
+        let outward = match delta {
+            Some((dx, dy)) => {
+                (match self.side {
+                    Side::Left => -(dx as f32),
+                    Side::Right => dx as f32,
+                    Side::Above => -(dy as f32),
+                    Side::Below => dy as f32,
+                }) / scale
+            }
+            // A clamped hook may only report repeated identical positions.
+            // Tangential motion never counts as pressure.
+            None if at == last_at => self.rules.step,
+            None => 0.0,
+        };
+        if outward <= 0.0 {
+            self.pushed = 0.0;
+            if outward < 0.0 {
+                self.contact = None;
+            }
+            return None;
+        }
+        // Even a very fast impact needs two further outward reports.
+        self.pushed += outward.min(self.rules.push / 2.0);
+        if self.pushed >= self.rules.push {
+            self.reset();
             Some(screens.fraction(pos.0, pos.1, self.side))
         } else {
             None
@@ -534,27 +547,35 @@ mod tests {
         for _ in 0..20 {
             assert_eq!(e.on_move(t, &s, (1919, 500), Some((0, 3))), None);
         }
-        // Small pushes add up to the push-through.
-        assert_eq!(e.on_move(t, &s, (1919, 500), Some((5, 0))), None);
-        assert_eq!(e.on_move(t, &s, (1919, 500), Some((5, 0))), None);
-        let f = e.on_move(t, &s, (1919, 540), Some((5, 0))).unwrap();
-        assert!((f - 0.5).abs() < 0.01, "{f}");
-        // Pulling back resets it.
-        e.on_move(t, &s, (1919, 500), Some((8, 0)));
-        e.on_move(t, &s, (1900, 500), Some((-19, 0)));
-        assert_eq!(e.on_move(t, &s, (1919, 500), Some((8, 0))), None);
+        // Fast impact, brief pressure, a pause and a reversal all stay home.
+        let push = |edge: &mut Edge, time, dx| edge.on_move(time, &s, (1919, 540), Some((dx, 0)));
+        e.reset();
+        assert_eq!(push(&mut e, t, 500), None);
+        assert_eq!(push(&mut e, t, 500), None);
+        let t = t + Duration::from_millis(350);
+        assert_eq!(push(&mut e, t, 500), None);
+        assert_eq!(push(&mut e, t, 19), None);
+        assert_eq!(push(&mut e, t, -1), None);
+        assert_eq!(push(&mut e, t, 80), None);
+        assert_eq!(push(&mut e, t, 19), None);
+        assert_eq!(push(&mut e, t, 18), None);
+        let f = push(&mut e, t, 1).unwrap();
+        assert!((f - 0.5).abs() < 0.01);
     }
 
     #[test]
-    fn without_deltas_a_few_presses_against_the_edge_cross() {
+    fn clamped_motion_needs_continued_pressure_not_sliding() {
         let s = Screens::single(1920, 1080);
         let mut e = Edge::new(Side::Left, EdgeRules::default());
         let t = Instant::now();
-        assert_eq!(e.on_move(t, &s, (0, 300), None), None);
-        assert_eq!(e.on_move(t, &s, (0, 300), None), None);
+        for y in 270..=300 {
+            assert_eq!(e.on_move(t, &s, (0, y), None), None);
+        }
+        for _ in 0..9 {
+            assert_eq!(e.on_move(t, &s, (0, 300), None), None);
+        }
         assert!(e.on_move(t, &s, (0, 300), None).is_some());
-        // A position reported past the edge counts at once.
-        assert!(e.on_move(t, &s, (-20, 300), None).is_some());
+        assert_eq!(e.on_move(t, &s, (-200, 300), None), None);
     }
 
     #[test]
@@ -566,8 +587,13 @@ mod tests {
             assert_eq!(e.on_move(t, &s, (1919, 1), Some((30, 0))), None);
         }
         e.cool_down(t);
-        assert_eq!(e.on_move(t, &s, (1919, 500), Some((30, 0))), None);
+        for _ in 0..10 {
+            assert_eq!(e.on_move(t, &s, (1919, 500), Some((30, 0))), None);
+        }
         let later = t + Duration::from_millis(200);
+        for _ in 0..2 {
+            assert!(e.on_move(later, &s, (1919, 500), Some((30, 0))).is_none());
+        }
         assert!(e.on_move(later, &s, (1919, 500), Some((30, 0))).is_some());
     }
 
@@ -576,9 +602,11 @@ mod tests {
         let s = two_monitors();
         let mut e = Edge::new(Side::Left, EdgeRules::default());
         let t = Instant::now();
-        // 15 physical pixels at 150 % are 10 logical: not yet.
-        assert_eq!(e.on_move(t, &s, (0, 500), Some((-15, 0))), None);
-        assert!(e.on_move(t, &s, (0, 500), Some((-6, 0))).is_some());
+        // Contact + 45 physical pixels at 150% are only 30 logical.
+        for _ in 0..4 {
+            assert_eq!(e.on_move(t, &s, (0, 500), Some((-15, 0))), None);
+        }
+        assert!(e.on_move(t, &s, (0, 500), Some((-12, 0))).is_some());
     }
 
     #[test]

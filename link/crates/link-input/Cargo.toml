@@ -21,6 +21,10 @@ bytes.workspace = true
 blake3.workspace = true
 getrandom.workspace = true
 png.workspace = true
+url = "2.5"
+
+[build-dependencies]
+cc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 link-qos.workspace = true
@@ -53,6 +57,7 @@ windows = { workspace = true, features = [
 [target.'cfg(target_os = "macos")'.dependencies]
 # The Mac's clipboard (Windows has its own: platform/windows_clip.rs).
 arboard.workspace = true
+serde_json.workspace = true
 # "highsierra": scroll-wheel events (macOS 10.13 and later).
 core-graphics = { workspace = true, features = ["highsierra"] }
 core-foundation.workspace = true

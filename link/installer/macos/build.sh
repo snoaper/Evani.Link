@@ -9,6 +9,8 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/link/target}"
 cd "$root/link"
+# Compile the Finder bridge before the slower release build.
+xcrun clang -fobjc-arc -fblocks -Wall -Werror -fsyntax-only crates/link-input/native/drag.m
 if command -v node >/dev/null 2>&1; then
     node --test scripts/home.test.mjs scripts/mac-setup.test.mjs scripts/screens.test.mjs
 fi

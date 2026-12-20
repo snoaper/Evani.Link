@@ -256,7 +256,12 @@ fn popup(name: PCWSTR, at: POINT, side: i32) -> Option<HWND> {
 }
 
 /// [`popup`], with `before_show` run on the window before it is shown.
-fn popup_with(name: PCWSTR, at: POINT, side: i32, before_show: impl FnOnce(HWND)) -> Option<HWND> {
+pub(super) fn popup_with(
+    name: PCWSTR,
+    at: POINT,
+    side: i32,
+    before_show: impl FnOnce(HWND),
+) -> Option<HWND> {
     // SAFETY: plain calls.
     unsafe {
         let mon = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
@@ -811,7 +816,8 @@ fn drag_bitmap(list: &DragList) -> Option<(HBITMAP, i32, i32)> {
     if let Some((w, h, rgba)) = list
         .icon_png
         .as_deref()
-        .and_then(|p| super::decode_png(p).ok())
+        .and_then(super::validated_thumbnail)
+        .and_then(|p| super::decode_png(&p).ok())
         .filter(|(w, h, _)| *w > 0 && *h > 0 && *w <= 256 && *h <= 256)
     {
         let (w, h) = (w as i32, h as i32);

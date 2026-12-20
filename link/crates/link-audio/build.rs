@@ -18,6 +18,8 @@ fn main() {
     } else if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         cc::Build::new()
             .file("native/microphone-windows.c")
+            // Expand the nested SDK GUID macro using the conforming MSVC preprocessor.
+            .flag_if_supported("/Zc:preprocessor")
             .compile("evani_mic_client");
         println!("cargo:rustc-link-lib=setupapi");
         signed_driver();

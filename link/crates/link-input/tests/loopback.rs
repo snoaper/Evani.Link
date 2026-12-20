@@ -476,7 +476,7 @@ async fn missing_accessibility_keeps_the_left_edge_local_and_recovers() {
             pos: (0, 270),
             delta: Some((-6, 0)),
         });
-        for _ in 0..5 {
+        for _ in 0..8 {
             p.a.source.move_by(-6, 0);
         }
     };
@@ -518,7 +518,7 @@ async fn cross(p: &Pair) {
         pos: (1919, 540),
         delta: Some((5, 0)),
     });
-    for _ in 0..4 {
+    for _ in 0..8 {
         p.a.source.move_by(6, 0);
     }
     until("crossed onto B", 3000, || {
@@ -549,7 +549,7 @@ async fn off_by_default_and_refused_while_off() {
     })
     .await;
     // Pushing through the edge does nothing: nothing is grabbed or injected.
-    for _ in 0..6 {
+    for _ in 0..8 {
         p.a.source.feed(Captured::Move {
             pos: (1925, 540),
             delta: Some((6, 0)),
@@ -619,7 +619,7 @@ async fn crossing_moves_types_and_comes_back() {
     assert!(p.a.source.grabbed(), "A's pointer is held while on B");
     // B's pointer came in at its left edge, half way down.
     until("warped in", 2000, || {
-        p.b.sink.events().contains(&Injected::Warp(2, 540))
+        p.b.sink.events().contains(&Injected::Warp(16, 540))
     })
     .await;
     // What was left of the push after crossing carries on on B; let it land.
@@ -653,6 +653,7 @@ async fn crossing_moves_types_and_comes_back() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     for _ in 0..40 {
         p.a.source.move_by(-30, 0);
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     until("back on A", 3000, || !p.a.source.grabbed()).await;
     assert!(matches!(p.a.svc.status().mode, Mode::Ready));
@@ -814,7 +815,7 @@ async fn coming_back_lands_on_the_edge_it_left_from_after_moving_the_pc() {
             pos: start,
             delta: Some(toward(side, 5)),
         });
-        for _ in 0..2 {
+        for _ in 0..8 {
             let (dx, dy) = toward(side, 6);
             p.a.source.move_by(dx, dy);
         }
@@ -823,7 +824,7 @@ async fn coming_back_lands_on_the_edge_it_left_from_after_moving_the_pc() {
         })
         .await;
         // B's pointer came in on B's edge that faces A, at the same fraction.
-        let came_in = screens.entry_point(side.opposite(), f, 2.0);
+        let came_in = screens.entry_point(side.opposite(), f, 16.0);
         until("warped in on B's facing edge", 2000, || {
             p.b.sink
                 .events()
@@ -835,12 +836,13 @@ async fn coming_back_lands_on_the_edge_it_left_from_after_moving_the_pc() {
         for _ in 0..40 {
             let (dx, dy) = toward(side.opposite(), 30);
             p.a.source.move_by(dx, dy);
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
         until("back on A", 3000, || !p.a.source.grabbed()).await;
         let back = p.a.source.pointer();
         assert_eq!(
             back,
-            screens.entry_point(side, f, 2.0),
+            screens.entry_point(side, f, 16.0),
             "B on A's {}: the pointer must come back on A's {} edge at the same place",
             side.name(),
             side.name()
@@ -1140,7 +1142,7 @@ async fn nothing_is_injected_while_locked() {
         pos: (1919, 540),
         delta: Some((5, 0)),
     });
-    for _ in 0..4 {
+    for _ in 0..8 {
         p.a.source.move_by(6, 0);
     }
     until("A came back (B locked)", 3000, || {
@@ -1270,7 +1272,7 @@ async fn ready_pair() -> Pair {
 async fn a_window_being_moved_keeps_the_pointer_here() {
     let p = ready_pair().await;
     p.a.source.moving.store(true, Ordering::SeqCst);
-    for _ in 0..6 {
+    for _ in 0..8 {
         p.a.source.feed(Captured::Move {
             pos: (1925, 540),
             delta: Some((6, 0)),
@@ -1289,12 +1291,21 @@ async fn a_window_being_moved_keeps_the_pointer_here() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_plain_drag_still_crosses_with_one_catch_per_press() {
+async fn a_splitter_drag_stays_local_with_one_catch_per_press() {
     let p = ready_pair().await;
     // Left button held, but no files (selecting text, say): the catcher finds
-    // nothing and the pointer crosses as before.
+    // nothing and the gesture must remain local.
     p.a.drag.left.store(true, Ordering::SeqCst);
-    cross(&p).await;
+    for _ in 0..3 {
+        for _ in 0..9 {
+            p.a.source.feed(Captured::Move {
+                pos: (1919, 540),
+                delta: Some((10, 0)),
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    assert!(!p.a.source.grabbed());
     assert_eq!(p.a.drag.catches.load(Ordering::SeqCst), 1);
     assert_eq!(p.b.drag.starts.load(Ordering::SeqCst), 0);
 }
@@ -1387,6 +1398,7 @@ async fn going_back_across_the_edge_cancels_the_drag() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     for _ in 0..40 {
         p.a.source.move_by(-30, 0);
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     until("back on A", 3000, || !p.a.source.grabbed()).await;
     until("B's drag cancelled", 2000, || p.b.drag.cancelled()).await;
@@ -1473,6 +1485,7 @@ async fn a_drag_taken_back_across_the_edge_is_no_longer_readable() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     for _ in 0..40 {
         p.a.source.move_by(-30, 0);
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     until("back on A", 3000, || !p.a.source.grabbed()).await;
     let t = Instant::now();
@@ -1583,7 +1596,7 @@ async fn over_the_internet_the_edge_never_crosses_and_the_hotkey_switches() {
         pos: (1919, 540),
         delta: Some((5, 0)),
     });
-    for _ in 0..6 {
+    for _ in 0..8 {
         p.a.source.move_by(6, 0);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1703,7 +1716,7 @@ async fn over_the_internet_a_file_drag_is_refused_with_an_on_screen_notice() {
         pos: (1919, 540),
         delta: Some((5, 0)),
     });
-    for _ in 0..6 {
+    for _ in 0..8 {
         p.a.source.move_by(6, 0);
     }
     until("the refusal pops up", 2000, || {
@@ -2378,6 +2391,7 @@ async fn a_copy_made_on_the_pc_in_use_comes_back_with_the_pointer() {
     p.b.clip.copy(text.clone());
     for _ in 0..40 {
         p.a.source.move_by(-30, 0);
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     until("back on A", 3000, || !p.a.source.grabbed()).await;
     until("A's clipboard holds what was copied on B", 3000, || {

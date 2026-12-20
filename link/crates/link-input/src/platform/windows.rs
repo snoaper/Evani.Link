@@ -89,6 +89,7 @@ use crate::keys::{to_windows, windows_hook_key};
 use crate::layout::{Monitor, Rect};
 
 /// Posted to the hook thread: install the hooks again.
+const WM_POINTER_OWNER: u32 = WM_APP + 0x46;
 const WM_REINSTALL: u32 = WM_APP + 0x45;
 /// The watchdog's look interval (a `GetLastInputInfo` call, cheap), how far the
 /// hooks may lag behind real input before they count as dropped, and the least time
@@ -197,6 +198,7 @@ fn tick_ms() -> u32 {
 /// What the hook procedures read and write. Shared with the service side.
 struct HookShared {
     grabbing: AtomicBool,
+    parked: AtomicBool,
     pin_x: AtomicI32,
     pin_y: AtomicI32,
     pass_up: Mutex<Vec<Key>>,
@@ -271,9 +273,80 @@ fn send(s: &HookShared, ev: Captured) {
     }
 }
 
+// A tiny non-activating window owns the cursor while it is parked. Do
+// not change the user's system cursor scheme or another app's ShowCursor count.
+// This also takes the pointer off a splitter or window border under the pin.
+thread_local! {
+    static SHIELD: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
+}
+
+fn close_shield() {
+    use ::windows::Win32::UI::WindowsAndMessaging::*;
+    if let Some(hwnd) = SHIELD.take() {
+        // SAFETY: the owning thread restores its own cursor before destruction.
+        unsafe {
+            if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) {
+                SetCursor(Some(arrow));
+            }
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+}
+
+fn update_shield(s: &HookShared) {
+    use ::windows::{
+        Win32::{Foundation::COLORREF, UI::WindowsAndMessaging::*},
+        core::w,
+    };
+    unsafe extern "system" fn shield_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if msg == WM_SETCURSOR {
+            // SAFETY: this window is the cursor's owner.
+            unsafe {
+                SetCursor(None);
+            }
+            return LRESULT(1);
+        }
+        // SAFETY: pass the message on unchanged.
+        unsafe { DefWindowProcW(hwnd, msg, w, l) }
+    }
+    close_shield();
+    if !(s.grabbing.load(Ordering::Acquire) || s.parked.load(Ordering::Acquire)) {
+        return;
+    }
+    let Some((x, y)) = hook_cursor() else { return };
+    let name = w!("EvaniLinkParkedPointer");
+    // SAFETY: one class per process, one popup per hook thread. Layered
+    // windows with alpha zero would pass hit tests through to the resize grip.
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else {
+            return;
+        };
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(shield_proc),
+            hInstance: module.into(),
+            lpszClassName: name,
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        let hwnd = super::windows_drag::popup_with(name, POINT { x, y }, 10, |hwnd| {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA);
+        });
+        if hwnd.is_some() {
+            SHIELD.set(hwnd);
+            SetCursor(None);
+        }
+    }
+}
+
 /// Mouse hook: returns true to swallow.
 fn on_mouse(s: &HookShared, msg: u32, m: &MSLLHOOKSTRUCT) -> bool {
-    let grabbing = s.grabbing.load(Ordering::Relaxed);
+    let grabbing = s.grabbing.load(Ordering::Acquire);
+    if !grabbing && s.parked.swap(false, Ordering::AcqRel) {
+        update_shield(s);
+    }
     let wheel = (m.mouseData >> 16) as u16 as i16 as i32;
     let xbutton = if (m.mouseData >> 16) & 0xFFFF == 2 {
         Button::Forward
@@ -283,7 +356,7 @@ fn on_mouse(s: &HookShared, msg: u32, m: &MSLLHOOKSTRUCT) -> bool {
     let ev = match msg {
         WM_MOUSEMOVE => {
             let pos = (m.pt.x, m.pt.y);
-            let delta = grabbing.then(|| {
+            let delta = {
                 // From where the pointer really is (swallowed moves leave it
                 // there). That is the pin, unless input went past the hooks (an
                 // administrator prompt, an elevated window under the pointer):
@@ -293,8 +366,9 @@ fn on_mouse(s: &HookShared, msg: u32, m: &MSLLHOOKSTRUCT) -> bool {
                     s.pin_x.load(Ordering::Relaxed),
                     s.pin_y.load(Ordering::Relaxed),
                 ));
-                (pos.0 - fx, pos.1 - fy)
-            });
+                let movement = (pos.0 - fx, pos.1 - fy);
+                (grabbing || movement != (0, 0)).then_some(movement)
+            };
             Captured::Move { pos, delta }
         }
         WM_LBUTTONDOWN => Captured::Button {
@@ -333,8 +407,8 @@ fn on_mouse(s: &HookShared, msg: u32, m: &MSLLHOOKSTRUCT) -> bool {
         WM_MOUSEHWHEEL => Captured::Wheel { dx: wheel, dy: 0 },
         _ => return grabbing,
     };
-    // Only events worth sending: while not grabbing, only moves matter (edges).
-    if grabbing || matches!(ev, Captured::Move { .. }) {
+    // Physical button-up also clears the one-catch-per-press gate.
+    if grabbing || matches!(ev, Captured::Move { .. } | Captured::Button { .. }) {
         send(s, ev);
     }
     grabbing
@@ -605,10 +679,25 @@ impl Default for HookSource {
 }
 
 impl HookSource {
+    fn sync_shield(&self) {
+        if let Some(r) = self
+            .running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+        {
+            // SAFETY: only the hook thread owns the parking window.
+            unsafe {
+                let _ = PostThreadMessageW(r.thread_id, WM_POINTER_OWNER, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
     pub fn new() -> HookSource {
         HookSource {
             shared: Arc::new(HookShared {
                 grabbing: AtomicBool::new(false),
+                parked: AtomicBool::new(false),
                 pin_x: AtomicI32::new(0),
                 pin_y: AtomicI32::new(0),
                 pass_up: Mutex::new(Vec::new()),
@@ -686,6 +775,15 @@ impl InputSource for HookSource {
                     if link_qos::pump::answer(msg.message, msg.wParam.0) {
                         continue;
                     }
+                    if msg.message == WM_POINTER_OWNER {
+                        update_shield(&shared);
+                        continue;
+                    }
+                    if !msg.hwnd.is_invalid() {
+                        // SAFETY: this is the hook thread's own message loop.
+                        unsafe { ::windows::Win32::UI::WindowsAndMessaging::DispatchMessageW(&msg); }
+                        continue;
+                    }
                     if msg.message == WM_REINSTALL {
                         uninstall(hooks);
                         match install() {
@@ -710,6 +808,7 @@ impl InputSource for HookSource {
                         }
                     }
                 }
+                close_shield();
                 uninstall(hooks);
                 if !desk_hook.is_invalid() {
                     // SAFETY: the hook made above.
@@ -781,6 +880,7 @@ impl InputSource for HookSource {
     }
 
     fn stop(&self) {
+        self.shared.parked.store(false, Ordering::Release);
         self.set_grab(None);
         *self.shared.out.lock().unwrap_or_else(|p| p.into_inner()) = None;
         if let Some(r) = self
@@ -817,12 +917,12 @@ impl InputSource for HookSource {
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .grabbed();
-                // Put the pointer exactly on the pin, so every move's delta is true.
+                self.shared.parked.store(false, Ordering::Release);
+                self.shared.grabbing.store(true, Ordering::Release);
                 set_cursor(g.pin.0, g.pin.1);
-                self.shared.grabbing.store(true, Ordering::Relaxed);
             }
             None => {
-                self.shared.grabbing.store(false, Ordering::Relaxed);
+                self.shared.grabbing.store(false, Ordering::Release);
                 self.shared
                     .pass_up
                     .lock()
@@ -830,6 +930,16 @@ impl InputSource for HookSource {
                     .clear();
             }
         }
+        self.sync_shield();
+    }
+
+    fn park(&self, parked: bool) {
+        self.shared.parked.store(parked, Ordering::Release);
+        self.sync_shield();
+    }
+
+    fn parked(&self) -> bool {
+        self.shared.parked.load(Ordering::Acquire)
     }
 
     fn warp(&self, x: i32, y: i32) {

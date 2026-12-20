@@ -21,6 +21,12 @@ use crate::proto::Button;
 
 pub mod synthetic;
 
+#[cfg(any(test, target_os = "macos"))]
+mod promise;
+
+#[cfg(target_os = "macos")]
+pub mod mac_drag;
+
 #[cfg(windows)]
 pub mod windows;
 
@@ -129,6 +135,12 @@ pub trait InputSource: Send + Sync {
     fn stop(&self);
     /// Grab (pin and swallow) or let go.
     fn set_grab(&self, grab: Option<Grab>);
+    /// Hide the old receiver's cursor after a normal edge return. A local
+    /// movement/button, another entry, disconnect or shutdown must reveal it.
+    fn park(&self, _parked: bool) {}
+    fn parked(&self) -> bool {
+        false
+    }
     /// Moves this computer's pointer.
     fn warp(&self, x: i32, y: i32);
     fn screens(&self) -> Screens;
@@ -377,6 +389,25 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Strin
     Ok(out)
 }
 
+/// Only decode small drag images. Strip ancillary data before giving a
+/// peer's thumbnail to a native image decoder.
+pub fn validated_thumbnail(data: &[u8]) -> Option<Vec<u8>> {
+    if data.len() > 256 * 1024 {
+        return None;
+    }
+    let decoder = png::Decoder::new(std::io::Cursor::new(data));
+    let r = decoder.read_info().ok()?;
+    let (w, h) = r.info().size();
+    if !(1..=256).contains(&w) || !(1..=256).contains(&h) {
+        return None;
+    }
+    let (_, _, rgba) = decode_png(data).ok()?;
+    if rgba.len() != (w * h * 4) as usize {
+        return None;
+    }
+    encode_png(w, h, &rgba).ok()
+}
+
 /// PNG to RGBA pixels: (width, height, pixels).
 pub fn decode_png(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(data));
@@ -437,8 +468,7 @@ pub fn system() -> System {
             source: std::sync::Arc::new(macos::TapSource::new()),
             sink: std::sync::Arc::new(macos::PostSink::new()),
             clipboard: std::sync::Arc::new(clipboard::SystemClipboard::new()),
-            // Not yet on the Mac: drags stop at the edge as before.
-            drag: std::sync::Arc::new(crate::drag::NoDrag),
+            drag: std::sync::Arc::new(mac_drag::MacDrag),
         }
     }
     #[cfg(not(any(windows, target_os = "macos")))]

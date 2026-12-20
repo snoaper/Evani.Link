@@ -129,7 +129,7 @@ impl InputOpenKind {
     /// is given a kind, and then an owner.
     pub fn of(open: &Open) -> InputOpenKind {
         match open {
-            Open::Control(_) | Open::Assist => InputOpenKind::Control,
+            Open::Control(_) | Open::Assist | Open::Pointer => InputOpenKind::Control,
             Open::Offer(_) => InputOpenKind::Offer,
             Open::Fetch { .. } => InputOpenKind::Fetch,
             Open::DragList { .. } => InputOpenKind::DragList,

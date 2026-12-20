@@ -14,6 +14,9 @@ use crate::types::DeviceId;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AssistRequest {
     Status,
+    Pointer {
+        peer: Option<DeviceId>,
+    },
     Grant {
         peer: DeviceId,
     },

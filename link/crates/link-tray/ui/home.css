@@ -254,3 +254,10 @@
   .home-row .mic-actions { flex-wrap:wrap; max-width: 13em; }
   .home-row .device-action { font-size:13px; padding:6px; }
 }
+
+.simple-share { display:flex; align-items:center; gap:14px; padding:10px 0; line-height:1.35; }
+.simple-share.card { padding:16px; }
+.simple-share .btn { flex:none; color:var(--primary); font-weight:600; }
+.simple-share [aria-pressed="true"] { background:var(--primary); color:var(--home-bg); }
+.simple-share [aria-pressed="true"]::before { content:"✓ "; }
+.simple-share span { overflow-wrap:anywhere; }

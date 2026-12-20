@@ -355,7 +355,7 @@ impl Console {
                     .map(|s| s.sources.clone())
                     .unwrap_or_default();
                 let pcs=peers.iter().map(|p|json!({"id":p.id,"name":p.name,"fingerprint":p.fingerprint,"os":p.os,"state":p.link,"connection":p.link_text,"version":p.version,"open_to_jobs":p.open,"resources":p.resources,"sharing_screen":screens.iter().any(|s|s.peer.id==p.id)})).collect::<Vec<_>>();
-                json!({"version":VERSION,"local":local.device,"paused":local.paused,"paired":pcs,"screens_error":sources.err().map(|e|e.to_string()),"screens":screens,"local_control":c.assist(&AssistRequest::Status).await?})
+                json!({"version":VERSION,"pointer":c.assist(&AssistRequest::Pointer{peer:None}).await.ok(),"local":local.device,"paused":local.paused,"paired":pcs,"screens_error":sources.err().map(|e|e.to_string()),"screens":screens,"local_control":c.assist(&AssistRequest::Status).await?})
             }
             "link_screen" => {
                 let peer = target()?;
@@ -404,7 +404,13 @@ impl Console {
                 .await
                 .context("No live picture received.")??;
                 let token = unique_id()?.to_string();
-                let details = json!({"computer":peer,"frame":token,"width":h.width,"height":h.height,"captured_unix_ms":h.captured_unix_ms,"valid_seconds":60});
+                let here = c.assist(&AssistRequest::Pointer { peer: None }).await;
+                let there = c
+                    .assist(&AssistRequest::Pointer {
+                        peer: Some(peer.clone()),
+                    })
+                    .await;
+                let details = json!({"pointer_here":here.ok(),"pointer_there":there.ok(),"computer":peer,"frame":token,"width":h.width,"height":h.height,"captured_unix_ms":h.captured_unix_ms,"valid_seconds":60});
                 self.shots.push(Shot {
                     peer,
                     token,

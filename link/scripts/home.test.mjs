@@ -39,7 +39,18 @@ function fixture(local='macos', remote='windows') {
         rows.camera.virtual_camera={name:'Selected camera',state:'ready',source:{id:body.id}}
         return rows.camera
       }
-      if(path==='/v1/input')return input
+      if(path==='/v1/input'){
+        if(body?.share){
+          const {device,allowed}=body.share
+          if(device==='control')input.peers[0].allowed=allowed
+          else input.peers[0].sharing[device]=allowed
+        }
+        return input
+      }
+      if(path==='/v1/screen/share'){
+        if(body)Object.assign(ctx.screens.share,{sharing:body.sharing,sound:body.sound,screen_to:{id:body.to}})
+        return ctx.screens.share
+      }
       if(path==='/v1/mic/setup'){
         if(body?.action==='choose')Object.assign(rows.micSetup.preferences,{input:body.input,follow:body.follow,mouse:body.mouse})
         if(body?.action==='receive')rows.micSetup.preferences.receive=body.source
@@ -182,7 +193,8 @@ test('the first screen is Home and the camera window can only pull images or rep
   assert.match(index,/id="more"/)
   assert.match(index,/data-screen="add"/)
   assert.match(app,/location.hash \|\| '#home'/)
-  assert.doesNotMatch(home,/['"]\/v1\/peripherals['"]/)
+  // Simplified reads the grants first and writes only the narrow switches.
+  assert.doesNotMatch(home,/['"]PUT['"]\s*,\s*['"]\/v1\/peripherals['"]/ )
   assert.deepEqual([...ui('camera.js').matchAll(/\.invoke\('([^']+)'/g)].map(m=>m[1]),['camera_frame','preview_failed'])
   assert.doesNotMatch(ui('camera.html'),/<input|<button|<iframe|https?:/)
 })
@@ -618,4 +630,47 @@ test('Computer sound reports a grant, a quiet connection, real audio and a captu
   f.peer.link='offline'
   assert.match(f.view(),/Waiting for Mac to reconnect/)
   assert.deepEqual(f.calls(),[])
+})
+
+test('Simplified targets this pairing and never grants Codex or changes job approvals', async()=>{
+  const f=fixture()
+  f.ctx.onScreenEvent=()=>{}
+  const i=f.input.peers[0]
+  i.allowed=false
+  i.sharing={keyboard:false,clipboard:false}
+  assert.match(f.view(),/>Simplified<\/button>/)
+  assert.deepEqual(f.calls(),[])
+  await f.ctx.simplified(f.peer.id)
+  assert.equal(f.model.error,'')
+  const writes=f.calls()
+  assert.deepEqual(writes.map(([path])=>path),[
+    '/v1/input','/v1/input','/v1/input','/v1/screen/share','/v1/peripherals/media','/v1/mic/setup','/v1/peripherals/media'
+  ])
+  assert.deepEqual(writes.slice(0,3).map(([,b])=>b.share.device),['keyboard','control','clipboard'])
+  assert.ok(writes.every(([path,b])=>path==='/v1/mic/setup'||(b.share?.id || b.to || b.id)===f.peer.id))
+  assert.match(f.view(),/aria-pressed="true" data-home="simplified"/)
+})
+
+test('Simplified leaves other viewers alone and does not apply to a stale selection',async()=>{
+  const f=fixture()
+  f.view()
+  f.ctx.screens.share={sharing:true,screen_to:{id:'different'}}
+  await f.ctx.simplified(f.peer.id)
+  assert.match(f.model.error,/previous screen/)
+  assert.deepEqual(f.calls(),[])
+  f.ctx.screens.share={sharing:false}
+  await f.ctx.simplified('other')
+  assert.deepEqual(f.calls(),[])
+})
+
+test('Simplified reports partial grants and does not replay a denial on redraw',async()=>{
+  const f=fixture()
+  f.view()
+  f.ctx.onScreenEvent=()=>{}
+  f.actions.denied=true
+  await f.ctx.simplified(f.peer.id)
+  assert.match(f.model.error,/Permission denied/)
+  const before=f.calls()
+  f.view()
+  assert.deepEqual(f.calls(),before)
 })

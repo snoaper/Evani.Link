@@ -39,6 +39,7 @@ pub mod motion;
 pub mod platform;
 pub mod proto;
 pub mod service;
+pub mod website;
 
 pub use arrange::{LayoutSync, Merge, PairLayout, Stamp};
 pub use hotkey::{DEFAULT_HOTKEY, Hotkey, KeyVerdict, Mods, ShortcutModel, SwitchFilter};

@@ -1323,6 +1323,13 @@ impl Core for ProductCore {
         let failed = |s| ApiError::conflict("conflict", s);
         match request {
             Status => {}
+            Pointer { peer } => {
+                let report = match peer {
+                    Some(id) => p.input.peer_pointer(paired(&id)?).await,
+                    None => p.input.pointer(),
+                };
+                return Ok(serde_json::json!(report));
+            }
             Stop => p.input.revoke_codex(),
             Grant { peer } => p.input.grant_codex(paired(&peer)?).map_err(failed)?,
             Send { peer, action } => {

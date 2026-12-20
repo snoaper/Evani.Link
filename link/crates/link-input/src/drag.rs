@@ -816,6 +816,14 @@ impl std::fmt::Debug for DropStart {
 
 /// The system's part of file drags.
 pub trait FileDrag: Send + Sync {
+    /// Open an explicitly dropped, validated address.
+    fn open_website(&self, _address: &str) -> bool {
+        false
+    }
+    /// An actual browser tab can use the browser's own window drag loop.
+    fn tab_drag(&self) -> bool {
+        false
+    }
     /// Can this computer take part at all?
     fn supported(&self) -> bool;
     /// Is the left button down right now?

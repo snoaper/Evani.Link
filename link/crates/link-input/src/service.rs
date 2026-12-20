@@ -69,6 +69,9 @@ pub type SentFiles = ([u8; 16], u64, u64);
 
 /// What the agent supplies: the trust check, the links, and file transfers.
 pub trait Host: Send + Sync + 'static {
+    fn sharing_pointer(&self, _peer: &EndpointId) -> bool {
+        false
+    }
     fn codex_screen(&self) -> bool {
         false
     }
@@ -348,6 +351,10 @@ struct Outgoing {
 }
 
 impl Outgoing {
+    fn desktop_v2(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| v.version >= 2)
+    }
+
     fn send(&self, m: Ctl) {
         let _ = self.tx.send(m);
     }
@@ -482,7 +489,18 @@ struct OutTask {
     task: tokio::task::JoinHandle<()>,
 }
 
+#[derive(Default)]
+struct Activity {
+    crossings: AtomicUsize,
+    previews: AtomicUsize,
+    completed: AtomicUsize,
+    websites: AtomicUsize,
+    // None before first handoff. Some(None) means the local desktop.
+    location: Mutex<Option<Option<EndpointId>>>,
+}
+
 struct Inner {
+    activity: Activity,
     assist: Mutex<Option<assist::Permit>>,
     action: tokio::sync::Mutex<()>,
     cfg: RwLock<InputConfig>,
@@ -563,6 +581,7 @@ impl InputService {
         off.enabled = false;
         off.clipboard = false;
         let inner = Arc::new(Inner {
+            activity: Activity::default(),
             assist: Mutex::new(None),
             action: tokio::sync::Mutex::new(()),
             cfg: RwLock::new(off),
@@ -702,6 +721,16 @@ impl InputService {
             && inner.host.check(&peer, Use::Control).is_err()
         {
             self.stop_controlled(StopReason::Off);
+        }
+    }
+
+    /// The actual last edge return takes precedence over a previously
+    /// configured physical selector. Local input wakes a parked receiver.
+    pub fn idle_pointer(&self, fallback: Option<EndpointId>) -> Option<EndpointId> {
+        match *lock(&self.inner.activity.location) {
+            Some(Some(peer)) if self.inner.sys.source.parked() => Some(peer),
+            Some(_) => None,
+            None => fallback,
         }
     }
 
@@ -1290,6 +1319,8 @@ struct Brain {
     caught_hold: bool,
     /// Files were caught; their list is being made (drag number).
     drag_pending: Option<u64>,
+    returned_site: Option<(EndpointId, String)>,
+    returned_files: Option<(EndpointId, Arc<DragToken>)>,
     /// The computers over the internet (no edge crossing; switch hotkeys).
     internet: HashSet<EndpointId>,
     /// Where this computer's pointer was last seen.
@@ -1319,6 +1350,8 @@ async fn brain(
         catching: false,
         caught_hold: false,
         drag_pending: None,
+        returned_site: None,
+        returned_files: None,
         internet: HashSet::new(),
         last_pos: None,
         edge_hint_at: None,
@@ -1357,6 +1390,12 @@ async fn brain(
 }
 
 impl Brain {
+    fn cancel_return(&mut self) {
+        self.returned_site = None;
+        if let Some((_, token)) = self.returned_files.take() {
+            token.cancel_drag();
+        }
+    }
     fn config(&mut self, inner: &Inner) {
         self.cfg = inner.cfg.read().unwrap_or_else(|p| p.into_inner()).clone();
         let rules = self.cfg.edge;
@@ -1561,6 +1600,14 @@ impl Brain {
                     .get(&peer)
                     .is_some_and(|o| session == 0 || o.session == session);
                 if gone {
+                    if self.returned_site.as_ref().is_some_and(|v| v.0 == peer) {
+                        self.returned_site = None;
+                    }
+                    if self.returned_files.as_ref().is_some_and(|v| v.0 == peer)
+                        && let Some((_, token)) = self.returned_files.take()
+                    {
+                        token.cancel_drag();
+                    }
                     self.sessions.remove(&peer);
                     self.sync_swallow(inner);
                 }
@@ -1614,6 +1661,7 @@ impl Brain {
                 }
             }
             Cmd::Release => {
+                self.cancel_return();
                 if matches!(self.at, Where::Remote { .. }) {
                     self.back(inner, None, true);
                 }
@@ -1629,6 +1677,7 @@ impl Brain {
                 self.config(inner);
                 self.sync_swallow(inner);
                 if !self.cfg.enabled {
+                    self.cancel_return();
                     if matches!(self.at, Where::Remote { .. }) {
                         self.back(inner, None, true);
                     }
@@ -1673,6 +1722,54 @@ impl Brain {
                 self.back(inner, Some(fraction), false);
                 take_clipboard_from(inner, peer);
             }
+            Answer::ReturnDrag { fraction, carry } => {
+                let out = out.clone();
+                let held = self.buttons == Button::Left.bit();
+                self.back(inner, Some(fraction), false);
+                if !held
+                    || !out.desktop_v2()
+                    || inner.host.over_internet(&peer)
+                    || inner.host.check(&peer, Use::Control).is_err()
+                    || inner.sys.sink.blocked_now().is_some()
+                {
+                    if let Carry::Files(drag) = carry {
+                        out.send(Ctl::ReturnEnded { drag });
+                    }
+                    return;
+                }
+                match carry {
+                    Carry::Website(url) => {
+                        self.returned_site = crate::website::checked(&url).map(|s| (peer, s));
+                    }
+                    Carry::Files(drag) => {
+                        let token = track_drag(inner, peer);
+                        self.returned_files = Some((peer, token.clone()));
+                        let (tx, mut rx) = mpsc::unbounded_channel();
+                        tokio::spawn(start_drop(inner.clone(), peer, drag, token.clone(), tx));
+                        let i = inner.clone();
+                        tokio::spawn(async move {
+                            while let Some((_, event)) = rx.recv().await {
+                                match event {
+                                    DropEvent::Pressed if token.cancelled() => {
+                                        i.sys.sink.button(Button::Left, false)
+                                    }
+                                    DropEvent::Ended(outcome) => {
+                                        out.send(Ctl::ReturnEnded { drag });
+                                        if drag::outcome_needs_alert(&outcome)
+                                            && let Some(message) =
+                                                drag::outcome_text(&outcome, "this computer")
+                                        {
+                                            alert(&i, message);
+                                        }
+                                        break;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        });
+                    }
+                }
+            }
             Answer::Stopped { reason, message } => {
                 self.back(inner, None, false);
                 let text = if message.is_empty() {
@@ -1697,6 +1794,7 @@ impl Brain {
         let now = Instant::now();
         match ev {
             Captured::Lost(why) => {
+                self.cancel_return();
                 if matches!(self.at, Where::Remote { .. }) {
                     self.back(inner, None, true);
                 }
@@ -1760,6 +1858,14 @@ impl Brain {
                     // Let go before the list was ready: nothing is dragged.
                     self.drag_pending = None;
                     self.caught_hold = false;
+                    if let Some((peer, url)) = self.returned_site.take() {
+                        open_site(inner, peer, url);
+                    }
+                    if let Some((_, token)) = self.returned_files.take()
+                        && !token.dragging()
+                    {
+                        token.cancel_drag();
+                    }
                 }
                 if let Where::Remote { out, .. } = &mut self.at {
                     let at = self.merger.flush(now).unwrap_or(self.merger.sent());
@@ -1857,6 +1963,7 @@ impl Brain {
     /// doesn't cross by itself.
     fn on_desktop(&mut self, inner: &Arc<Inner>, desk: Desk, now: Instant) {
         if desk != Desk::Normal {
+            self.cancel_return();
             lock(&inner.assist).take();
         }
         self.local.clear();
@@ -1930,6 +2037,8 @@ impl Brain {
         }
         if key == Key::ESCAPE && down {
             // Esc before the list was ready: nothing is dragged.
+            self.cancel_return();
+            self.caught_hold = false;
             self.drag_pending = None;
         }
         match &self.at {
@@ -2020,7 +2129,12 @@ impl Brain {
         fraction: f32,
         pin: (i32, i32),
     ) {
-        if inner.sys.source.moving_window() {
+        if self.returned_files.is_some() || self.returned_site.is_some() {
+            self.cancel_return();
+            self.enter(inner, peer, side, fraction, pin, None);
+            return;
+        }
+        if inner.sys.source.moving_window() && !inner.sys.drag.tab_drag() {
             debug!("input: a window is being moved or resized; the edge stays shut");
             return;
         }
@@ -2080,11 +2194,30 @@ impl Brain {
         }
         // A text selection, splitter, window drag or resize must stay
         // native. Never start a second mouse gesture on the far desktop.
-        if !matches!(caught, Catch::Files(_))
+        if caught == Catch::Nothing
+            || !self.caught_hold
             || inner.host.over_internet(&peer)
-            || inner.sys.source.moving_window()
+            || (inner.sys.source.moving_window() && !matches!(caught, Catch::Website(_)))
             || lock(&inner.controlled).is_some()
         {
+            return;
+        }
+        if let Catch::Website(address) = &caught {
+            let Some(url) = crate::website::checked(address) else {
+                return;
+            };
+            if !self.sessions.get(&peer).is_some_and(Outgoing::desktop_v2) {
+                alert(
+                    inner,
+                    "Update the other computer before dragging a website.",
+                );
+                return;
+            }
+            self.enter(inner, peer, side, fraction, pin, None);
+            if let Where::Remote { out, .. } = &self.at {
+                self.buttons |= Button::Left.bit();
+                out.send(Ctl::Website { url });
+            }
             return;
         }
         self.enter(inner, peer, side, fraction, pin, None);
@@ -2100,41 +2233,7 @@ impl Brain {
         self.drag_pending = Some(id);
         let inner2 = inner.clone();
         tokio::spawn(async move {
-            let fd = inner2.sys.drag.clone();
-            let made = tokio::task::spawn_blocking(move || {
-                let (mut list, local) = drag::build_list(id, &paths)?;
-                list.icon_png = paths
-                    .first()
-                    .and_then(|p| fd.icon(p))
-                    .and_then(|(w, h, rgba)| crate::platform::encode_png(w, h, &rgba).ok())
-                    .filter(|png| png.len() <= 256 * 1024);
-                Ok::<_, String>((list, local))
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
-            let ready = match made {
-                Ok((list, local)) => {
-                    let r = (list.items.len() as u32, list.total_bytes);
-                    let mut d = lock(&inner2.drags);
-                    d.retain(|_, s| s.live());
-                    d.insert(
-                        id,
-                        Served {
-                            peer,
-                            list: Arc::new(list),
-                            local: Arc::new(local),
-                            last: Instant::now(),
-                            idle_limit: drag::SERVE_IDLE,
-                        },
-                    );
-                    Some(r)
-                }
-                Err(m) => {
-                    // The person is mid-drag: say it on screen.
-                    alert(&inner2, m);
-                    None
-                }
-            };
+            let ready = offer_drag(inner2.clone(), peer, id, paths).await;
             let _ = inner2.cmd.send(Cmd::DragReady {
                 peer,
                 drag: id,
@@ -2161,7 +2260,17 @@ impl Brain {
         self.pass_up = self.local.keys();
         // Keep the original crossing for return mapping, but hold the
         // actual cursor away from hot corners, resize grips and clipped deltas.
-        let hold = inner.sys.source.screens().center();
+        let hold = if view.is_some() {
+            pin
+        } else {
+            inner
+                .sys
+                .source
+                .screens()
+                .nearest(pin.0, pin.1)
+                .map(|m| m.rect.center())
+                .unwrap_or(pin)
+        };
         inner.sys.source.park(false);
         inner.sys.source.set_grab(Some(Grab {
             pin: hold,
@@ -2177,6 +2286,10 @@ impl Brain {
             fraction,
             at,
         });
+        if out.desktop_v2() && view.is_none() && !inner.host.over_internet(&peer) {
+            out.send(Ctl::DesktopV2);
+        }
+        inner.activity.crossings.fetch_add(1, Ordering::Relaxed);
         info!("The mouse and keyboard moved to {}.", out.name);
         let by_hotkey = view.is_some();
         inner.status.send_modify(|s| {
@@ -2236,6 +2349,8 @@ impl Brain {
         self.buttons = 0;
         self.pass_up.clear();
         self.drag_pending = None;
+        *lock(&inner.activity.location) = Some(None);
+        inner.activity.crossings.fetch_add(1, Ordering::Relaxed);
         info!("The mouse and keyboard are back on {}.", self.cfg.name);
         inner.status.send_modify(|s| {
             if let Mode::Controlling(_) = s.mode {
@@ -2317,6 +2432,7 @@ async fn serve_open(
     match open {
         Open::Control(hello) => controlled(inner, peer, hello, send, recv).await,
         Open::Assist => assist::receive(&inner, peer, send, recv).await,
+        Open::Pointer => assist::pointer_reply(&inner, peer, send).await,
         Open::Offer(offer) => {
             // Offers are kept only from computers that pass the trust check for
             // reading (paired, allowed, Premium): the same rule both ways.
@@ -2795,6 +2911,81 @@ fn pulls_of(inner: &Inner, peer: EndpointId) -> Arc<Pulls> {
         .clone()
 }
 
+fn track_drag(inner: &Inner, peer: EndpointId) -> Arc<DragToken> {
+    let token = DragToken::new();
+    {
+        // Known per computer, so a link that drops ends the copy at once.
+        let mut all = lock(&inner.drag_tokens);
+        all.retain(|(_, t)| t.strong_count() > 0);
+        all.push((peer, Arc::downgrade(&token)));
+    }
+
+    token
+}
+
+async fn offer_drag(
+    inner2: Arc<Inner>,
+    peer: EndpointId,
+    id: u64,
+    paths: Vec<PathBuf>,
+) -> Option<(u32, u64)> {
+    let fd = inner2.sys.drag.clone();
+    let made = tokio::task::spawn_blocking(move || {
+        let (mut list, local) = drag::build_list(id, &paths)?;
+        list.icon_png = paths
+            .first()
+            .and_then(|p| fd.icon(p))
+            .and_then(|(w, h, rgba)| crate::platform::encode_png(w, h, &rgba).ok())
+            .filter(|png| png.len() <= 256 * 1024);
+        Ok::<_, String>((list, local))
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match made {
+        Ok((list, local)) => {
+            let r = (list.items.len() as u32, list.total_bytes);
+            let mut d = lock(&inner2.drags);
+            d.retain(|_, s| s.live());
+            d.insert(
+                id,
+                Served {
+                    peer,
+                    list: Arc::new(list),
+                    local: Arc::new(local),
+                    last: Instant::now(),
+                    idle_limit: drag::SERVE_IDLE,
+                },
+            );
+            Some(r)
+        }
+        Err(m) => {
+            // The person is mid-drag: say it on screen.
+            alert(&inner2, m);
+            None
+        }
+    }
+}
+
+fn open_site(inner: &Arc<Inner>, peer: EndpointId, url: String) {
+    if inner.host.over_internet(&peer)
+        || inner.host.check(&peer, Use::Control).is_err()
+        || inner.sys.sink.blocked_now().is_some()
+    {
+        return;
+    }
+    let Some(url) = crate::website::checked(&url) else {
+        return;
+    };
+    let inner = inner.clone();
+    tokio::task::spawn_blocking(move || {
+        if inner.sys.drag.open_website(&url) {
+            inner.activity.websites.fetch_add(1, Ordering::Relaxed);
+        } else {
+            alert(&inner, "The web address couldn't be opened here.");
+        }
+    });
+}
+
 /// Starts drag `drag` on this computer: gets its list, then hands it to the system
 /// with a way to read each file on demand. Events go to `events`.
 async fn start_drop(
@@ -2820,11 +3011,25 @@ async fn start_drop(
         (tok.clone(), None)
     });
     let weak = Arc::downgrade(&inner);
+    let thumbnail = list.icon_png.is_some();
     let start = DropStart {
         list,
         token,
         open,
         events: Arc::new(move |e| {
+            if let Some(i) = weak.upgrade() {
+                match &e {
+                    DropEvent::Pressed if thumbnail => {
+                        i.activity.previews.fetch_add(1, Ordering::Relaxed);
+                    }
+                    DropEvent::Ended(
+                        DragOutcome::Copied { .. } | DragOutcome::Downloads { .. },
+                    ) => {
+                        i.activity.completed.fetch_add(1, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+            }
             let Err(mpsc::error::SendError((_, DropEvent::Ended(outcome)))) =
                 events.send((drag, e))
             else {
@@ -3065,6 +3270,7 @@ async fn controlled(
     );
     let (stop_tx, mut stop_rx) = mpsc::unbounded_channel();
     let slot_id = inner.next_slot.fetch_add(1, Ordering::Relaxed);
+    let (return_tx, mut return_rx) = mpsc::unbounded_channel();
     let mut c = Controlled {
         inner: inner.clone(),
         peer,
@@ -3084,6 +3290,11 @@ async fn controlled(
         stop_tx,
         drag: None,
         drag_pressed: false,
+        desktop_v2: false,
+        website: None,
+        return_tx,
+        catch_id: None,
+        tried_return: false,
         drag_tx: mpsc::unbounded_channel().0,
         unsent: Vec::new(),
         ended: false,
@@ -3118,6 +3329,7 @@ async fn controlled(
                     None => break Ok(()),
                 },
                 why = stop_rx.recv() => why.and_then(|w| c.stop(w)),
+                Some((id,f,carry)) = return_rx.recv()=>c.return_caught(id,f,carry),
                 e = drag_rx.recv() => match e {
                     Some((drag, e)) => c.on_drop_event(drag, e),
                     None => None,
@@ -3195,6 +3407,11 @@ struct Controlled {
     drag: Option<(u64, Arc<DragToken>)>,
     /// The system's drag loop holds the left button for it.
     drag_pressed: bool,
+    desktop_v2: bool,
+    website: Option<String>,
+    return_tx: mpsc::UnboundedSender<(u64, f32, Option<Carry>)>,
+    catch_id: Option<u64>,
+    tried_return: bool,
     drag_tx: mpsc::UnboundedSender<(u64, DropEvent)>,
     /// Keys and buttons let go of while a secure screen was up: Windows throws
     /// those releases away, so they are sent again once the desktop is back.
@@ -3236,6 +3453,70 @@ impl Controlled {
         }
     }
 
+    fn catch_return(&mut self, pos: (i32, i32), fraction: f32) {
+        if self.tried_return
+            || !self.desktop_v2
+            || self.inner.host.over_internet(&self.peer)
+            || !self.inner.sys.drag.supported()
+            || self.inner.host.check(&self.peer, Use::Files).is_err()
+        {
+            return;
+        }
+        self.tried_return = true;
+        let id = random_u64();
+        self.catch_id = Some(id);
+        let peer = self.peer;
+        let tx = self.return_tx.clone();
+        let inner = self.inner.clone();
+        tokio::spawn(async move {
+            let fd = inner.sys.drag.clone();
+            let spool = drag_spool_dir(&inner);
+            let caught =
+                tokio::task::spawn_blocking(move || fd.catch(pos, drag::CATCH_WAIT, &spool)).await;
+            let carry = match caught {
+                Ok(Catch::Files(paths)) => offer_drag(inner.clone(), peer, id, paths)
+                    .await
+                    .map(|_| Carry::Files(id)),
+                Ok(Catch::Website(url)) => crate::website::checked(&url).map(Carry::Website),
+                Ok(Catch::Refused(m)) => {
+                    alert(&inner, m);
+                    None
+                }
+                _ => None,
+            };
+            if tx.send((id, fraction, carry)).is_err() {
+                lock(&inner.drags).remove(&id);
+            }
+        });
+    }
+
+    fn return_caught(&mut self, id: u64, fraction: f32, carry: Option<Carry>) -> Option<Answer> {
+        let current = self.catch_id == Some(id);
+        if current {
+            self.catch_id = None;
+        }
+        if !current
+            || !self.active
+            || !self.guard.holds_button(Button::Left)
+            || self.no_return_edge
+            || self.inner.host.over_internet(&self.peer)
+            || self.inner.host.check(&self.peer, Use::Files).is_err()
+            || self.sink().blocked_now().is_some()
+        {
+            lock(&self.inner.drags).remove(&id);
+            return None;
+        }
+        let carry = carry?;
+        *lock(&self.inner.activity.location) = Some(Some(self.peer));
+        self.inner
+            .activity
+            .crossings
+            .fetch_add(1, Ordering::Relaxed);
+        self.inner.sys.source.park(true);
+        self.deactivate();
+        Some(Answer::ReturnDrag { fraction, carry })
+    }
+
     fn on_drag_start(&mut self, drag: u64) -> Option<Answer> {
         if !self.active {
             return None;
@@ -3257,13 +3538,7 @@ impl Controlled {
         // An older drag that is still being dragged ends first; a copy that
         // was already dropped carries on.
         self.cancel_drag();
-        let token = DragToken::new();
-        {
-            // Known per computer, so a link that drops ends the copy at once.
-            let mut all = lock(&self.inner.drag_tokens);
-            all.retain(|(_, t)| t.strong_count() > 0);
-            all.push((self.peer, Arc::downgrade(&token)));
-        }
+        let token = track_drag(&self.inner, self.peer);
         self.drag = Some((drag, token.clone()));
         self.drag_pressed = false;
         tokio::spawn(start_drop(
@@ -3418,6 +3693,10 @@ impl Controlled {
         let r = self.guard.release_all();
         self.release(r);
         self.active = false;
+        self.website = None;
+        self.desktop_v2 = false;
+        self.catch_id = None;
+        self.tried_return = false;
         self.pending = None;
         self.applier.stop();
         self.end_view();
@@ -3526,14 +3805,31 @@ impl Controlled {
         let f = self
             .edge
             .on_move(Instant::now(), &screens, pos, Some((dx, dy)))?;
-        if self.inner.sys.source.moving_window() {
+        if self.inner.sys.source.moving_window() && !self.inner.sys.drag.tab_drag() {
             // A window is being moved or resized here: the edge stays shut (Snap).
+            return None;
+        }
+        // A gesture begun here may be a window, splitter, tab or native
+        // file drag. Only an identified payload may leave this desktop.
+        if Button::ALL
+            .into_iter()
+            .any(|b| b != Button::Left && self.guard.holds_button(b))
+        {
+            return None;
+        }
+        if self.guard.holds_button(Button::Left) && !self.drag_pressed {
+            self.catch_return(pos, f);
             return None;
         }
         // Pushed back through the edge: control goes back (and a drag that came
         // over is called off).
         // Hide this receiver until entry or physical input here. Do not
         // keep a resize cursor on the shared edge when the hand moves back.
+        *lock(&self.inner.activity.location) = Some(Some(self.peer));
+        self.inner
+            .activity
+            .crossings
+            .fetch_add(1, Ordering::Relaxed);
         self.inner.sys.source.park(true);
         self.deactivate();
         Some(Answer::Returned { fraction: f })
@@ -3566,6 +3862,10 @@ impl Controlled {
                         message: "The mouse is already on another computer.".into(),
                     });
                 }
+                self.inner
+                    .activity
+                    .crossings
+                    .fetch_add(1, Ordering::Relaxed);
                 self.inner.sys.source.park(false);
                 let screens = self.sink().screens();
                 let edge_rules = self.edge.rules;
@@ -3582,6 +3882,28 @@ impl Controlled {
                 self.claim();
                 info!("{} is controlling this computer.", self.name);
                 take_clipboard_from(&self.inner, self.peer);
+                None
+            }
+            Ctl::DesktopV2 => {
+                self.desktop_v2 = self.active
+                    && !self.no_return_edge
+                    && !self.inner.host.over_internet(&self.peer);
+                None
+            }
+            Ctl::Website { url } => {
+                if self.active && self.desktop_v2 && self.drag.is_none() && !self.no_return_edge {
+                    self.website = crate::website::checked(&url);
+                    if self.website.is_some() {
+                        notice(
+                            &self.inner,
+                            "Release to open the website here. Press Esc to cancel.",
+                        );
+                    }
+                }
+                None
+            }
+            Ctl::ReturnEnded { drag } => {
+                lock(&self.inner.drags).retain(|key, d| *key != drag || d.peer != self.peer);
                 None
             }
             Ctl::Leave => {
@@ -3612,6 +3934,12 @@ impl Controlled {
                     {
                         return None;
                     }
+                    if key == Key::ESCAPE {
+                        self.catch_id = None;
+                        if self.website.take().is_some() {
+                            return None;
+                        }
+                    }
                     if key == Key::ESCAPE && !self.drag_pressed {
                         // Esc while the drag here is still starting.
                         self.cancel_drag();
@@ -3633,6 +3961,17 @@ impl Controlled {
                 let a = self.catch_up(at);
                 if a.is_some() {
                     return a;
+                }
+                if button == Button::Left {
+                    self.catch_id = None;
+                    self.tried_return = false;
+                    if let Some(url) = self.website.take()
+                        && !down
+                        && self.active
+                    {
+                        open_site(&self.inner, self.peer, url);
+                        return None;
+                    }
                 }
                 if button == Button::Left && !down && !self.drag_pressed {
                     // Let go before the drag here started: nothing is dropped.
@@ -3692,6 +4031,10 @@ impl Controlled {
             Ctl::Held { keys, buttons, at } => {
                 let a = self.catch_up(at);
                 self.print_screen_down &= keys.contains(&Key::PRINT_SCREEN);
+                if buttons & Button::Left.bit() == 0 {
+                    self.website = None;
+                    self.catch_id = None;
+                }
                 let r = self.guard.snapshot(&keys, buttons);
                 self.release(r);
                 if a.is_some() {
@@ -3873,6 +4216,8 @@ impl Controlled {
             return None;
         }
         if self.guard.silent_for(now) >= crate::motion::SILENCE_RELEASE {
+            self.website = None;
+            self.catch_id = None;
             self.print_screen_down = false;
         }
         let r = self.guard.check_silence(now);

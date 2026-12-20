@@ -24,7 +24,9 @@ pub(super) fn write_root(s: &DropStart, index: usize, dest: &Path) -> Result<(),
         getrandom::fill(&mut b).map_err(|e| e.to_string())?;
         u128::from_le_bytes(b)
     }));
-    let mut builder = fs::DirBuilder::new();
+    let builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    let mut builder = builder;
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

@@ -881,6 +881,7 @@ function renderSettings() {
   const servers = (s.introductions && s.introductions.servers) || []
   el.innerHTML = `
     <h1>Settings</h1>
+    ${typeof simplifiedButton === 'function' ? simplifiedButton(true) : ''}
     ${keychainCard(true)}
     <div class="card">
       <h3>Open to jobs</h3>
@@ -941,6 +942,8 @@ function renderSettings() {
         <input type="number" id="s-speed" min="0" value="${s.speed_limit_bytes_per_sec ? Math.round(s.speed_limit_bytes_per_sec / 1e6) : ''}" placeholder="none"> MB/s</div>
       <div class="row"><button class="btn primary" id="save-more">Save</button></div>
     </div>`
+  const simple = el.querySelector('[data-home="simplified"]')
+  if (simple) simple.onclick = () => simplified(simple.dataset.target)
   const single = el.querySelector('[data-keys="combine"]')
   if (single) single.onclick = () => keychainAction('combine')
   const num = (id) => {

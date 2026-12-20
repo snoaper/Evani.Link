@@ -266,3 +266,69 @@ pub(super) async fn receive(
     let _ = send.finish();
     Ok(())
 }
+
+/// Live counters and position only. No button states, keystrokes, URL,
+/// clipboard content, file names or stored cursor history.
+fn snapshot(i: &Inner) -> Option<PointerReport> {
+    if i.sys.sink.blocked_now().is_some() || i.sys.sink.desk() != Desk::Normal {
+        return None;
+    }
+    let mode = i.status.borrow().mode;
+    let visible = i.sys.source.visible();
+    Some(PointerReport {
+        mode: match mode {
+            Mode::Off => "off",
+            Mode::Ready => "ready",
+            Mode::Controlling(_) => "controlling",
+            Mode::Controlled(_) => "controlled",
+        }
+        .into(),
+        position: i.sys.sink.cursor(),
+        hidden_by_link: matches!(mode, Mode::Controlling(_)) || i.sys.source.parked(),
+        os_visible: visible,
+        crossings: i.activity.crossings.load(Ordering::Relaxed),
+        file_previews: i.activity.previews.load(Ordering::Relaxed),
+        completed_drops: i.activity.completed.load(Ordering::Relaxed),
+        websites_opened: i.activity.websites.load(Ordering::Relaxed),
+    })
+}
+
+pub(super) async fn pointer_reply(
+    i: &Inner,
+    peer: EndpointId,
+    mut send: SendStream,
+) -> anyhow::Result<()> {
+    let report = if i.host.sharing_pointer(&peer)
+        && i.host.check(&peer, Use::Control).is_ok()
+        && !i.host.over_internet(&peer)
+        && i.cfg.read().unwrap_or_else(|e| e.into_inner()).enabled
+    {
+        snapshot(i)
+    } else {
+        None
+    };
+    write_frame(&mut send, &report, MAX_MSG).await?;
+    let _ = send.finish();
+    Ok(())
+}
+
+impl InputService {
+    pub fn pointer(&self) -> Option<PointerReport> {
+        snapshot(&self.inner)
+    }
+    pub async fn peer_pointer(&self, peer: EndpointId) -> Option<PointerReport> {
+        let conn = self.inner.host.connection(&peer)?;
+        let ask = async {
+            let (mut send, mut recv) = conn.open_bi().await.ok()?;
+            send.write_all(&[StreamKind::Input as u8]).await.ok()?;
+            write_frame(&mut send, &Open::Pointer, MAX_MSG).await.ok()?;
+            let _ = send.finish();
+            let report: Option<PointerReport> = read_frame(&mut recv, 2048).await.ok()?;
+            report
+        };
+        tokio::time::timeout(Duration::from_millis(650), ask)
+            .await
+            .ok()
+            .flatten()
+    }
+}

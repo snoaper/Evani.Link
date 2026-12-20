@@ -60,6 +60,7 @@ struct TestHost {
     name: String,
     peer: EndpointId,
     conn: Mutex<Option<Connection>>,
+    screen_grant: AtomicBool,
     paired: AtomicBool,
     allowed: AtomicBool,
     premium: AtomicBool,
@@ -79,6 +80,9 @@ struct TestHost {
 }
 
 impl Host for TestHost {
+    fn sharing_pointer(&self, peer: &EndpointId) -> bool {
+        *peer == self.peer && self.screen_grant.load(Ordering::SeqCst)
+    }
     fn codex_screen(&self) -> bool {
         true
     }
@@ -224,6 +228,7 @@ fn make_on(
         name: name.into(),
         peer,
         conn: Mutex::new(None),
+        screen_grant: AtomicBool::new(false),
         paired: AtomicBool::new(true),
         allowed: AtomicBool::new(true),
         premium: AtomicBool::new(true),
@@ -518,7 +523,7 @@ async fn cross(p: &Pair) {
         pos: (1919, 540),
         delta: Some((5, 0)),
     });
-    for _ in 0..8 {
+    for _ in 0..7 {
         p.a.source.move_by(6, 0);
     }
     until("crossed onto B", 3000, || {
@@ -652,6 +657,9 @@ async fn crossing_moves_types_and_comes_back() {
     // to A, at A's right edge.
     tokio::time::sleep(Duration::from_millis(200)).await;
     for _ in 0..40 {
+        if !p.a.source.grabbed() {
+            break;
+        }
         p.a.source.move_by(-30, 0);
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
@@ -834,6 +842,9 @@ async fn coming_back_lands_on_the_edge_it_left_from_after_moving_the_pc() {
         // Back through that same edge of B (after its short cooldown).
         tokio::time::sleep(Duration::from_millis(200)).await;
         for _ in 0..40 {
+            if !p.a.source.grabbed() {
+                break;
+            }
             let (dx, dy) = toward(side.opposite(), 30);
             p.a.source.move_by(dx, dy);
             tokio::time::sleep(Duration::from_millis(2)).await;
@@ -1142,7 +1153,7 @@ async fn nothing_is_injected_while_locked() {
         pos: (1919, 540),
         delta: Some((5, 0)),
     });
-    for _ in 0..8 {
+    for _ in 0..7 {
         p.a.source.move_by(6, 0);
     }
     until("A came back (B locked)", 3000, || {
@@ -1244,6 +1255,132 @@ async fn nothing_is_announced_while_sharing_what_i_copy_is_off() {
 }
 
 // ---------------------------------------------------------------- file drag and Snap
+
+async fn press_back(p: &Pair) {
+    for _ in 0..15 {
+        if !p.a.source.grabbed() {
+            break;
+        }
+        p.a.source.move_by(-20, 0);
+        tokio::time::sleep(Duration::from_millis(18)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_origin_reversal_stays_on_pc_until_continued_pressure() {
+    use link_input::{InputSource, Os};
+    let p = pair().await;
+    let mut cfg = p.a.svc.config();
+    cfg.os = Os::Mac;
+    p.a.svc.set_config(cfg);
+    let mut cfg = p.b.svc.config();
+    cfg.os = Os::Windows;
+    p.b.svc.set_config(cfg);
+    turn_on(&p);
+    until("ready", 5000, || {
+        peer_state(&p.a.svc) == Some(PeerState::Ready)
+    })
+    .await;
+    cross(&p).await;
+    let waiting = p.a.source.pointer();
+    p.a.source.move_by(600, 0);
+    until("in PC", 2000, || p.b.sink.pointer().0 >= 610).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    p.a.source.move_by(-300, 0);
+    until("back half way", 2000, || p.b.sink.pointer().0 < 400).await;
+    assert!(p.a.source.grabbed());
+    assert_eq!(p.a.source.pointer(), waiting);
+    // B cannot also claim A while receiving the same mouse.
+    for _ in 0..12 {
+        p.b.source.move_by(-400, 0);
+    }
+    p.a.source.move_by(-900, 0);
+    until("at wall", 2000, || p.b.sink.pointer().0 == 0).await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(p.a.source.grabbed());
+    assert!(!p.b.source.grabbed());
+    assert_eq!(p.a.source.pointer(), waiting);
+    press_back(&p).await;
+    until("return", 2000, || !p.a.source.grabbed()).await;
+    assert!(p.b.source.parked());
+    p.b.source.move_by(5, 0);
+    assert!(!p.b.source.parked());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn drag_back_carries_thumbnail_and_bytes_on_the_same_mouse() {
+    let p = ready_pair().await;
+    cross(&p).await;
+    let src = tempfile::tempdir().unwrap();
+    *p.b.drag.next_catch.lock().unwrap() = Some(drag_files(src.path()));
+    tokio::time::sleep(Duration::from_millis(220)).await;
+    let left = link_input::proto::Button::Left;
+    p.a.source.feed(Captured::Button {
+        button: left,
+        down: true,
+    });
+    until("button on B", 2000, || {
+        p.b.sink.events().contains(&Injected::Button(left, true))
+    })
+    .await;
+    press_back(&p).await;
+    until("return drag started", 3000, || p.a.drag.pending().is_some()).await;
+    assert!(!p.a.source.grabbed());
+    assert!(p.a.drag.pending().unwrap().icon_png.is_some());
+    assert!(p.a.drag.press());
+    p.a.source.feed(Captured::Button {
+        button: left,
+        down: false,
+    });
+    let dest = tempfile::tempdir().unwrap();
+    let dir = dest.path().to_owned();
+    let drag = p.a.drag.clone();
+    let result = tokio::task::spawn_blocking(move || drag.drop_into(&dir))
+        .await
+        .unwrap();
+    assert_eq!(result, Ok((4, 3_000_011)));
+    for item in [
+        "Holiday/raw/clip.mov",
+        "Holiday/raw/empty.bin",
+        "Holiday/notes.txt",
+        "one.txt",
+    ] {
+        assert_eq!(
+            std::fs::read(src.path().join(item)).unwrap(),
+            std::fs::read(dest.path().join(item)).unwrap()
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn website_waits_for_release_and_escape_cancels() {
+    let url = "https://example.org/doc?q=a%20b#position";
+    for escape in [true, false] {
+        let p = ready_pair().await;
+        *p.a.drag.website.lock().unwrap() = Some(url.into());
+        p.a.drag.left.store(true, Ordering::SeqCst);
+        cross(&p).await;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(p.b.drag.opened.lock().unwrap().is_empty());
+        if escape {
+            p.a.source.key(Key::ESCAPE, true);
+            p.a.source.key(Key::ESCAPE, false);
+        }
+        p.a.source.feed(Captured::Button {
+            button: link_input::proto::Button::Left,
+            down: false,
+        });
+        if escape {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            assert!(p.b.drag.opened.lock().unwrap().is_empty());
+        } else {
+            until("opened once", 2000, || {
+                p.b.drag.opened.lock().unwrap().as_slice() == [url]
+            })
+            .await;
+        }
+    }
+}
 
 /// Files to drag: a folder with a small, an empty and a 3 MB file, and one file.
 fn drag_files(dir: &std::path::Path) -> Vec<PathBuf> {
@@ -1397,6 +1534,9 @@ async fn going_back_across_the_edge_cancels_the_drag() {
     assert!(p.b.drag.press());
     tokio::time::sleep(Duration::from_millis(200)).await;
     for _ in 0..40 {
+        if !p.a.source.grabbed() {
+            break;
+        }
         p.a.source.move_by(-30, 0);
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
@@ -1484,6 +1624,9 @@ async fn a_drag_taken_back_across_the_edge_is_no_longer_readable() {
     assert!(p.b.drag.press());
     tokio::time::sleep(Duration::from_millis(200)).await;
     for _ in 0..40 {
+        if !p.a.source.grabbed() {
+            break;
+        }
         p.a.source.move_by(-30, 0);
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
@@ -1596,7 +1739,7 @@ async fn over_the_internet_the_edge_never_crosses_and_the_hotkey_switches() {
         pos: (1919, 540),
         delta: Some((5, 0)),
     });
-    for _ in 0..8 {
+    for _ in 0..7 {
         p.a.source.move_by(6, 0);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1716,7 +1859,7 @@ async fn over_the_internet_a_file_drag_is_refused_with_an_on_screen_notice() {
         pos: (1919, 540),
         delta: Some((5, 0)),
     });
-    for _ in 0..8 {
+    for _ in 0..7 {
         p.a.source.move_by(6, 0);
     }
     until("the refusal pops up", 2000, || {
@@ -2390,6 +2533,9 @@ async fn a_copy_made_on_the_pc_in_use_comes_back_with_the_pointer() {
     let text = ClipContent::Text("copied on the desk PC while using it".into());
     p.b.clip.copy(text.clone());
     for _ in 0..40 {
+        if !p.a.source.grabbed() {
+            break;
+        }
         p.a.source.move_by(-30, 0);
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
@@ -3137,4 +3283,31 @@ async fn region_selector_cannot_open_on_a_locked_mac() {
         );
         assert!(p.b.sink.held_keys().is_empty());
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn observing_both_pointers_requires_screen_and_input_but_does_not_grant_control() {
+    let p = ready_pair().await;
+    let peer = p.a.host.peer;
+    assert!(p.a.svc.peer_pointer(peer).await.is_none());
+    p.b.host.screen_grant.store(true, Ordering::SeqCst);
+    cross(&p).await;
+    let here = p.a.svc.pointer().unwrap();
+    let there = p.a.svc.peer_pointer(peer).await.unwrap();
+    assert!(here.hidden_by_link);
+    assert!(!there.hidden_by_link);
+    assert_eq!(here.crossings, there.crossings);
+    assert!(p.b.svc.codex_status().is_none());
+    tokio::time::sleep(Duration::from_millis(210)).await;
+    press_back(&p).await;
+    let there = p.a.svc.peer_pointer(peer).await.unwrap();
+    assert_eq!(there.crossings, 2);
+    assert!(there.hidden_by_link);
+    assert!(!p.a.svc.pointer().unwrap().hidden_by_link);
+    assert_eq!(p.b.svc.idle_pointer(None), Some(p.b.host.peer));
+    p.b.host.allowed.store(false, Ordering::SeqCst);
+    assert!(p.a.svc.peer_pointer(peer).await.is_none());
+    p.b.host.allowed.store(true, Ordering::SeqCst);
+    p.b.sink.set_blocked(Some(Blocked::Locked));
+    assert!(p.a.svc.peer_pointer(peer).await.is_none());
 }

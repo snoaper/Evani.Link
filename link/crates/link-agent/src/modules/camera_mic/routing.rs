@@ -175,7 +175,7 @@ impl Product {
             prefs.mouse.as_ref().and_then(convert::endpoint_id)
         };
         let status = self.input.status();
-        status.problem.is_none() && destination(status.mode, mouse, target)
+        status.problem.is_none() && destination(status.mode, self.input.idle_pointer(mouse), target)
     }
 
     pub(crate) fn start_mic_route(self: &Arc<Self>) {

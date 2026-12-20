@@ -34,6 +34,9 @@ pub mod windows;
 pub mod windows_drag;
 
 #[cfg(windows)]
+mod tab;
+
+#[cfg(windows)]
 pub mod windows_clip;
 
 /// Real-Windows tests run on a hidden desktop of another window station.
@@ -140,6 +143,10 @@ pub trait InputSource: Send + Sync {
     fn park(&self, _parked: bool) {}
     fn parked(&self) -> bool {
         false
+    }
+    /// OS cursor visibility, if the system can report it.
+    fn visible(&self) -> Option<bool> {
+        None
     }
     /// Moves this computer's pointer.
     fn warp(&self, x: i32, y: i32);

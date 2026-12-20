@@ -77,6 +77,20 @@ pub enum Open {
     ClipFile { offer: u64, index: u32, offset: u64 },
     /// One attended request. Never goes through durable queues.
     Assist,
+    /// Read-only, available only while sharing the screen with this peer.
+    Pointer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PointerReport {
+    pub mode: String,
+    pub position: Option<(i32, i32)>,
+    pub hidden_by_link: bool,
+    pub os_visible: Option<bool>,
+    pub crossings: usize,
+    pub file_previews: usize,
+    pub completed_drops: usize,
+    pub websites_opened: usize,
 }
 
 /// A computer's place in the shared order of copies ([`crate::clip`]).
@@ -91,14 +105,14 @@ pub struct ClipNote {
 /// The answer to [`Open::ViewCaps`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewCaps {
-    /// The version of the view messages (1).
+    /// Version 2 also supports return drags and website handoff.
     pub version: u16,
     /// How many monitors that computer has (its main one is shown).
     pub monitors: u32,
 }
 
 /// The version of the view messages in [`ViewCaps`].
-pub const VIEW_VERSION: u16 = 1;
+pub const VIEW_VERSION: u16 = 2;
 
 /// Who wants to control, and how its keys are mapped.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,6 +202,17 @@ pub enum Answer {
         drag: u64,
         outcome: DragOutcome,
     },
+    /// v2: the button was pressed on the remote desktop and returns here.
+    ReturnDrag {
+        fraction: f32,
+        carry: Carry,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Carry {
+    Files(u64),
+    Website(String),
 }
 
 /// Mouse buttons.
@@ -284,6 +309,14 @@ pub enum Ctl {
     /// [`Open::ViewCaps`].
     View {
         monitor: u32,
+    },
+    /// Negotiated only with a v2 receiver, immediately after Enter.
+    DesktopV2,
+    Website {
+        url: String,
+    },
+    ReturnEnded {
+        drag: u64,
     },
 }
 
@@ -456,7 +489,7 @@ pub enum DragOutcome {
     /// Dropped on a program running as administrator, which a normal program
     /// can't drop files on.
     Elevated,
-    /// That computer can't take dragged files (a Mac, for now).
+    /// That computer cannot take dragged files.
     Unsupported,
     /// Something went wrong, in a plain sentence.
     Failed(String),

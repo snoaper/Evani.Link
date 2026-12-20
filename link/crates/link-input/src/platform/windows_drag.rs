@@ -548,6 +548,41 @@ pub(super) fn files_of(data: &IDataObject) -> Option<Vec<PathBuf>> {
     }
 }
 
+fn website_of(data: &IDataObject) -> Option<String> {
+    for name in [w!("UniformResourceLocatorW"), w!("text/x-moz-url")] {
+        let fmt = FORMATETC {
+            cfFormat: format_id(name),
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        // SAFETY: the drag owns this medium until ReleaseStgMedium.
+        let bytes = unsafe {
+            let Ok(mut medium) = data.GetData(&fmt) else {
+                continue;
+            };
+            let bytes = hglobal_bytes(medium.u.hGlobal, 32768);
+            ReleaseStgMedium(&mut medium);
+            bytes
+        };
+        let Some(bytes) = bytes else {
+            continue;
+        };
+        let utf16: Vec<_> = bytes
+            .chunks_exact(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .take_while(|&n| n != 0)
+            .collect();
+        if let Ok(text) = String::from_utf16(&utf16)
+            && let Some(value) = text.lines().next().and_then(crate::website::checked)
+        {
+            return Some(value);
+        }
+    }
+    None
+}
+
 impl IDropTarget_Impl for Catcher_Impl {
     fn DragEnter(
         &self,
@@ -564,6 +599,7 @@ impl IDropTarget_Impl for Catcher_Impl {
             // first (the drag waits here for that).
             let found = match files_of(d) {
                 Some(paths) => Some(Catch::Files(paths)),
+                None if let Some(url) = website_of(d) => Some(Catch::Website(url)),
                 None => match spool_virtual_files(
                     d,
                     &self.spool,
@@ -635,6 +671,21 @@ fn run_catcher(at: POINT, wait: Duration, spool: PathBuf) -> Catch {
     if unsafe { OleInitialize(None) }.is_err() {
         return Catch::Nothing;
     }
+    if let Some(url) = super::tab::address()
+        && primary_down()
+    {
+        // End the browser's tear-off gesture and keep the original tab.
+        send(&[
+            key_input(0x01, false),
+            key_input(0x01, true),
+            mouse_input(0, 0, MOUSEEVENTF_LEFTUP),
+        ]);
+        // SAFETY: balanced with this thread's OleInitialize above.
+        unsafe {
+            OleUninitialize();
+        }
+        return Catch::Website(url);
+    }
     let name = w!("EvaniLinkDragCatcher");
     // A solid, quiet colour: a fully see-through window isn't hit by the drag.
     // SAFETY: plain call; the brush lives as long as the class.
@@ -666,7 +717,7 @@ fn run_catcher(at: POINT, wait: Duration, spool: PathBuf) -> Catch {
                 .unwrap_or_else(|p| p.into_inner())
                 .take()
                 .unwrap_or(Catch::Nothing);
-            if matches!(result, Catch::Files(_)) {
+            if matches!(result, Catch::Files(_) | Catch::Website(_)) {
                 // End the drag here: the button goes up over the catcher, which
                 // takes nothing (the real release will go to the other computer).
                 send(&[mouse_input(0, 0, MOUSEEVENTF_LEFTUP)]);
@@ -1878,6 +1929,12 @@ impl OleDrag {
 }
 
 impl FileDrag for OleDrag {
+    fn tab_drag(&self) -> bool {
+        super::tab::active()
+    }
+    fn open_website(&self, address: &str) -> bool {
+        crate::website::open(address)
+    }
     fn supported(&self) -> bool {
         true
     }

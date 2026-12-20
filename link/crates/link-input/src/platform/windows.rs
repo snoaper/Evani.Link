@@ -513,6 +513,9 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             let c = c.borrow();
             let Some(s) = c.as_ref() else { return false };
             s.last_event.store(tick_ms(), Ordering::Relaxed);
+            if matches!(wparam.0 as u32, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+                super::tab::button(wparam.0 as u32 == WM_LBUTTONDOWN, m.pt);
+            }
             if m.dwExtraInfo == INJECTED_MARK {
                 return false;
             }
@@ -713,6 +716,7 @@ impl HookSource {
 
 impl InputSource for HookSource {
     fn start(&self, out: mpsc::UnboundedSender<Captured>) -> Result<(), SourceError> {
+        super::tab::start();
         let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(r) = running.as_ref() {
             if !r.thread.is_finished() {
@@ -931,6 +935,20 @@ impl InputSource for HookSource {
             }
         }
         self.sync_shield();
+    }
+
+    fn visible(&self) -> Option<bool> {
+        use ::windows::Win32::UI::WindowsAndMessaging::{
+            CURSOR_SHOWING, CURSORINFO, GetCursorInfo,
+        };
+        let mut info = CURSORINFO {
+            cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: a sized output struct; no change to the user's cursor.
+        unsafe { GetCursorInfo(&mut info) }
+            .ok()
+            .map(|_| info.flags.0 & CURSOR_SHOWING.0 != 0)
     }
 
     fn park(&self, parked: bool) {

@@ -525,6 +525,8 @@ impl InputSource for Unsupported {
 /// link like the copying program would) or cancel it.
 #[derive(Clone, Default)]
 pub struct SyntheticDrag {
+    pub website: Arc<Mutex<Option<String>>>,
+    pub opened: Arc<Mutex<Vec<String>>>,
     /// What the next catch finds (taken by it).
     pub next_catch: Arc<Mutex<Option<Vec<std::path::PathBuf>>>>,
     /// The left button, as `left_down` reports it.
@@ -669,6 +671,10 @@ impl SyntheticDrag {
 }
 
 impl crate::drag::FileDrag for SyntheticDrag {
+    fn open_website(&self, address: &str) -> bool {
+        lock(&self.opened).push(address.to_owned());
+        true
+    }
     fn supported(&self) -> bool {
         true
     }
@@ -683,6 +689,9 @@ impl crate::drag::FileDrag for SyntheticDrag {
     ) -> crate::drag::Catch {
         self.catches
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(site) = lock(&self.website).take() {
+            return crate::drag::Catch::Website(site);
+        }
         match lock(&self.next_catch).take() {
             Some(paths) => crate::drag::Catch::Files(paths),
             None => crate::drag::Catch::Nothing,

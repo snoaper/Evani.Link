@@ -33,6 +33,9 @@ pub fn pump() -> bool {
 
 pub struct MacDrag;
 impl FileDrag for MacDrag {
+    fn open_website(&self, address: &str) -> bool {
+        crate::website::open(address)
+    }
     fn supported(&self) -> bool {
         true
     }

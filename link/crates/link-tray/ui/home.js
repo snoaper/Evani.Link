@@ -540,6 +540,83 @@ async function keychainAction(action) {
   }
 }
 
+// Pair-scoped batch of the existing switches. The grant belongs to the
+// computer on which the owner clicked. Never replay it on a refresh or reconnect.
+function simplifiedButton(settings = false) {
+  const peer = selectedComputer()
+  if (!peer || state.status?.pairings_refused) return ''
+  const id = peer.id
+  const p = kvm.input?.peers?.find(x => x.id === id)
+  const info = home.peripherals?.peers?.find(x => x.id === id)
+  const name = esc(homePeerName(peer,state.peers))
+  const ready = p?.allowed && p.sharing?.keyboard && p.sharing.clipboard &&
+    screens.share?.screen_to?.id === id && screens.share?.sound && screens.share?.sharing &&
+    ['camera','mic'].every(kind => home.peripherals?.supports?.[kind] === false || info?.media?.[kind])
+  const busy = home.pending.has('simplified')
+  const offline = peer.link !== 'ready' || state.status?.paused || info?.state === 'not_home_network'
+  const note = busy ? 'Applying sharing choices…' : ready ?
+    'Sharing from here. Choose Simplified on ' + name + ' too.' :
+    'Share keyboard, mouse, clipboard, screen, sound, camera and microphone with ' + name + '. Choose once on each computer.'
+  return '<div class="simple-share' + (settings ? ' card' : '') + '">' +
+    '<button type="button" class="btn" aria-pressed="' + !!ready + '" data-home="simplified" data-target="' + esc(id) + '" ' +
+    (busy || offline ? 'disabled' : '') + '>Simplified</button>' +
+    '<span class="muted small" role="status">' + (offline ? 'Both computers must be connected on the home network.' : note) +
+    (settings ? ' Files and websites follow the pointer. Use the individual switches on Home to stop sharing. Job limits and temporary Codex control stay separate.' : '') +
+    '</span></div>'
+}
+
+async function simplified(id) {
+  const valid = () => state.peers.some(p => p.id === id && p.link === 'ready') &&
+    selectedComputer()?.id === id && !state.status?.paused && !state.down && !state.status?.pairings_refused
+  if (!valid()) return
+  await saveChoice('simplified', async () => {
+    const [input, per, share] = await Promise.all(['/v1/input','/v1/peripherals','/v1/screen/share'].map(path => api('GET',path)))
+    const peer = input.peers.find(p => p.id === id)
+    const info = per.peers.find(p => p.id === id)
+    if (!valid() || !peer?.sharing || !info?.media || !input.premium || !share ||
+        peer.place === 'internet' || info.state === 'not_home_network' || info.state === 'update_needed')
+      throw new Error('Connect both computers on the home network and update Link before using Simplified.')
+    if (info.chosen && !info.allowed) throw new Error('This computer is blocked under Allow peripherals. Review it in Computers first.')
+    if ((share.sharing && share.screen_to?.id !== id) || (share.sound_to && share.sound_to.id !== id))
+      throw new Error('Stop the previous screen or sound share first. Its viewers have not changed.')
+    const errors = []
+    const step = async (label, run) => {
+      if (!valid()) throw new Error('The selected computer changed. Check the switches on Home.')
+      try { await run() } catch (e) { errors.push(label + ' — ' + (e.message || String(e))) }
+    }
+    for (const device of ['keyboard','control','clipboard']) {
+      if (device === 'control' ? peer.allowed && input.enabled : peer.sharing[device]) continue
+      await step(device === 'control' ? 'Remote mouse' : deviceNames[device], async () => {
+        homeUpdate('input', await api('PUT','/v1/input',{share:{id,device,allowed:true}}))
+      })
+    }
+    if (!share.sharing || !share.sound) await step('Screen and sound', () =>
+      shareChange({sharing:true, to:id, sound:true}))
+    for (const device of ['camera','mic']) {
+      if (per.supports?.[device] === false) continue
+      await step(deviceNames[device], async () => {
+        if (device === 'mic') {
+          const setup = await api('GET','/v1/mic/setup')
+          const prefs = setup?.preferences || {}
+          const source = setup?.inputs?.find(x => x.id === prefs.input) ||
+            setup?.inputs?.find(x => x.system_default) || setup?.inputs?.[0]
+          if (!source) throw new Error('Choose a microphone on Home.')
+          if (!valid()) throw new Error('The selected computer changed.')
+          const follow = !!setup.installed && !prefs.receive
+          if (source.id !== prefs.input || follow !== prefs.follow)
+            await configureMic({action:'choose', input:source.id, follow, mouse:follow ? prefs.mouse || null : null})
+        }
+        if (!valid()) throw new Error('The selected computer changed.')
+        if (!info.media[device] || home[device]?.sharing === false)
+          homeUpdate('peripherals', await api('PUT','/v1/peripherals/media',{id,device,allowed:true}))
+      })
+    }
+    if (errors.length) throw new Error('Check these switches. ' + errors.join(' · '))
+    if (state.screen !== 'home') toast('Sharing enabled here. Choose Simplified on the other computer too.')
+  })
+  if (state.screen === 'settings') renderSettings()
+}
+
 function drawHome() {
   if (state.down) return ''
   if (!state.status || !home.loaded) return '<div class="empty" role="status">Connecting…</div>'
@@ -576,6 +653,7 @@ function drawHome() {
   }
   return `${diagram(peer, name, local, input)}
     ${notice}
+    ${simplifiedButton()}
     ${keychainCard()}
     ${home.error ? `<div class="home-error" role="alert"><span>${esc(home.error)}</span>${homeAction('dismiss','Dismiss')}</div>` : ''}
     ${viewer.id ? `<div id="home-preview" data-view="${esc(viewer.id)}"></div>` : ''}
@@ -676,6 +754,10 @@ async function homeClick(button) {
   const peer = selectedComputer()
   if (!peer || peer.id !== home.peer || state.down) return
   const {id} = peer
+  if (action === 'simplified') {
+    if (button.dataset.target === id) return simplified(id)
+    return
+  }
   if (action?.startsWith('prefs-') || ['wide-screen','retry-sound','speaker-only','local-mute','send-speaker','stop-speaker'].includes(action)) return quickClick(action,id)
   if (toggle) {
     const allowed = button.getAttribute('aria-checked') !== 'true'

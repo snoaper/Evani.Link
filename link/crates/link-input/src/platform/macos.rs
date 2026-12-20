@@ -714,6 +714,22 @@ impl InputSource for TapSource {
         }
     }
 
+    fn visible(&self) -> Option<bool> {
+        // SAFETY: a read-only Core Graphics query on systems that export it.
+        unsafe {
+            let f = dlsym(
+                std::ptr::without_provenance_mut(usize::MAX - 1),
+                c"CGCursorIsVisible".as_ptr(),
+            );
+            if f.is_null() {
+                return None;
+            }
+            Some(std::mem::transmute::<*mut c_void, extern "C" fn() -> bool>(
+                f,
+            )())
+        }
+    }
+
     fn park(&self, parked: bool) {
         PARKED.store(parked, Ordering::Release);
         sync_cursor();

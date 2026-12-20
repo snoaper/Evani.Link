@@ -150,6 +150,14 @@ impl AgentHost {
 }
 
 impl Host for AgentHost {
+    fn sharing_pointer(&self, peer: &EndpointId) -> bool {
+        self.product().is_some_and(|p| {
+            !p.paused.load(std::sync::atomic::Ordering::SeqCst)
+                && p.screen.sharing()
+                && p.screen_lend(peer).is_ok()
+                && p.screen_sound.screen_target().is_none_or(|id| id == *peer)
+        })
+    }
     fn codex_screen(&self) -> bool {
         self.product().is_some_and(|p| {
             !p.paused.load(std::sync::atomic::Ordering::SeqCst)

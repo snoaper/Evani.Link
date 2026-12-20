@@ -23,7 +23,10 @@ foreach($doc in @('CREDITS.md','THIRD-PARTY-NOTICES.md','third-party','notices')
     Copy-Item -LiteralPath (Join-Path $Link $doc) -Destination $notices.FullName -Recurse
 }
 Copy-Item -LiteralPath (Join-Path $Link 'CHANGELOG.md') -Destination $Dest
-if ((& (Join-Path $Tools.FullName 'evani-link-agent.exe') --version) -ne "evani-link-agent $Version") {throw 'Refusing to package a test agent or mismatched version.'}
+# PowerShell can launch a GUI subsystem executable asynchronously when
+# its output is not explicitly piped. Wait for the agent's real version.
+$reported = (& (Join-Path $Tools.FullName 'evani-link-agent.exe') --version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or $reported -ne "evani-link-agent $Version") {throw 'Refusing to package a test agent or mismatched version.'}
 if ((& (Join-Path $Tools.FullName 'evani-link-codex.exe') --version) -notlike "*$Version") {throw 'Build version mismatch'}
 if ((& (Join-Path $Tools.FullName 'evani-link.exe') --version) -notlike "*$Version*") {throw 'Agent version mismatch'}
 Write-Output "Evani Link $Version packaged in $Dest"

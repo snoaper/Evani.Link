@@ -5,6 +5,8 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 extern bool el_cancelled(void *);
 extern void el_pressed(void *);
 extern void el_released(void *, bool);
@@ -107,7 +109,7 @@ void el_park(bool hide) {
 
 // Never consult the general clipboard or a previous drag. Read only the
 // draggingInfo of a live operation that actually entered the catcher.
-static id el_read_drag(NSPasteboard *board) {
+static id _Nullable el_read_drag(NSPasteboard *board) {
     NSMutableArray *files = [NSMutableArray array];
     NSString *site = nil;
     for (NSURL *url in [board readObjectsForClasses:@[NSURL.class] options:@{}]) {
@@ -120,7 +122,7 @@ static id el_read_drag(NSPasteboard *board) {
 
 @interface ELCatchView : NSView <NSDraggingDestination>
 @property(nonatomic,strong) dispatch_semaphore_t ready;
-@property(nonatomic,strong) NSData *payload;
+@property(nonatomic,strong, nullable) NSData *payload;
 @property(nonatomic) BOOL closed;
 @end
 @implementation ELCatchView
@@ -212,11 +214,11 @@ size_t el_icon(const char *path, uint8_t *dst, size_t cap) {
 // write retains this source. Only its final release gives the Rust box back.
 @interface ELSource : NSView <NSDraggingSource,NSFilePromiseProviderDelegate>
 @property(nonatomic) void *ctx;
-@property(nonatomic,strong) NSPanel *starter;
+@property(nonatomic,strong, nullable) NSPanel *starter;
 @property(nonatomic,strong) NSArray *roots;
-@property(nonatomic,strong) NSImage *image;
+@property(nonatomic,strong, nullable) NSImage *image;
 @property(nonatomic,strong) NSOperationQueue *queue;
-@property(nonatomic,strong) NSTimer *watch;
+@property(nonatomic,strong, nullable) NSTimer *watch;
 @property(nonatomic) BOOL started, ended, accepted, failed;
 @property(nonatomic) NSUInteger completed;
 @property(nonatomic) NSTimeInterval deadline;
@@ -337,3 +339,5 @@ void el_start(void *ctx, const uint8_t *manifest, size_t size, const uint8_t *pn
         });
     }
 }
+
+NS_ASSUME_NONNULL_END

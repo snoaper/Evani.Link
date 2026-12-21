@@ -903,6 +903,11 @@ pub trait FileDrag: Send + Sync {
     fn open_website(&self, _address: &str) -> bool {
         false
     }
+    /// Click-through feedback until the pending website is dropped or cancelled.
+    /// Only the hostname is supplied. Failure to draw must not change the drop.
+    fn preview_website(&self, _host: &str) -> Option<Box<dyn Send + Sync>> {
+        None
+    }
     /// An actual browser tab can use the browser's own window drag loop.
     fn tab_drag(&self) -> bool {
         false

@@ -24,6 +24,25 @@ pub fn checked(value: &str) -> Option<String> {
     Some(url.into())
 }
 
+/// One verified address with a visual lifetime tied to the button, regardless
+/// of which machine owns the physical mouse. The badge sees only the host.
+pub(crate) struct Pending {
+    pub url: String,
+    _badge: Option<Box<dyn Send + Sync>>,
+}
+
+impl Pending {
+    pub fn new(value: &str, drag: &dyn crate::drag::FileDrag) -> Option<Self> {
+        let url = checked(value)?;
+        let site = url::Url::parse(&url).ok()?;
+        let host = site.host_str()?;
+        Some(Self {
+            url,
+            _badge: drag.preview_website(host),
+        })
+    }
+}
+
 #[cfg(windows)]
 pub fn open(value: &str) -> bool {
     use windows::{
@@ -50,13 +69,14 @@ pub fn open(value: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 pub fn open(value: &str) -> bool {
-    let Some(url) = checked(value) else {
+    unsafe extern "C" {
+        fn el_open_website(url: *const std::ffi::c_char) -> bool;
+    }
+    let Some(url) = checked(value).and_then(|v| std::ffi::CString::new(v).ok()) else {
         return false;
     };
-    std::process::Command::new("/usr/bin/open")
-        .args(["-b", "com.apple.Safari", &url])
-        .status()
-        .is_ok_and(|s| s.success())
+    // SAFETY: the native call copies the validated address before dispatch.
+    unsafe { el_open_website(url.as_ptr()) }
 }
 
 #[test]

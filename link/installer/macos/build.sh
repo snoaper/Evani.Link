@@ -11,6 +11,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/link/target}"
 cd "$root/link"
 # Compile the Finder bridge before the slower release build.
 xcrun clang -fobjc-arc -fblocks -Wall -Werror -fsyntax-only crates/link-input/native/drag.m
+xcrun clang -fobjc-arc -fblocks -Wall -Werror -fsyntax-only crates/link-input/native/browser.m
 if command -v node >/dev/null 2>&1; then
     node --test scripts/home.test.mjs scripts/mac-setup.test.mjs scripts/screens.test.mjs
 fi
@@ -42,7 +43,7 @@ cargo build "${args[@]}"
 bin="$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
 cargo test "${args[@]}" --bin evani-link-codex
 cargo test --locked --release --target aarch64-apple-darwin -p link-updater -p link-input --lib --bins
-cargo test --locked --release --target aarch64-apple-darwin -p link-input --test loopback mac_
+cargo test --locked --release --target aarch64-apple-darwin -p link-input --test loopback -- mac_ website_
 if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
     cargo test --locked --release --target aarch64-apple-darwin -p link-updater signed_install_waits -- --ignored --nocapture
     cargo run --locked --release --target aarch64-apple-darwin -p link-input --example check_mac_drop

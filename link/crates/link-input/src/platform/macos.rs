@@ -64,6 +64,7 @@ use crate::layout::{Monitor, Rect};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
+    fn el_tab_button(down: bool, x: i32, y: i32);
     fn el_park(hide: bool);
     fn el_cursor_hold(x: i32, y: i32);
     fn el_cursor_return(land: bool, x: i32, y: i32);
@@ -343,10 +344,26 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
         }
         return CallbackResult::Keep;
     }
-    if e.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == INJECTED_MARK as i64 {
+    let injected =
+        e.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == INJECTED_MARK as i64;
+    let grabbing = s.grabbing.load(Ordering::Acquire);
+    if matches!(ty, CGEventType::LeftMouseDown | CGEventType::LeftMouseUp)
+        && (injected || !grabbing || ty == CGEventType::LeftMouseUp)
+    {
+        let p = e.location();
+        // SAFETY: queues coordinates only. Track a press from either physical
+        // mouse, including a press injected by a paired Windows controller.
+        unsafe {
+            el_tab_button(
+                ty == CGEventType::LeftMouseDown,
+                p.x.round() as i32,
+                p.y.round() as i32,
+            )
+        };
+    }
+    if injected {
         return CallbackResult::Keep;
     }
-    let grabbing = s.grabbing.load(Ordering::Acquire);
     if !grabbing
         && matches!(
             ty,
@@ -720,6 +737,8 @@ impl InputSource for TapSource {
         if let Some(t) = self.thread.lock().unwrap_or_else(|p| p.into_inner()).take() {
             let _ = t.join();
         }
+        // SAFETY: invalidate any press that outlived the event tap.
+        unsafe { el_tab_button(false, 0, 0) };
     }
 
     fn set_grab(&self, grab: Option<Grab>) {

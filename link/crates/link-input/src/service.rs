@@ -1330,7 +1330,7 @@ struct Brain {
     caught_hold: bool,
     /// Files were caught; their list is being made (drag number).
     drag_pending: Option<u64>,
-    returned_site: Option<(EndpointId, String)>,
+    returned_site: Option<(EndpointId, crate::website::Pending)>,
     returned_files: Option<(EndpointId, Arc<DragToken>)>,
     /// The computers over the internet (no edge crossing; switch hotkeys).
     internet: HashSet<EndpointId>,
@@ -1750,7 +1750,9 @@ impl Brain {
                 }
                 match carry {
                     Carry::Website(url) => {
-                        self.returned_site = crate::website::checked(&url).map(|s| (peer, s));
+                        self.returned_site =
+                            crate::website::Pending::new(&url, inner.sys.drag.as_ref())
+                                .map(|site| (peer, site));
                     }
                     Carry::Files(drag) => {
                         let token = track_drag(inner, peer);
@@ -1893,8 +1895,8 @@ impl Brain {
                     // Let go before the list was ready: nothing is dragged.
                     self.drag_pending = None;
                     self.caught_hold = false;
-                    if let Some((peer, url)) = self.returned_site.take() {
-                        open_site(inner, peer, url);
+                    if let Some((peer, site)) = self.returned_site.take() {
+                        open_site(inner, peer, site.url);
                     }
                     if let Some((peer, token)) = self.returned_files.take() {
                         if inner.sys.drag.pointer_drop() {
@@ -3477,7 +3479,7 @@ struct Controlled {
     /// The system's drag loop holds the left button for it.
     drag_pressed: bool,
     desktop_v2: bool,
-    website: Option<String>,
+    website: Option<crate::website::Pending>,
     return_tx: mpsc::UnboundedSender<(u64, f32, Option<Carry>)>,
     catch_id: Option<u64>,
     tried_return: bool,
@@ -3953,6 +3955,7 @@ impl Controlled {
         self.adopt_native_press();
         match m {
             Ctl::Enter { side, fraction, at } => {
+                self.website = None;
                 if let Some(a) = self.check_blocked() {
                     return Some(a);
                 }
@@ -3993,7 +3996,7 @@ impl Controlled {
             }
             Ctl::Website { url } => {
                 if self.active && self.desktop_v2 && self.drag.is_none() && !self.no_return_edge {
-                    self.website = crate::website::checked(&url);
+                    self.website = crate::website::Pending::new(&url, self.inner.sys.drag.as_ref());
                     if self.website.is_some() {
                         notice(
                             &self.inner,
@@ -4073,11 +4076,11 @@ impl Controlled {
                 if button == Button::Left {
                     self.catch_id = None;
                     self.tried_return = false;
-                    if let Some(url) = self.website.take()
+                    if let Some(site) = self.website.take()
                         && !down
                         && self.active
                     {
-                        open_site(&self.inner, self.peer, url);
+                        open_site(&self.inner, self.peer, site.url);
                         return None;
                     }
                 }

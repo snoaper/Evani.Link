@@ -15,6 +15,10 @@ use std::{
 unsafe extern "C" {
     fn el_pump() -> bool;
     fn el_button(n: u32) -> bool;
+    fn el_tab_address(dst: *mut c_char, capacity: usize) -> u64;
+    fn el_take_tab(sequence: u64) -> bool;
+    fn el_site_badge(host: *const c_char) -> *mut c_void;
+    fn el_close_site_badge(handle: *mut c_void);
     fn el_catch(x: i32, y: i32, wait_ms: u32, dst: *mut u8, capacity: usize) -> usize;
     fn el_icon(path: *const c_char, dst: *mut u8, capacity: usize) -> usize;
     fn el_preview(
@@ -44,6 +48,26 @@ impl FileDrag for MacDrag {
     fn open_website(&self, address: &str) -> bool {
         crate::website::open(address)
     }
+    fn preview_website(&self, host: &str) -> Option<Box<dyn Send + Sync>> {
+        let host = CString::new(host).ok()?;
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("evani-web-badge".into())
+            .spawn(move || {
+                if rx.try_recv() != Err(std::sync::mpsc::TryRecvError::Empty) {
+                    return;
+                }
+                // SAFETY: native functions dispatch AppKit work to the main queue.
+                // This worker owns and releases the retained badge exactly once.
+                let handle = unsafe { el_site_badge(host.as_ptr()) };
+                if !handle.is_null() {
+                    let _ = rx.recv();
+                    unsafe { el_close_site_badge(handle) };
+                }
+            })
+            .ok()?;
+        Some(Box::new(tx))
+    }
     fn supported(&self) -> bool {
         true
     }
@@ -56,6 +80,17 @@ impl FileDrag for MacDrag {
         (1..=4).any(|n| unsafe { el_button(n) })
     }
     fn catch(&self, at: (i32, i32), wait: Duration, _: &Path) -> Catch {
+        let mut address = [0u8; 8193];
+        // SAFETY: the lookup is bounded by the supplied size. The native
+        // commit verifies this exact press and browser are still active.
+        let sequence = unsafe { el_tab_address(address.as_mut_ptr().cast(), address.len()) };
+        if sequence != 0
+            && let Ok(raw) = CStr::from_bytes_until_nul(&address)
+            && let Some(url) = raw.to_str().ok().and_then(crate::website::checked)
+            && unsafe { el_take_tab(sequence) }
+        {
+            return Catch::Website(url);
+        }
         let mut bytes = vec![0; 4 * 1024 * 1024];
         // SAFETY: the native call bounds the copy, retains no pointer to bytes.
         let n = unsafe {

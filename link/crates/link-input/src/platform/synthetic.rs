@@ -527,6 +527,7 @@ impl InputSource for Unsupported {
 pub struct SyntheticDrag {
     pub direct: Arc<std::sync::atomic::AtomicBool>,
     pub website: Arc<Mutex<Option<String>>>,
+    pub website_badge: Arc<Mutex<Option<String>>>,
     pub opened: Arc<Mutex<Vec<String>>>,
     /// What the next catch finds (taken by it).
     pub next_catch: Arc<Mutex<Option<Vec<std::path::PathBuf>>>>,
@@ -682,6 +683,19 @@ impl SyntheticDrag {
 }
 
 impl crate::drag::FileDrag for SyntheticDrag {
+    fn tab_drag(&self) -> bool {
+        lock(&self.website).is_some()
+    }
+    fn preview_website(&self, host: &str) -> Option<Box<dyn Send + Sync>> {
+        struct Badge(Arc<Mutex<Option<String>>>);
+        impl Drop for Badge {
+            fn drop(&mut self) {
+                lock(&self.0).take();
+            }
+        }
+        *lock(&self.website_badge) = Some(host.to_owned());
+        Some(Box::new(Badge(self.website_badge.clone())))
+    }
     fn pointer_drop(&self) -> bool {
         self.direct.load(std::sync::atomic::Ordering::SeqCst)
     }

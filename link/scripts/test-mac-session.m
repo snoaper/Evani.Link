@@ -4,6 +4,23 @@
 #include <assert.h>
 
 static void checkSession(const char *sample) {
+    void *site = el_site_badge("example.org");
+    assert(site != NULL);
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        ELDragPreview *v = (__bridge ELDragPreview *)site;
+        assert(v.badge.visible && v.badge.ignoresMouseEvents && v.timer.valid);
+        assert(!v.target && !v.badge.keyWindow);
+        NSRect screen = NSScreen.screens.firstObject.visibleFrame;
+        NSPoint left = NSMakePoint(NSMinX(screen)+2,NSMidY(screen));
+        NSPoint right = NSMakePoint(NSMaxX(screen)-2,NSMidY(screen));
+        [v moveTo:left];
+        assert(NSMinX(v.badge.frame)>left.x);
+        [v moveTo:right];
+        assert(NSMaxX(v.badge.frame)<right.x);
+        assert(NSContainsRect(screen,v.badge.frame));
+    });
+    el_close_site_badge(site);
+    puts("Website badge followed both edges without taking focus or capturing clicks.");
     uint8_t bytes[262144];
     size_t n = el_icon(sample,bytes,sizeof(bytes));
     assert(n > 0);

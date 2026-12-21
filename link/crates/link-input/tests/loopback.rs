@@ -1467,7 +1467,10 @@ async fn website_waits_for_release_and_escape_cancels() {
         *p.a.drag.website.lock().unwrap() = Some(url.into());
         p.a.drag.left.store(true, Ordering::SeqCst);
         cross(&p).await;
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        until("only the tab host is shown", 2000, || {
+            p.b.drag.website_badge.lock().unwrap().as_deref() == Some("example.org")
+        })
+        .await;
         assert!(p.b.drag.opened.lock().unwrap().is_empty());
         if escape {
             p.a.source.key(Key::ESCAPE, true);
@@ -1486,6 +1489,114 @@ async fn website_waits_for_release_and_escape_cancels() {
             })
             .await;
         }
+        assert!(p.b.drag.website_badge.lock().unwrap().is_none());
+    }
+}
+
+/// Start on A, pick up a browser tab on B with A's mouse, then drop on A.
+/// A detached tab is a moving window even when B is being controlled remotely.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_or_windows_mouse_brings_a_tab_back_to_its_default_browser() {
+    use link_input::{Os, proto::Button};
+    let url = "https://example.org/a%20b?first=1&second=2#mac";
+    for (owner, browser, cancel) in [
+        (Os::Mac, Os::Windows, false),
+        (Os::Windows, Os::Mac, false),
+        (Os::Windows, Os::Windows, false),
+        (Os::Mac, Os::Windows, true),
+    ] {
+        let p = pair().await;
+        for (end, os) in [(&p.a, owner), (&p.b, browser)] {
+            let mut cfg = end.svc.config();
+            cfg.os = os;
+            end.svc.set_config(cfg);
+        }
+        turn_on(&p);
+        until("tab pair ready", 5000, || {
+            peer_state(&p.a.svc) == Some(PeerState::Ready)
+        })
+        .await;
+        cross(&p).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let button = |down| {
+            p.a.source.feed(Captured::Button {
+                button: Button::Left,
+                down,
+            })
+        };
+        button(true);
+        until("pressed on other computer", 2000, || {
+            p.b.sink
+                .events()
+                .contains(&Injected::Button(Button::Left, true))
+        })
+        .await;
+        p.b.source.moving.store(true, Ordering::SeqCst);
+        *p.b.drag.website.lock().unwrap() = Some(url.into());
+        press_back(&p).await;
+        until("tab has come back", 2500, || {
+            p.a.drag.website_badge.lock().unwrap().as_deref() == Some("example.org")
+        })
+        .await;
+        assert!(!p.a.source.grabbed());
+        assert!(p.a.drag.opened.lock().unwrap().is_empty());
+        if cancel {
+            p.a.source.key(Key::ESCAPE, true);
+            p.a.source.key(Key::ESCAPE, false);
+        }
+        button(false);
+        button(false);
+        until("preview ended", 1500, || {
+            p.a.drag.website_badge.lock().unwrap().is_none()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(90)).await;
+        if cancel {
+            assert!(p.a.drag.opened.lock().unwrap().is_empty());
+        } else {
+            assert_eq!(p.a.drag.opened.lock().unwrap().as_slice(), [url]);
+        }
+        assert!(p.b.drag.opened.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_tab_handoff_cancels_on_return_disconnect_or_permission_loss() {
+    use link_input::proto::Button;
+    for action in ["back", "disconnect", "permission"] {
+        let p = ready_pair().await;
+        p.a.drag.left.store(true, Ordering::SeqCst);
+        p.a.source.moving.store(true, Ordering::SeqCst);
+        *p.a.drag.website.lock().unwrap() = Some("https://example.org/secret?q=hidden".into());
+        cross(&p).await;
+        until("host preview", 2000, || {
+            p.b.drag.website_badge.lock().unwrap().as_deref() == Some("example.org")
+        })
+        .await;
+        p.a.source.moving.store(false, Ordering::SeqCst);
+        // A stationary pointer and a heartbeat do not count as a drop.
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        assert!(p.b.drag.website_badge.lock().unwrap().is_some());
+        match action {
+            "back" => press_back(&p).await,
+            "disconnect" => {
+                let mut c = p.a.svc.config();
+                c.enabled = false;
+                p.a.svc.set_config(c);
+            }
+            _ => p.b.host.allowed.store(false, Ordering::SeqCst),
+        }
+        p.a.source.feed(Captured::Button {
+            button: Button::Left,
+            down: false,
+        });
+        until("tab cancelled", 2500, || {
+            p.b.drag.website_badge.lock().unwrap().is_none()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(p.b.drag.opened.lock().unwrap().is_empty());
+        assert!(p.a.drag.opened.lock().unwrap().is_empty());
     }
 }
 

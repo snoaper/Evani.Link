@@ -16,7 +16,7 @@ LINK = ROOT / "link"
 MAC = LINK / "installer/macos"
 PROGRAMS = ("evani-link", "evani-link-agent", "evani-link-tray",
             "evani-link-codex", "evani-link-jobhost", "evani-link-updater")
-MAC_BUILD = "0.7.20"
+MAC_BUILD = "0.7.21"
 
 
 def install_plugin(resources):
@@ -157,12 +157,21 @@ def package(args):
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
     sign(app, args.rcodesign)
     check_upgrade(app, args.rcodesign)
-    out = args.output / f"Evani-Link-Codex-{MAC_BUILD}-macOS-Apple-Silicon.zip"
+    write_archive(stage, args.output)
+
+
+def write_archive(stage, output):
+    """Keep Unix executable permissions even when packing on Windows."""
+    binary = stage / "Evani.Link.app/Contents/MacOS"
+    output.mkdir(exist_ok=True, parents=True)
+    out = output / f"Evani-Link-Codex-{MAC_BUILD}-macOS-Apple-Silicon.zip"
     with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for item in sorted(stage.rglob("*")):
+            if item.is_symlink():
+                raise ValueError(f"Unexpected symlink in Link bundle: {item.name}")
             if not item.is_file():
                 continue
-            entry = zipfile.ZipInfo.from_file(item, item.relative_to(args.output).as_posix())
+            entry = zipfile.ZipInfo.from_file(item, item.relative_to(stage.parent).as_posix())
             entry.create_system = 3
             mode = 0o755 if item.parent == binary or item.name == "bridge.sh" else 0o644
             entry.external_attr = (stat.S_IFREG | mode) << 16

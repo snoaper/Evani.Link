@@ -18,20 +18,11 @@ options=(-std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fvisibility=h
 xcrun clang "${options[@]}" -arch arm64 -bundle "$src/microphone.c" -o "$bin"
 xcrun clang "${options[@]}" "$src/test.c" "$native/microphone-mac.c" -o "$temp/check"
 sign=(-s "${EVANI_MAC_SIGN_IDENTITY:--}")
-pkg=()
 if [[ -n "${EVANI_MAC_SIGN_IDENTITY:-}" && "$EVANI_MAC_SIGN_IDENTITY" != "-" ]]; then
     sign+=(--timestamp --options runtime)
-    pkg+=(--sign "${EVANI_MAC_INSTALLER_IDENTITY:?Supply a Developer ID Installer identity for the embedded microphone.}" --timestamp)
+    : "${EVANI_MAC_INSTALLER_IDENTITY:?Supply a Developer ID Installer identity for the embedded microphone.}"
 fi
 codesign "${sign[@]}" --force "$driver"
 codesign --verify --strict "$driver"
 "$temp/check" "$bin"
-# Explicitly prevent Installer relocating the driver to a development checkout.
-pkgbuild --analyze --root "$temp/root" "$temp/components.plist"
-plutil -replace 0.BundleIsRelocatable -bool NO "$temp/components.plist"
-pkgbuild --identifier app.evani.link.microphone.installer --version 1.0.0 \
-    --root "$temp/root" --component-plist "$temp/components.plist" --ownership recommended \
-    --scripts "$src/scripts" --install-location /Library/Audio/Plug-Ins/HAL "$temp/EvaniMic.pkg"
-productbuild --distribution "$src/Distribution.xml" --resources "$src/resources" --package-path "$temp" \
-    ${pkg[@]+"${pkg[@]}"} "$out"
-pkgutil --payload-files "$temp/EvaniMic.pkg" | grep -Fx './EvaniLinkMicrophone.driver/Contents/MacOS/EvaniLinkMicrophone'
+bash "$src/package.sh" "$driver" "$out" "${EVANI_MAC_INSTALLER_IDENTITY:-}"

@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.20     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.21     •     Apple silicon     •     macOS 14+
 
 Connect once
 
@@ -45,6 +45,12 @@ asks, allow Desktop access to save there.
 
 Signed updates from this Mac or your paired computer
 
+The official 0.7.21 release changes from ad hoc signing to Apple
+Developer ID signing. macOS may ask once more for Accessibility,
+screen recording or Keychain access during this transition. Keep the
+same app in Applications. If mouse control already works, leave its
+approval alone. Link never grants itself access.
+
 In More → Settings → Updates, signed downloads can install and reopen Link when
 idle. Update and reopen installs one release. With 0.7.15 or later on
 both computers, Check paired computers shows the running build. A paired
@@ -63,8 +69,8 @@ Updating an existing Mac installation
    Item 1 identifies this Mac. Item 2 verifies your paired computers.
    Both can have the same label, even if your first password was correct.
    Enter your login keychain password only in Apple's dialog. Allow works
-   once. If you trust this copy, Always Allow remembers this build for
-   that item. An ad hoc update can prompt again. After cancelling, use
+   once. If you trust this copy, Always Allow lets Keychain remember
+   the choice for that item. After cancelling, use
    Try again when ready.
 4. If Home says the keyboard and mouse need access, choose Open Accessibility
    and turn on Evani.Link. If the switch already looks on after an update,
@@ -87,7 +93,7 @@ and your downloads stay where you put them.
 
 New installation or a second Mac
 
-1. Move Evani.Link.app to Applications and open it there. Use build 0.7.20
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.21
    on both computers for computer sound. The Codex plugin is optional.
 2. Connect to the same local network. Choose Add computer on both.
    Start on one computer and join from the other. Check the names and

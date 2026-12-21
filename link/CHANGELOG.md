@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Apple Developer ID signing, build 0.7.21
+
+- The official Mac release uses the same Apple developer team for the app, its five helpers and the microphone component. The embedded package uses the team's Developer ID Installer certificate.
+- The release process checks the Apple notarization ticket, Gatekeeper assessment and the app and agent signing requirements before publishing an update. The first transition from 0.7.20 may require new Mac approval. macOS controls all permission decisions.
+- Private signing keys stay on the maintainer's PC. Test builds have no access to them. The independent Link updater signature, saved pairing and sharing choices stay the same.
+
 ## Simpler Advanced and Settings views, build 0.7.20
 
 - Home remains the place to connect and choose the speakers and microphone. Advanced shows keyboard and mouse once, alongside fixed playback. The two tabs contain controls that depend on the direction of sharing.

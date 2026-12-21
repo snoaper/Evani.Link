@@ -1,6 +1,8 @@
 # Apple silicon preview
 
-For app build 0.7.20 and Link protocol 0.7.0, use [Start here](Start%20here.txt). The portable app launches the agent while open, with no login item installation. It contains the Codex marketplace and six arm64 programs. Build with `bash link/installer/macos/build.sh`. The preview uses macOS 14 or later. See [the build guide](../../../BUILD.md) for signing options.
+For app build 0.7.21 and Link protocol 0.7.0, use [Start here](Start%20here.txt). The portable app launches the agent while open, with no login item installation. It contains the Codex marketplace and six arm64 programs. Build with `bash link/installer/macos/build.sh`. The preview uses macOS 14 or later. See [the build guide](../../../BUILD.md) for signing options.
+
+The official Developer ID release goes through the [distribution checks](../../../BUILD.md) after the preview build. Install the release to keep a consistent app identity. Moving from an older ad hoc copy can trigger a fresh decision in System Settings. Developer ID signing cannot grant or guarantee any privacy permission.
 
 ## Verifying setup on a Mac
 

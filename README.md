@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.20** simplifies Advanced and groups settings by purpose. Choose your speakers and microphone on Home. Manage individual sharing permissions in Advanced and computer-wide limits in **More → Settings**. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
+Build **0.7.21** introduces Apple Developer ID signing for official Mac downloads. The app and its agent keep their identifiers and signing team across releases. When you move from an older ad hoc build, macOS may ask again for Accessibility, Keychain or screen recording approval. An update never grants itself access. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
 Choose **Connect to Mac** or **Connect to PC** on Home. Link remembers your Advanced choices for that pairing and reconnects automatically, including computer sound. Two Windows PCs, two Macs or a Mac and a PC can send and receive.
 
@@ -17,7 +17,7 @@ On Mac, signed updates replace **Applications → Evani.Link**. After a successf
 3. On Home, pick the other computer by name. Matching names have a short ID. Choose **Connect** for the selected computer. For individual devices, open **Advanced** and choose **Share from** or **Use from**. Choosing a computer or direction alone gives no permissions.
 4. Use the cog beside a switch to change its settings. Use **More** for additional screen, Codex, job and connection controls. Click the Evani.Link name to return Home.
 
-This preview uses the existing preview entitlements. Windows builds are unsigned and use WebView2. The optional installer offers startup and firewall integration. Portable and installed copies share settings. A local Mac build normally has an ad hoc signature and lacks notarization. Verify your source and archive before installing.
+This preview uses the existing preview entitlements. Windows builds are unsigned and use WebView2. The optional installer offers startup and firewall integration. Portable and installed copies share settings. The Mac release is notarized by Apple. The CI preview and unsigned local development builds use ad hoc signing and can require separate permissions. Use the published release for normal updates.
 
 ## Watch a screen or use the other computer as a speaker
 

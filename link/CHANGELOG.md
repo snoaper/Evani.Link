@@ -4,6 +4,14 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## One keyboard, fixed Mac speakers and tab release, build 0.7.18
+
+- One Keyboard & mouse switch controls both directions for the selected pair. With both owners’ Home permissions, typing follows the active desktop even when the keyboard and mouse are connected to different computers.
+- Moving the physical mouse on the receiving computer releases the old controller and keeps the previous pointer hidden. Older versions continue to use their existing handoff messages.
+- A Mac and Windows PC can play both computers’ sound on the Mac. Playback stays put through pointer changes. A shared physical microphone defaults to Both computers. Quiet speaker connections can receive idle updates.
+- The Mac separates a browser’s synthetic drag cleanup from the physical button release. A held tab opens once on release. Escape, a return through the edge and loss of permission cancel the handoff.
+- In an unlocked Mac app with Secure Keyboard Entry, ordinary pointing can continue with typing suspended. System sign-in, lock screens and elevated prompts still require local control.
+
 ## Browser tab handoff, build 0.7.17
 
 - Drag a tab or web link through the shared edge and release to open its address in the receiving computer’s default browser. The original stays open. Safari opens when it is the default on the Mac.

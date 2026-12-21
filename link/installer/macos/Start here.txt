@@ -8,6 +8,19 @@ stops the session and keeps that selection. Link reconnects on your home
 network and resumes the sound you chose. A deliberate Stop or mute is
 respected. Enable all replaces your custom selection.
 
+One keyboard and one set of speakers
+Keyboard & mouse in Advanced enables both directions for the selected
+computer. If you change your mouse’s hardware switch, move it on the
+new computer. With both sides connected, typing follows the pointer.
+Both computers can play through this Mac. The Computer sound cog lets
+you choose the output. The shared microphone defaults to Both computers.
+If you share the PC’s microphone, select Evani.Link Microphone in Mac
+apps or choose it as the Mac input under Use from → Microphone.
+
+Use the local mouse and keyboard to sign in or approve a system prompt.
+In an unlocked Mac app using Secure Keyboard Entry, Link pauses typing
+and lets you move the pointer out of the protected field.
+
 Sharing a Mac mouse with Windows
 While you control Windows, Link temporarily takes focus on the Mac to
 keep its cursor still and hidden. Push through the shared edge to return

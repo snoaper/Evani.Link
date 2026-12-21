@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.17** opens a dropped web page in the receiving computer’s default browser. A small badge follows the pointer until you release or cancel. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
+Build **0.7.18** switches control when you move a newly connected mouse, keeps typing on the active desktop and lets both computers use the Mac’s speakers. It also recovers a Mac browser tab release when a browser consumes the usual mouse-up event. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
 Choose **Connect to Mac** or **Connect to PC** on Home. Link remembers your Advanced choices for that pairing and reconnects automatically, including computer sound. Two Windows PCs, two Macs or a Mac and a PC can send and receive.
 
@@ -33,11 +33,17 @@ On Home, pick a paired computer and choose **Connect**. The first connection off
 
 Link restores a remembered screen and sound connection only to the same trusted pairing on your home network. Pause suspends it. Unpairing removes the connection. For a separate speaker, enable **Computer sound** in the appropriate direction. Link waits for the selected output and retries after a dropout, even if it takes more than 30 seconds. Stopping or muting the player takes priority.
 
-With full sharing, computer sound follows keyboard and mouse handoffs. Manual speaker choices and feedback protection take priority. Microphone and camera previews stay temporary. Call apps still need to select their microphone and camera.
+With a Windows PC and Mac, a new full connection uses the Mac’s speakers for both computers. The PC shares its output and the Mac plays that beside its own apps. Moving the pointer never changes playback. In **Advanced → Computer sound**, the cog opens **Use Mac speakers for both computers**. Clear it to select each direction separately. Existing Stop and mute choices take priority. This changes Link’s playback routing and leaves the operating system output selections alone.
 
 ## Use one keyboard and mouse
 
-On the computer with the physical keyboard, enable **Keyboard & mouse** under **Share from**. On the other computer, choose **Use from** that computer and enable **Keyboard & mouse** to let it control this one. For bidirectional control repeat with the roles reversed.
+On Home, **Advanced → Keyboard & mouse** is one switch for both directions with the selected computer. It is the same switch under either tab. The detailed controls for one-way setups remain available in **More → Keyboard & mouse**. Each owner controls their own permissions.
+
+On two 0.7.18 computers with a saved Home connection and two-way access, either keyboard can type on the desktop with the pointer after a handoff. If you change your mouse’s hardware selector, move it on the new computer to take control. The previous pointer stays hidden. Link does not need to know your channel numbers. The shared keyboard returns locally on release, disconnect, lock or loss of permission.
+
+### Locked computers
+
+Link runs in the signed-in desktop session. On an unlocked Mac, a password field in a regular application can keep ordinary pointing while Link pauses typing, clipboard handoff and drops. Keyboard sharing resumes after the app leaves Secure Keyboard Entry. A system lock, sign-in screen or administrator prompt still requires local input. Use the hardware channel for that computer to sign in. The pairing remains available after unlock.
 
 Choose **Arrange displays** and put the screens where they sit on your desk. Push the pointer through the facing edge. The default shortcut to return is Ctrl+Alt+Esc (Control+Option+Esc on a Mac). Allow up to 15 seconds for the other computer to retry. Clipboard sharing has its own switch. Use **Copy here** on the receiver, then paste.
 
@@ -74,7 +80,7 @@ Use a paired computer on the same local network. No Codex or screen sharing perm
 
 For **Codex dictation** and other apps that use the Mac default, open **Use from → Microphone → Mac input** and choose **Use Evani.Link as Mac default input**. On Mac build 0.7.6, use **System Settings → Sound → Input → Evani.Link Microphone**. Apps using the shared default hear silence while the PC is offline. The speaker output stays unchanged. **Switch back** restores the previous input during the same Link session if it is still connected. You can always choose another input in System Settings.
 
-**Follow mouse** is optional. Set up Evani.Link Microphone on both computers and use that input in both call apps. In **Share from → Microphone → Change**, choose **Follow mouse** and tell Link where the physical mouse is connected. The idle pointer belongs to that computer. Sound follows Link keyboard and mouse handoffs. Apps that open the hardware mic directly still hear it.
+**Both computers** is the default for the shared microphone. For a PC microphone and Mac speakers, keep the selected physical microphone in Windows and use **Evani.Link Microphone** on the Mac. The optional **Follow mouse** control in the microphone settings gates only the shared microphone input. It never switches speakers. Apps that open the physical microphone directly can still hear it.
 
 **Stop sharing** revokes the named computer’s permission. The receiver’s switch stops using that mic in local apps. If you unplug a selected mic or disconnect the selected computer, Link waits for it. It never substitutes another input or plays the call on speakers.
 

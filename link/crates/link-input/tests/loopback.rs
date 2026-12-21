@@ -1696,10 +1696,10 @@ async fn mac_separate_keyboard_follows_only_the_active_saved_mouse_pair() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mac_shared_keyboard_does_not_redirect_after_release_or_a_missing_grant() {
-    for enabled in [false, true] {
+    for (a, both) in [(false, false), (true, false), (false, true), (true, true)] {
         let p = ready_pair().await;
-        p.a.host.shared_keyboard.store(enabled, Ordering::SeqCst);
-        p.b.host.shared_keyboard.store(enabled, Ordering::SeqCst);
+        p.a.host.shared_keyboard.store(a, Ordering::SeqCst);
+        p.b.host.shared_keyboard.store(both, Ordering::SeqCst);
         let mut b = p.b.svc.config();
         b.layout = vec![(p.b.host.peer, Side::Left)];
         p.b.svc.set_config(b);
@@ -1711,7 +1711,7 @@ async fn mac_shared_keyboard_does_not_redirect_after_release_or_a_missing_grant(
         tokio::time::sleep(Duration::from_millis(250)).await;
         press_back(&p).await;
         until("crossed", 2000, || !p.a.source.grabbed()).await;
-        if enabled {
+        if a && both {
             until("follows", 2000, || {
                 p.b.source.log.lock().unwrap().desk_keyboard
             })

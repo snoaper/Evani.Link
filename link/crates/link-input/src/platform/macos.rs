@@ -12,9 +12,8 @@
 //!   disassociation after the session tap has already filtered a move.
 //! - Events this computer posts carry [`INJECTED_MARK`] in their user-data field;
 //!   the tap passes them on.
-//! - Nothing is injected while the screen is locked, without the permission, or
-//!   while a password field has Secure Keyboard Entry on. A confirmed
-//!   unlocked app can keep ordinary pointing with keyboard sharing paused.
+//! - Locks and missing permissions stop control. In a normal unlocked
+//!   app using Secure Keyboard Entry only mouse control is available.
 //! - Lag (0.6.10, a tester's Mac and PC): a cursor warp makes macOS ignore the
 //!   Mac's own mouse for about a quarter of a second unless the mouse is attached
 //!   to the cursor again straight after, so every warp here is followed by that
@@ -1153,6 +1152,21 @@ fn mac_holding_leftward_motion_keeps_only_the_remote_delta() {
     tap.pin_x.store(1720, Ordering::Relaxed);
     tap.pin_y.store(720, Ordering::Relaxed);
     tap.grabbing.store(true, Ordering::Release);
+    // The local browser's private cleanup must never open the website.
+    // The following, real release is forwarded through the same filter.
+    let up = CGEvent::new_mouse_event(
+        CGEventSource::new(CGEventSourceStateID::Private).unwrap(),
+        CGEventType::LeftMouseUp,
+        CGPoint::new(1720., 720.),
+        CGMouseButton::Left,
+    )
+    .unwrap();
+    up.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, INJECTED_MARK as i64);
+    assert!(matches!(
+        on_event(tap, CGEventType::LeftMouseUp, &up),
+        CallbackResult::Keep
+    ));
+    assert!(rx.try_recv().is_err());
     for (kind, dx, dy) in [
         (CGEventType::MouseMoved, 60, 8),
         (CGEventType::MouseMoved, -1, 0),

@@ -105,7 +105,8 @@ pub struct ClipNote {
 /// The answer to [`Open::ViewCaps`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewCaps {
-    /// Version 2 also supports return drags and website handoff.
+    /// Version 2 supports return drags and websites. Version 3 negotiates
+    /// local mouse takeover, a paired keyboard and pointer-only operation.
     pub version: u16,
     /// How many monitors that computer has (its main one is shown).
     pub monitors: u32,
@@ -212,6 +213,8 @@ pub enum Answer {
     LocalMouse,
     /// An unlocked app has protected typing. The pointer remains usable.
     PointerOnly(bool),
+    /// Both owners must have chosen the same two-way Home connection.
+    DeskKeyboard(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -328,6 +331,7 @@ pub enum Ctl {
         side: Side,
         fraction: f32,
         at: MoveState,
+        shared_keyboard: bool,
     },
     /// The local mouse started moving again on a previously parked desk.
     PointerHere,

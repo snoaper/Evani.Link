@@ -768,7 +768,7 @@ function connectionPanel(peer, name) {
       : offline ? 'Link will reconnect automatically when both computers are available.'
       : recovering ? 'Link will keep trying. Your speaker choice is saved.'
       : fixedSpeakerRole(id)==='send' && screens.share.reconnect_speaker
-        ? 'Auto-reconnect is on. PC and Mac sound plays on the Mac.'
+        ? 'Auto-reconnect is on. Both computers use the Mac’s speakers.'
       : fixedSpeakerRole(id)==='listen' && wantsSpeaker(id) && !speakerMuted(id)
         ? 'Auto-reconnect is on. Both computers use this Mac’s speakers.'
       : screens.share.reconnect_speaker ? 'Auto-reconnect is on. Computer sound is shared with ' + name + '.'
@@ -810,7 +810,7 @@ async function disconnectHome(id) {
       if (home.peripherals?.peers?.find(p=>p.id===id)?.media?.[kind])
         await attempt(async()=>homeUpdate('peripherals',await api('PUT','/v1/peripherals/media',{id,device:kind,allowed:false})))
     }
-      for (const device of ['keyboard_mouse','clipboard']) {
+    for (const device of ['keyboard_mouse','clipboard']) {
       await attempt(async()=>homeUpdate('input',await api('PUT','/v1/input',{share:{id,device,allowed:false}})))
     }
     if (home.peripherals?.peers?.find(p=>p.id===id)?.allowed)

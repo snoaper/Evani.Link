@@ -510,6 +510,7 @@ struct Activity {
     /// Only the two desktops that actually exchanged control can change
     /// physical ownership without another crossing.
     last_pair: Mutex<Option<EndpointId>>,
+    keyboard_pair: Mutex<Option<EndpointId>>,
 }
 
 struct Inner {
@@ -752,6 +753,7 @@ impl InputService {
     pub fn reset_idle_pointer(&self) {
         *lock(&self.inner.activity.location) = None;
         *lock(&self.inner.activity.last_pair) = None;
+        *lock(&self.inner.activity.keyboard_pair) = None;
     }
 
     pub fn status(&self) -> Status {
@@ -1009,6 +1011,13 @@ fn stop_controlled(inner: &Arc<Inner>, why: StopReason) {
 }
 
 fn permitted_keyboard(inner: &Inner, peer: EndpointId) -> bool {
+    if *lock(&inner.activity.keyboard_pair) != Some(peer) {
+        return false;
+    }
+    keyboard_allowed(inner, peer)
+}
+
+fn keyboard_allowed(inner: &Inner, peer: EndpointId) -> bool {
     let enabled = {
         let cfg = inner.cfg.read().unwrap_or_else(|e| e.into_inner());
         cfg.enabled && cfg.layout.iter().any(|(key, _)| *key == peer)
@@ -1094,6 +1103,12 @@ fn set_clip_why(inner: &Inner, why: Option<String>) {
 /// files ends now, not after a read's time limit. A copy that was going on is
 /// said on screen, because the program copying only stops quietly.
 fn link_lost(inner: &Arc<Inner>, peer: EndpointId) {
+    {
+        let mut granted = lock(&inner.activity.keyboard_pair);
+        if *granted == Some(peer) {
+            *granted = None;
+        }
+    }
     let name = inner.host.peer_name(&peer);
     if let Some(p) = lock(&inner.pulls).remove(&peer) {
         let busy = p.active.load(Ordering::SeqCst) > 0;
@@ -1904,6 +1919,10 @@ impl Brain {
         }
         let name = out.name.clone();
         match a {
+            Answer::DeskKeyboard(approved) if out.desktop_v3() => {
+                *lock(&inner.activity.keyboard_pair) =
+                    (approved && keyboard_allowed(inner, peer)).then_some(peer);
+            }
             Answer::PointerOnly(on) if out.desktop_v3() => {
                 self.pointer_only = on;
                 self.sent.clear();
@@ -2573,12 +2592,14 @@ impl Brain {
         self.last_held = Instant::now();
         self.pointer_only = false;
         let direct = view.is_none() && !inner.host.over_internet(&peer);
+        *lock(&inner.activity.keyboard_pair) = None;
         if direct && out.desktop_v3() {
             *lock(&inner.activity.last_pair) = Some(peer);
             out.send(Ctl::EnterDesk {
                 side: side.opposite(),
                 fraction,
                 at,
+                shared_keyboard: keyboard_allowed(inner, peer),
             });
         } else {
             out.send(Ctl::Enter {
@@ -4323,9 +4344,19 @@ impl Controlled {
         let now = Instant::now();
         self.guard.heard(now);
         self.adopt_native_press();
+        let requested_keys = matches!(
+            m,
+            Ctl::EnterDesk {
+                shared_keyboard: true,
+                ..
+            }
+        );
         let desk = matches!(m, Ctl::EnterDesk { .. }) && !self.inner.host.over_internet(&self.peer);
         match m {
-            Ctl::Enter { side, fraction, at } | Ctl::EnterDesk { side, fraction, at } => {
+            Ctl::Enter { side, fraction, at }
+            | Ctl::EnterDesk {
+                side, fraction, at, ..
+            } => {
                 self.website = None;
                 self.local_motion = desk.then(|| self.inner.sys.source.local_motion());
                 self.desktop_v2 = desk;
@@ -4351,6 +4382,9 @@ impl Controlled {
                 if desk {
                     *lock(&self.inner.activity.last_pair) = Some(self.peer);
                 }
+                let shared_keyboard =
+                    desk && requested_keys && keyboard_allowed(&self.inner, self.peer);
+                *lock(&self.inner.activity.keyboard_pair) = shared_keyboard.then_some(self.peer);
                 let screens = self.sink().screens();
                 let edge_rules = self.edge.rules;
                 let pos = screens.entry_point(side, fraction, edge_rules.inset);
@@ -4370,7 +4404,7 @@ impl Controlled {
                 if !self.pointer_only {
                     take_clipboard_from(&self.inner, self.peer);
                 }
-                None
+                desk.then_some(Answer::DeskKeyboard(shared_keyboard))
             }
             Ctl::DesktopV2 => {
                 self.desktop_v2 = self.active

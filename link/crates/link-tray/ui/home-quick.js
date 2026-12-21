@@ -108,12 +108,12 @@ function quickSettings(kind) {
     const fixed = screens.share?.reconnect_to?.id===id ? fixedSpeakerRole(id) : null
     if (fixed ? fixed==='listen' : receive) {
       const current = screenAudioStates.get(id)
-      body = `${speakerPicker(id)}<p>On ${name}, choose this computer and turn on <b>Computer sound</b> under Share from.</p>
+      body = `${speakerPicker(id)}${fixed ? '' : '<p>On ' + name + ', choose this computer and turn on <b>Computer sound</b> under Share from.</p>'}
         ${current?.viewing || current?.standalone ? homeAction('local-mute',monitorMuted(id) ? 'Unmute here' : 'Mute here') : ''}
         ${needsAudioRetry(id) ? homeAction('retry-sound','Retry sound') : ''}
         ${current?.viewing && !current.standalone ? homeAction('speaker-only','Keep playing without the screen') : ''}`
     } else {
-      body = `<p>Play something through this computer’s default output. On ${name}, open <b>Use from → Computer sound</b> and choose speakers with the cog.</p>
+      body = `${fixed ? '' : '<p>On ' + name + ', open <b>Use from → Computer sound</b> and choose speakers with the cog.</p>'}
         <p>Screen sharing is optional. Apps, games and alerts are included. The microphone stays separate.</p>
         ${screens.share?.sound_to ? homeAction('stop-speaker','Stop separate sound to ' + screens.share.sound_to.name) : homeAction('send-speaker','Send without a picture',peer.link !== 'ready')}`
     }

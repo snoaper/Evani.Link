@@ -1087,7 +1087,8 @@ fn mac_holding_leftward_motion_keeps_only_the_remote_delta() {
         event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, dx as i64);
         event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, dy as i64);
         assert!(matches!(on_event(tap, kind, &event), CallbackResult::Drop));
-        assert_eq!(event.location(), CGPoint::new(1720., 720.));
+        let at = event.location();
+        assert_eq!((at.x, at.y), (1720., 720.));
         assert_eq!(
             event.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X),
             0
@@ -1136,7 +1137,8 @@ fn mac_holding_leftward_motion_keeps_only_the_remote_delta() {
     event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, -10);
     tap.grabbing.store(false, Ordering::Release);
     assert!(matches!(on_event(tap, ty, &event), CallbackResult::Keep));
-    assert_eq!(event.location(), local);
+    let at = event.location();
+    assert_eq!((at.x, at.y), (local.x, local.y));
     assert_eq!(
         event.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X),
         -10

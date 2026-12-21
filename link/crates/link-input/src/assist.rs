@@ -283,7 +283,8 @@ fn snapshot(i: &Inner) -> Option<PointerReport> {
             Mode::Controlled(_) => "controlled",
         }
         .into(),
-        position: i.sys.sink.cursor(),
+        // A cached injection target is not a measurement of the OS cursor.
+        position: i.sys.sink.live_cursor(),
         hidden_by_link: matches!(mode, Mode::Controlling(_)) || i.sys.source.parked(),
         os_visible: visible,
         crossings: i.activity.crossings.load(Ordering::Relaxed),

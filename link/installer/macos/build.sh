@@ -16,11 +16,15 @@ if command -v node >/dev/null 2>&1; then
 fi
 # Run the AVFoundation delegate with generated pixels only.
 testdir="$(mktemp -d)"
-trap 'rm -f "$testdir/check-session" "$testdir/check-drag" "$testdir/check-camera" "$testdir/check-sound"; rmdir "$testdir"' EXIT
+trap 'rm -f "$testdir/check-pointer" "$testdir/check-session" "$testdir/check-drag" "$testdir/check-camera" "$testdir/check-sound"; rmdir "$testdir"' EXIT
 xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ApplicationServices -framework QuartzCore -framework ImageIO \
     -framework UniformTypeIdentifiers -framework CoreGraphics scripts/test-mac-drag.m -o "$testdir/check-drag"
 "$testdir/check-drag" "$root/link/crates/link-tray/icons/icon.png"
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ApplicationServices \
+        -framework QuartzCore -framework ImageIO -framework UniformTypeIdentifiers \
+        scripts/test-mac-pointer.m crates/link-input/native/drag.m -o "$testdir/check-pointer"
+    "$testdir/check-pointer"
     xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ApplicationServices -framework QuartzCore -framework ImageIO \
         -framework UniformTypeIdentifiers -framework CoreGraphics scripts/test-mac-session.m -o "$testdir/check-session"
     "$testdir/check-session" "$root/link/crates/link-tray/icons/icon.png"

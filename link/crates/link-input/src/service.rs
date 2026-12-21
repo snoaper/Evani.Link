@@ -2333,20 +2333,18 @@ impl Brain {
             out.send(Ctl::Leave);
         }
         let screens = inner.sys.source.screens();
-        if by_hotkey && fraction.is_none() {
+        let landing = if by_hotkey && fraction.is_none() {
             // Back where it was when the hotkey took it over.
-            inner.sys.source.warp(pin.0, pin.1);
+            pin
         } else {
             let (f, inset) = match fraction {
                 Some(f) => (f, self.cfg.edge.inset),
                 None => (screens.fraction(pin.0, pin.1, side), BACK_INSET),
             };
             // Back on the edge it left through, at the same place along it.
-            let (x, y) = screens.entry_point(side, f, inset);
-            inner.sys.source.warp(x, y);
-        }
-        // Reveal only after it has landed, with no flash at the old pin.
-        inner.sys.source.set_grab(None);
+            screens.entry_point(side, f, inset)
+        };
+        inner.sys.source.finish_grab(landing);
         self.caught_hold = false;
         if let Some((_, e)) = self.edges.iter_mut().find(|(p, _)| *p == out.peer) {
             e.cool_down(Instant::now());

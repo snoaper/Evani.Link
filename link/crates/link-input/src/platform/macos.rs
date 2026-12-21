@@ -1,5 +1,5 @@
 //! macOS: capture with a `CGEventTap`, injection with `CGEvent` posts (Servo's
-//! core-graphics bindings). Type-checked from Windows only; not yet run on a Mac.
+//! core-graphics bindings). The native guard is exercised on Apple silicon CI.
 //!
 //! - The tap needs the Accessibility permission. It is asked for only when the
 //!   owner turns sharing on. A watchdog looks every 500 ms; if the permission is
@@ -7,9 +7,9 @@
 //!   it tears the tap down at once and reports [`Captured::Lost`].
 //! - The system disables a tap that answers too slowly; the tap turns itself back
 //!   on when told so.
-//! - While another computer is in control, the pointer is held still
-//!   (`CGAssociateMouseAndMouseCursorPosition(false)`) and the tap reads the device
-//!   deltas of each move.
+//! - When sending to another computer, only the physical deltas travel.
+//!   The native cursor guard also handles a background app losing
+//!   disassociation after the session tap has already filtered a move.
 //! - Events this computer posts carry [`INJECTED_MARK`] in their user-data field;
 //!   the tap passes them on.
 //! - Nothing is injected while the screen is locked, without the permission, or
@@ -65,6 +65,9 @@ use crate::layout::{Monitor, Rect};
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn el_park(hide: bool);
+    fn el_cursor_hold(x: i32, y: i32);
+    fn el_cursor_return(land: bool, x: i32, y: i32);
+    fn el_pointer_warp(x: i32, y: i32);
     fn AXIsProcessTrusted() -> bool;
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
@@ -99,42 +102,23 @@ const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
 /// `NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical`.
 const ACTIVITY_OPTIONS: u64 = (0x00FF_FFFF & !(1u64 << 20)) | 0xFF_0000_0000;
 
-/// The pointer is held for another computer (between `set_grab(Some)` and
-/// `set_grab(None)`): a warp then leaves the mouse detached.
-static HELD: AtomicBool = AtomicBool::new(false);
+// A former receiver wakes on its own first physical movement. It never
+// uses the active sender's position guard.
 static PARKED: AtomicBool = AtomicBool::new(false);
-static HIDDEN: Mutex<bool> = Mutex::new(false);
 
-fn sync_cursor() {
-    // Core Graphics counts hides. Balance each successful hide exactly once,
-    // including permission loss, repeated grabs and orderly shutdown.
-    let mut hidden = HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
-    let want = HELD.load(Ordering::Acquire) || PARKED.load(Ordering::Acquire);
-    // SAFETY: enqueues a main-thread cursor-rect update, no user input.
-    unsafe { el_park(want) };
-    if want && !*hidden {
-        *hidden = CGDisplay::main().hide_cursor().is_ok();
-    } else if !want && *hidden && CGDisplay::main().show_cursor().is_ok() {
-        *hidden = false;
-    }
-}
-
-fn release_hold(s: &TapShared) {
-    if HELD.swap(false, Ordering::AcqRel) {
-        let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
-    }
+fn release_hold(s: &TapShared, landing: Option<(i32, i32)>) {
+    let _owner = s.ownership.lock().unwrap_or_else(|e| e.into_inner());
+    let (x, y) = landing.unwrap_or_default();
+    // SAFETY: invalidate the position guard, restore local motion, place
+    // the cursor and reveal it, all before physical events pass through.
+    unsafe { el_cursor_return(landing.is_some(), x, y) };
     s.grabbing.store(false, Ordering::Release);
-    sync_cursor();
+    s.pass_up.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-/// Moves the cursor and, unless it is held for another computer, attaches the
-/// mouse to it again at once: otherwise macOS ignores the Mac's own mouse for
-/// about 0.25 s after the warp (the pointer "sticks" after coming back).
 fn warp_to(x: i32, y: i32) {
-    let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(f64::from(x), f64::from(y)));
-    if !HELD.load(Ordering::Relaxed) {
-        let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
-    }
+    // SAFETY: the guard rejects unrelated warps while this Mac is sending.
+    unsafe { el_pointer_warp(x, y) };
 }
 
 /// The latency-critical activity while the shared mouse is in use (the raw
@@ -315,6 +299,7 @@ fn pointer() -> Option<(i32, i32)> {
 
 /// Shared between the tap callback and the service side.
 struct TapShared {
+    ownership: Mutex<()>,
     grabbing: AtomicBool,
     pin_x: AtomicI32,
     pin_y: AtomicI32,
@@ -372,7 +357,8 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
         )
         && PARKED.swap(false, Ordering::AcqRel)
     {
-        sync_cursor();
+        // SAFETY: this only reveals an idle receiver.
+        unsafe { el_park(false) };
     }
     if grabbing {
         in_use();
@@ -398,15 +384,12 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
                     s.pin_x.load(Ordering::Relaxed),
                     s.pin_y.load(Ordering::Relaxed),
                 );
-                // A background app can lose cursor disassociation (e.g. on
-                // a Space change). Swallow the original event, forward only
-                // device deltas and put the native pointer back without a post.
-                if pos != pin && HELD.load(Ordering::Acquire) {
-                    let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(
-                        f64::from(pin.0),
-                        f64::from(pin.1),
-                    ));
-                }
+                // Keep the original deltas for the peer. Neither the local
+                // position nor local movement should track them. The native
+                // guard independently repairs movement applied after the tap.
+                e.set_location(CGPoint::new(f64::from(pin.0), f64::from(pin.1)));
+                e.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, 0);
+                e.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, 0);
                 (pin.0.saturating_add(dx), pin.1.saturating_add(dy))
             } else {
                 pos
@@ -516,6 +499,7 @@ impl TapSource {
     pub fn new() -> TapSource {
         TapSource {
             shared: Arc::new(TapShared {
+                ownership: Mutex::new(()),
                 grabbing: AtomicBool::new(false),
                 pin_x: AtomicI32::new(0),
                 pin_y: AtomicI32::new(0),
@@ -533,7 +517,7 @@ impl TapSource {
     fn tear_down(shared: &TapShared) {
         shared.stop.store(true, Ordering::Relaxed);
         PARKED.store(false, Ordering::Release);
-        release_hold(shared);
+        release_hold(shared, None);
         let port = shared.port.swap(0, Ordering::Relaxed);
         if port != 0 {
             // SAFETY: the tap's port; turning it off stops it filtering at once.
@@ -634,6 +618,47 @@ impl InputSource for TapSource {
                     .run_loop
                     .store(rl.as_concrete_TypeRef() as usize, Ordering::Relaxed);
                 tap.enable();
+                // When macOS allows it, consume only held movement before
+                // the WindowServer cursor advances. Keep all normal local
+                // movement and all keyboard/buttons on the existing session
+                // tap. Dropping a move here prevents duplicate forwarding.
+                let early_shared = shared.clone();
+                let motion_tap = CGEventTap::new(
+                    CGEventTapLocation::HID,
+                    CGEventTapPlacement::HeadInsertEventTap,
+                    CGEventTapOptions::Default,
+                    vec![
+                        CGEventType::MouseMoved,
+                        CGEventType::LeftMouseDragged,
+                        CGEventType::RightMouseDragged,
+                        CGEventType::OtherMouseDragged,
+                    ],
+                    move |_, ty, e| {
+                        if !early_shared.grabbing.load(Ordering::Acquire)
+                            || early_shared.stop.load(Ordering::Acquire)
+                            || matches!(
+                                ty,
+                                CGEventType::TapDisabledByTimeout
+                                    | CGEventType::TapDisabledByUserInput
+                            )
+                        {
+                            CallbackResult::Keep
+                        } else {
+                            on_event(&early_shared, ty, e)
+                        }
+                    },
+                )
+                .ok();
+                let early_source = motion_tap
+                    .as_ref()
+                    .and_then(|t| t.mach_port().create_runloop_source(0).ok());
+                if let (Some(t), Some(source)) = (&motion_tap, &early_source) {
+                    // SAFETY: both live until the run loop stops.
+                    unsafe { rl.add_source(source, kCFRunLoopCommonModes) };
+                    t.enable();
+                } else {
+                    tracing::debug!("Using the session mouse filter and cursor guard.");
+                }
                 if ready_tx.send(Ok(())).is_err() {
                     TapSource::tear_down(&shared);
                     return;
@@ -655,11 +680,15 @@ impl InputSource for TapSource {
                 CFRunLoop::run_current();
                 // A watchdog from an old tap must not tear down its replacement.
                 if !shared.stop.swap(true, Ordering::AcqRel) {
+                    PARKED.store(false, Ordering::Release);
+                    release_hold(&shared, None);
                     emit(&shared, Captured::Lost(LostReason::Failed));
                 }
                 let _ = watcher.join();
                 shared.port.store(0, Ordering::Relaxed);
                 shared.run_loop.store(0, Ordering::Relaxed);
+                drop(early_source);
+                drop(motion_tap);
                 drop(tap);
             })
             .map_err(|e| SourceError::Failed(e.to_string()))?;
@@ -689,6 +718,14 @@ impl InputSource for TapSource {
     fn set_grab(&self, grab: Option<Grab>) {
         match grab {
             Some(g) => {
+                let _owner = self
+                    .shared
+                    .ownership
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if self.shared.stop.load(Ordering::Acquire) {
+                    return;
+                }
                 *self
                     .shared
                     .pass_up
@@ -697,24 +734,17 @@ impl InputSource for TapSource {
                 self.shared.pin_x.store(g.pin.0, Ordering::Relaxed);
                 self.shared.pin_y.store(g.pin.1, Ordering::Relaxed);
                 self.shared.grabbing.store(true, Ordering::Release);
-                HELD.store(true, Ordering::Release);
                 PARKED.store(false, Ordering::Release);
-                warp_to(g.pin.0, g.pin.1);
-                sync_cursor();
-                if CGDisplay::associate_mouse_and_mouse_cursor_position(false).is_err() {
-                    tracing::warn!("macOS cursor detach unavailable, holding at the event tap");
-                }
+                // SAFETY: one active hold, balanced by release_hold.
+                unsafe { el_cursor_hold(g.pin.0, g.pin.1) };
                 in_use();
             }
-            None => {
-                release_hold(&self.shared);
-                self.shared
-                    .pass_up
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .clear();
-            }
+            None => release_hold(&self.shared, None),
         }
+    }
+
+    fn finish_grab(&self, point: (i32, i32)) {
+        release_hold(&self.shared, Some(point));
     }
 
     fn visible(&self) -> Option<bool> {
@@ -735,7 +765,8 @@ impl InputSource for TapSource {
 
     fn park(&self, parked: bool) {
         PARKED.store(parked, Ordering::Release);
-        sync_cursor();
+        // SAFETY: the idle state never detaches a local mouse.
+        unsafe { el_park(parked) };
     }
 
     fn parked(&self) -> bool {
@@ -743,10 +774,6 @@ impl InputSource for TapSource {
     }
 
     fn warp(&self, x: i32, y: i32) {
-        // On return the tap still swallows events until the warp is
-        // complete. Its fallback must never re-pin to the old position.
-        self.shared.pin_x.store(x, Ordering::Release);
-        self.shared.pin_y.store(y, Ordering::Release);
         warp_to(x, y);
     }
 

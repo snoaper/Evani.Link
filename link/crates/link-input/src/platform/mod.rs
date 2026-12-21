@@ -138,6 +138,12 @@ pub trait InputSource: Send + Sync {
     fn stop(&self);
     /// Grab (pin and swallow) or let go.
     fn set_grab(&self, grab: Option<Grab>);
+    /// Hand back to this point without exposing the old pin. A platform
+    /// with a position guard must disarm it atomically with the landing.
+    fn finish_grab(&self, point: (i32, i32)) {
+        self.warp(point.0, point.1);
+        self.set_grab(None);
+    }
     /// Hide the old receiver's cursor after a normal edge return. A local
     /// movement/button, another entry, disconnect or shutdown must reveal it.
     fn park(&self, _parked: bool) {}

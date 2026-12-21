@@ -72,36 +72,11 @@ static NSPanel *panel(NSView *view, CGPoint p, CGFloat side) {
     return window;
 }
 
-// A background process may not own the active app's cursor. A tiny
-// nonactivating surface gives the parked pointer an empty cursor rect,
-// instead of leaving it on the app's resize handle.
-@interface ELParkView : NSView
-@end
-@implementation ELParkView
-- (void)resetCursorRects {
-    NSImage *blank = [[NSImage alloc] initWithSize:NSMakeSize(16,16)];
-    NSCursor *cursor = [[NSCursor alloc] initWithImage:blank hotSpot:NSZeroPoint];
-    [self addCursorRect:self.bounds cursor:cursor];
-    [cursor set];
-}
-@end
-void el_park(bool hide) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        static NSPanel *park;
-        if (!hide) {
-            if (park) {
-                [park orderOut:nil];
-                park = nil;
-                [NSCursor.arrowCursor set];
-            }
-            return;
-        }
-        prepare();
-        [park orderOut:nil];
-        park = panel([ELParkView new],currentPoint(),10);
-        [park invalidateCursorRectsForView:park.contentView];
-        [park.contentView resetCursorRects];
-    });
+// The cursor guard uses the same accessory application and nonactivating
+// window setup as the Mac drag receiver. Call only on the main thread.
+void el_prepare_app(void) { prepare(); }
+NSPanel *el_input_panel(NSView *view, CGPoint point, CGFloat side) {
+    return panel(view,point,side);
 }
 
 // Never consult the general clipboard or a previous drag. Read only the
@@ -387,6 +362,7 @@ static NSTextField *label(NSString *text, NSRect r, CGFloat size, NSFontWeight w
     [_badge orderFrontRegardless];
     __weak ELDragPreview *weak = self;
     _timer = [NSTimer timerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
+        (void)timer;
         [weak moveTo:NSEvent.mouseLocation];
     }];
     [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];

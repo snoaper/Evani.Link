@@ -73,16 +73,44 @@ static NSCursor *blankCursor(void) {
 }
 @end
 
+// A nonactivating NSPanel cannot acquire ownership of the system cursor.
+@interface ELCursorPanel : NSPanel
+@end
+@implementation ELCursorPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+static NSPanel *holdingPanel(CGPoint p) {
+    CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+    NSRect frame = NSMakeRect(p.x-80, top-p.y-80, 160, 160);
+    NSPanel *win = [[ELCursorPanel alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    win.opaque = NO;
+    win.releasedWhenClosed = NO;
+    win.hidesOnDeactivate = NO;
+    win.hasShadow = NO;
+    win.backgroundColor = [NSColor colorWithWhite:0 alpha:.004];
+    win.level = NSStatusWindowLevel;
+    win.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                            NSWindowCollectionBehaviorFullScreenAuxiliary |
+                            NSWindowCollectionBehaviorIgnoresCycle;
+    win.contentView = [[ELHeldCursorView alloc] initWithFrame:NSMakeRect(0,0,160,160)];
+    return win;
+}
+
 // macOS only guarantees disassociation and hiding for the frontmost
 // application. Hold focus with the accessory agent while the physical
 // pointer is on a different computer. Never activate the tray window.
 static NSRunningApplication *previousApp;
-static void takeCursorFocus(void) {
-    if (NSApp.active) return;
+static void takeCursorFocus(NSPanel *panel) {
+    if (NSApp.active) { [panel makeKeyAndOrderFront:nil]; return; }
     NSRunningApplication *active = NSWorkspace.sharedWorkspace.frontmostApplication;
     if (active && active.processIdentifier != NSRunningApplication.currentApplication.processIdentifier)
         previousApp = active;
+    [panel orderFrontRegardless];
     [NSApp activate];
+    [panel makeKeyAndOrderFront:nil];
 }
 
 static void restoreCursorFocus(void) {
@@ -117,12 +145,14 @@ static void updateSurface(void) {
         if (stamp != atomic_load(&latestUI)) return;
         // A little travel inside this surface is still invisible if another
         // program temporarily resumes cursor association on a display change.
-        panel = el_input_panel([ELHeldCursorView new],p,state==ELHolding ? 160 : 10);
+        if (state == ELHolding) {
+            panel = holdingPanel(p);
+            if (stamp == atomic_load(&latestUI)) takeCursorFocus(panel);
+        } else {
+            panel = el_input_panel([ELHeldCursorView new],p,10);
+        }
         [panel invalidateCursorRectsForView:panel.contentView];
         [panel.contentView resetCursorRects];
-        if (state == ELHolding && stamp == atomic_load(&latestUI)) {
-            takeCursorFocus();
-        }
     });
 }
 

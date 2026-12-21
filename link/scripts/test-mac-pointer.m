@@ -63,7 +63,18 @@ int main(void) {
             describe("NSCursor hide");
             [NSCursor unhide];
         }
-        assert(el_cursor_visibility()==0 || opaquePixels()==0);
+        if(el_cursor_visibility()!=0 && opaquePixels()!=0) {
+            fprintf(stderr,"App policy=%ld running=%d keyWindow=%d frontmost=%s\n",
+                  (long)NSApp.activationPolicy,NSApp.running,NSApp.keyWindow!=nil,
+                  NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.UTF8String);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+            pumpFor(.35);
+            describe("Explicit activation diagnostic");
+            assert(false && "background cursor remained visible");
+        }
         uint64_t original = generation;
         for (int n=0;n<12;n++) {
             // Simulate a background app losing disassociation. The pointer

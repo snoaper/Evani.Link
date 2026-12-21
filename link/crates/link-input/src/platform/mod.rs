@@ -204,6 +204,10 @@ pub trait InputSink: Send + Sync {
     fn warp(&self, x: i32, y: i32);
     /// Where the pointer is now, when the system says.
     fn cursor(&self) -> Option<(i32, i32)>;
+    /// Physical pointer after a return, without a cached injected position.
+    fn live_cursor(&self) -> Option<(i32, i32)> {
+        self.cursor()
+    }
     fn screens(&self) -> Screens;
     /// `Some` while input must not be injected.
     fn blocked(&self) -> Option<Blocked>;

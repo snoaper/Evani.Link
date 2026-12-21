@@ -1,13 +1,7 @@
-// Real AppKit types, private pasteboard, generated promises. No cursor
+// Real AppKit types, private pasteboard, generated preview. No cursor
 // movements, global clipboard access or permission prompts.
 #import "../crates/link-input/native/drag.m"
 #include <assert.h>
-
-bool el_cancelled(void *ctx) { return false; }
-void el_pressed(void *ctx) { abort(); }
-void el_released(void *ctx, bool accepted) { abort(); }
-bool el_write(void *ctx, size_t index, const char *path) { abort(); }
-void el_finish(void *ctx, int32_t result) { abort(); }
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -27,11 +21,6 @@ int main(int argc, char **argv) {
         assert(!el_read_drag(board));
         [board releaseGlobally];
 
-        ELSource *source = [ELSource new];
-        NSFilePromiseProvider *item = [[NSFilePromiseProvider alloc]
-            initWithFileType:UTTypePNG.identifier delegate:source];
-        item.userInfo = @{@"name":@"Sun.png",@"index":@0};
-        assert([[source filePromiseProvider:item fileNameForType:UTTypePNG.identifier] isEqual:@"Sun.png"]);
         __block NSData *data = nil;
         dispatch_semaphore_t ready = dispatch_semaphore_create(0);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
@@ -47,10 +36,7 @@ int main(int argc, char **argv) {
         }
         NSImage *image = [[NSImage alloc] initWithData:data];
         assert(image && image.size.width == 96 && image.size.height == 96);
-        NSDraggingItem *drag = [[NSDraggingItem alloc] initWithPasteboardWriter:item];
-        [drag setDraggingFrame:NSMakeRect(0,0,64,64) contents:image];
-        assert(drag.draggingFrame.size.width == 64);
-        puts("AppKit URLs, Finder promise and 96px preview passed.");
+        puts("AppKit URLs and 96px preview passed.");
     }
     return 0;
 }

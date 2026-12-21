@@ -922,10 +922,7 @@ impl InputSink for PostSink {
             .screens()
             .clamp(at.0.saturating_add(dx), at.1.saturating_add(dy));
         // While a button is held, moves are drags of that button.
-        let held = Button::ALL
-            .into_iter()
-            .find(|b| st.buttons & b.bit() != 0)
-            .or_else(|| super::mac_drag::dragging().then_some(Button::Left));
+        let held = Button::ALL.into_iter().find(|b| st.buttons & b.bit() != 0);
         let (ty, cg) = match held {
             Some(b) => {
                 let (_, _, drag, cg) = mouse_types(b);
@@ -962,6 +959,10 @@ impl InputSink for PostSink {
 
     fn cursor(&self) -> Option<(i32, i32)> {
         self.state().here()
+    }
+
+    fn live_cursor(&self) -> Option<(i32, i32)> {
+        pointer()
     }
 
     fn screens(&self) -> Screens {

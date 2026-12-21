@@ -10,6 +10,8 @@ fn main() {
             .compile("evani_drag");
         for framework in [
             "AppKit",
+            "ApplicationServices",
+            "QuartzCore",
             "CoreGraphics",
             "ImageIO",
             "UniformTypeIdentifiers",

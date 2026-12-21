@@ -22,6 +22,8 @@
   <true/>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Save files you drop on this Mac’s desktop from a paired computer.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>Share your screen and, when selected, computer sound with paired computers in Evani Link.</string>
   <key>NSMicrophoneUsageDescription</key>

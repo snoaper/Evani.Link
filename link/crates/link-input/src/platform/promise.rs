@@ -1,4 +1,4 @@
-//! Materialize one Finder promise in a private sibling, then publish it
+//! Stage a Mac drop in a private sibling, then publish each root
 //! without overwriting an existing file. Only a drop triggers a request.
 use crate::drag::{self, DropStart};
 use std::{
@@ -7,17 +7,23 @@ use std::{
     path::Path,
 };
 
-pub(super) fn write_root(s: &DropStart, index: usize, dest: &Path) -> Result<(), String> {
+fn write_error(e: io::Error) -> String {
+    match e.kind(){
+        io::ErrorKind::PermissionDenied=>"The Mac denied access to the drop folder. Check Files and Folders for Evani Link in Privacy & Security.".into(),
+        io::ErrorKind::StorageFull=>"The drop folder is out of disk space.".into(),
+        io::ErrorKind::AlreadyExists=>"Another item was created with the same name. Try the drop again.".into(),
+        _=>format!("The Mac could not save the drop ({e})."),
+    }
+}
+
+pub(super) fn copy_items(s: &DropStart, parent: &Path) -> Result<(), String> {
     let list = &s.list;
     drag::check_list(list)?;
-    let root = list
-        .items
-        .get(index)
-        .filter(|i| i.path.len() == 1)
-        .ok_or("Missing promised item.")?;
-    let parent = dest.parent().ok_or("Missing destination.")?;
-    if dest.try_exists().map_err(|e| e.to_string())? {
-        return Err("An item with that name already exists.".into());
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err("Choose an existing folder on the Mac.".into());
+    }
+    if s.token.cancelled() || !s.token.dropped() {
+        return Err("The drop was cancelled.".into());
     }
     let tmp = parent.join(format!(".evani-{:032x}", {
         let mut b = [0; 16];
@@ -32,24 +38,20 @@ pub(super) fn write_root(s: &DropStart, index: usize, dest: &Path) -> Result<(),
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(&tmp).map_err(|e| e.to_string())?;
-    let stage = tmp.join("item");
+    builder.create(&tmp).map_err(write_error)?;
     let result = (|| -> Result<(), String> {
         let mut buf = vec![0u8; 128 * 1024];
         for (i, item) in list.items.iter().enumerate() {
-            if item.path[0] != root.path[0] {
-                continue;
-            }
             if s.token.cancelled() {
                 return Err("Cancelled.".into());
             }
-            let mut path = stage.clone();
-            path.extend(&item.path[1..]);
+            let mut path = tmp.clone();
+            path.extend(&item.path);
             if item.folder {
-                fs::create_dir(&path).map_err(|e| e.to_string())?;
+                fs::create_dir(&path).map_err(write_error)?;
                 continue;
             }
-            let mut output = fs::File::create_new(&path).map_err(|e| e.to_string())?;
+            let mut output = fs::File::create_new(&path).map_err(write_error)?;
             let pipe = (s.open)(i as u32, 0);
             let mut remaining = item.bytes;
             loop {
@@ -62,17 +64,26 @@ pub(super) fn write_root(s: &DropStart, index: usize, dest: &Path) -> Result<(),
                 remaining = remaining
                     .checked_sub(read as u64)
                     .ok_or("The file grew during the drag.")?;
-                output.write_all(&buf[..read]).map_err(|e| e.to_string())?;
+                output.write_all(&buf[..read]).map_err(write_error)?;
             }
             if remaining != 0 {
                 return Err("Incomplete transfer.".into());
             }
-            output.flush().map_err(|e| e.to_string())?;
+            output.flush().map_err(write_error)?;
         }
         if s.token.cancelled() {
             return Err("Cancelled.".into());
         }
-        publish(&stage, dest).map_err(|e| e.to_string())
+        // The entire selection has arrived before anything becomes visible.
+        for root in list.items.iter().filter(|i| i.path.len() == 1) {
+            if s.token.cancelled() {
+                return Err("Cancelled.".into());
+            }
+            let name = &root.path[0];
+            let dest = crate::clip::free_name(parent, name);
+            publish(&tmp.join(name), &dest).map_err(write_error)?;
+        }
+        Ok(())
     })();
     let _ = fs::remove_dir_all(&tmp);
     result
@@ -103,14 +114,14 @@ fn publish(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[test]
-fn promised_tree_is_complete_or_absent_and_never_replaces() {
+fn staged_drop_is_complete_or_absent_and_never_replaces() {
     use std::sync::Arc;
     let temp = tempfile::tempdir().unwrap();
     let src = temp.path().join("folder");
     fs::create_dir(&src).unwrap();
     fs::write(src.join("item"), b"abc").unwrap();
     let (list, _) = drag::build_list(1, &[src]).unwrap();
-    let target = temp.path().join("copy");
+    let target = temp.path().join("folder (2)");
     let mut drop = DropStart {
         list,
         open: Arc::new(|_, _| {
@@ -126,18 +137,22 @@ fn promised_tree_is_complete_or_absent_and_never_replaces() {
         token: drag::DragToken::new(),
         downloads: None,
     };
-    write_root(&drop, 0, &target).unwrap();
+    assert!(copy_items(&drop, temp.path()).is_err());
+    drop.token.set_dragging();
+    assert!(drop.token.release_at((300, 550)));
+    fs::write(temp.path().join("folder/item"), b"keep").unwrap();
+    copy_items(&drop, temp.path()).unwrap();
     assert_eq!(fs::read(target.join("item")).unwrap(), b"abc");
-    assert!(write_root(&drop, 0, &target).is_err());
-    let partial = temp.path().join("partial");
+    assert_eq!(fs::read(temp.path().join("folder/item")).unwrap(), b"keep");
+    let partial = temp.path().join("folder (3)");
     drop.open = Arc::new(|_, _| {
         let p = drag::Pipe::new(3, 10);
         p.finish(Err("offline".into()));
         p
     });
-    assert!(write_root(&drop, 0, &partial).is_err());
+    assert!(copy_items(&drop, temp.path()).is_err());
     assert!(!partial.exists());
     assert_eq!(temp.path().read_dir().unwrap().count(), 2);
     drop.list.items[1].path[1] = "..".into();
-    assert!(write_root(&drop, 0, &partial).is_err());
+    assert!(copy_items(&drop, temp.path()).is_err());
 }

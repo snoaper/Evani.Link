@@ -435,6 +435,10 @@ pub struct DragToken {
     phase: AtomicU8,
     pipes: Mutex<Vec<Weak<Pipe>>>,
     nudge: Mutex<Option<Nudge>>,
+    // A Mac preview has no local mouse-down. Only a genuine button-up
+    // can commit it, never silence, cancellation or a synthetic release.
+    release: Mutex<Option<(i32, i32)>>,
+    changed: Condvar,
 }
 
 impl std::fmt::Debug for DragToken {
@@ -453,6 +457,8 @@ impl Default for DragToken {
             phase: AtomicU8::new(PHASE_STARTING),
             pipes: Mutex::new(Vec::new()),
             nudge: Mutex::new(None),
+            release: Mutex::new(None),
+            changed: Condvar::new(),
         }
     }
 }
@@ -488,7 +494,11 @@ impl DragToken {
 
     /// Over: every stream still open is closed.
     pub fn set_done(&self) {
-        self.phase.store(PHASE_DONE, Ordering::SeqCst);
+        {
+            let _slot = lock(&self.release);
+            self.phase.store(PHASE_DONE, Ordering::SeqCst);
+            self.changed.notify_all();
+        }
         self.cancel_pipes();
     }
 
@@ -515,20 +525,66 @@ impl DragToken {
         }
     }
 
-    /// Ends the drag if it hasn't been dropped yet (what Esc does). Returns
-    /// whether it did.
-    pub fn cancel_drag(&self) -> bool {
-        if self.dropped() {
+    /// One release, on the receiver's desktop, after its preview is visible.
+    pub fn release_at(&self, point: (i32, i32)) -> bool {
+        let mut pending = lock(&self.release);
+        if self.cancelled()
+            || self
+                .phase
+                .compare_exchange(
+                    PHASE_DRAGGING,
+                    PHASE_DROPPED,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                )
+                .is_err()
+        {
             return false;
         }
-        self.cancelled.store(true, Ordering::SeqCst);
+        *pending = Some(point);
+        self.changed.notify_all();
+        true
+    }
+
+    /// Wait off the UI thread, with no polling of the physical mouse.
+    pub fn wait_release(&self, timeout: Duration) -> Option<(i32, i32)> {
+        let (mut slot, _) = self
+            .changed
+            .wait_timeout_while(lock(&self.release), timeout, |v| {
+                v.is_none() && !self.cancelled() && !self.done()
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        if self.cancelled() || self.done() {
+            return None;
+        }
+        if slot.is_none() {
+            self.cancelled.store(true, Ordering::SeqCst);
+        }
+        slot.take()
+    }
+
+    /// Esc or crossing back cancels an uncommitted drag. Serialize the
+    /// decision with release_at so an accepted drop can finish copying.
+    pub fn cancel_drag(&self) -> bool {
+        {
+            let _slot = lock(&self.release);
+            if self.dropped() {
+                return false;
+            }
+            self.cancelled.store(true, Ordering::SeqCst);
+            self.changed.notify_all();
+        }
         self.nudge();
         true
     }
 
-    /// Ends everything, the copy too: every waiting reader wakes with an error.
+    /// A disconnected peer stops the copy too.
     pub fn cancel_all(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+        {
+            let _slot = lock(&self.release);
+            self.cancelled.store(true, Ordering::SeqCst);
+            self.changed.notify_all();
+        }
         self.cancel_pipes();
         self.nudge();
     }
@@ -764,7 +820,7 @@ pub type OpenFile = Arc<dyn Fn(u32, u64) -> Arc<Pipe> + Send + Sync>;
 /// What happens to a drag on the computer it was dragged onto.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropEvent {
-    /// The drag loop is running; the left button is down on this computer.
+    /// The drag preview is ready for a release.
     Pressed,
     /// Dropped where files are taken; the copy is going on.
     Dropped,
@@ -816,6 +872,11 @@ impl std::fmt::Debug for DropStart {
 
 /// The system's part of file drags.
 pub trait FileDrag: Send + Sync {
+    /// This receiver draws its own preview and uses the paired button-up
+    /// directly. Do not inject a native press or release for its preview.
+    fn pointer_drop(&self) -> bool {
+        false
+    }
     /// Open an explicitly dropped, validated address.
     fn open_website(&self, _address: &str) -> bool {
         false
@@ -1203,6 +1264,34 @@ mod tests {
             p.read(&mut buf, Duration::from_millis(50)),
             Err(ReadError::Failed("link dropped".into()))
         );
+    }
+
+    #[test]
+    fn only_a_real_release_after_preview_can_commit_once() {
+        let token = DragToken::new();
+        assert!(!token.release_at((10, 20)));
+        token.set_dragging();
+        assert!(token.release_at((-180, 350)));
+        assert!(!token.release_at((190, 300)));
+        assert!(!token.cancel_drag());
+        assert_eq!(token.wait_release(Duration::ZERO), Some((-180, 350)));
+        for abort in [false, true] {
+            let waiting = DragToken::new();
+            waiting.set_dragging();
+            let t = waiting.clone();
+            let worker = std::thread::spawn(move || t.wait_release(Duration::from_secs(2)));
+            if abort {
+                waiting.cancel_all();
+            } else {
+                assert!(waiting.cancel_drag());
+            }
+            assert_eq!(worker.join().unwrap(), None);
+            assert!(!waiting.release_at((12, 43)));
+        }
+        let expired = DragToken::new();
+        expired.set_dragging();
+        assert!(expired.wait_release(Duration::ZERO).is_none());
+        assert!(!expired.release_at((0, 0)));
     }
 
     #[test]

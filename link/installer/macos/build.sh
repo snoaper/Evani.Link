@@ -17,13 +17,13 @@ fi
 # Run the AVFoundation delegate with generated pixels only.
 testdir="$(mktemp -d)"
 trap 'rm -f "$testdir/check-session" "$testdir/check-drag" "$testdir/check-camera" "$testdir/check-sound"; rmdir "$testdir"' EXIT
-xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ImageIO \
+xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ApplicationServices -framework QuartzCore -framework ImageIO \
     -framework UniformTypeIdentifiers -framework CoreGraphics scripts/test-mac-drag.m -o "$testdir/check-drag"
 "$testdir/check-drag" "$root/link/crates/link-tray/icons/icon.png"
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
-    xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ImageIO \
+    xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ApplicationServices -framework QuartzCore -framework ImageIO \
         -framework UniformTypeIdentifiers -framework CoreGraphics scripts/test-mac-session.m -o "$testdir/check-session"
-    "$testdir/check-session"
+    "$testdir/check-session" "$root/link/crates/link-tray/icons/icon.png"
 fi
 xcrun clang -fobjc-arc -fblocks -framework AVFoundation -framework CoreVideo \
     -framework CoreMedia -framework Foundation scripts/test-mac-camera.m -o "$testdir/check-camera"
@@ -38,6 +38,7 @@ cargo build "${args[@]}"
 bin="$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
 cargo test "${args[@]}" --bin evani-link-codex
 cargo test --locked --release --target aarch64-apple-darwin -p link-updater -p link-input --lib --bins
+cargo test --locked --release --target aarch64-apple-darwin -p link-input --test loopback mac_preview_
 EVANI_BRIDGE_TEST_EXE="$bin/evani-link-codex" cargo test "${args[@]}" \
     --features link-agent/isolated-desktop-test --test product_loopback codex_desktop -- --ignored --nocapture
 # cargo test also builds binary targets. Restore the shipping feature set.

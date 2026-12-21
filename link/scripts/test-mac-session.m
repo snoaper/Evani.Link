@@ -1,64 +1,64 @@
-// Real AppKit source on a disposable Mac runner. Direct simulated events
-// only to this application's queue. No Accessibility access or system clicks.
+// Real AppKit panels and a worker-thread release, with no global mouse
+// events. Resolving a destination never writes to the runner's desktop.
 #import "../crates/link-input/native/drag.m"
 #include <assert.h>
-#include <unistd.h>
 
-static int pressed, released, finished, ticks;
-static bool began;
-static int identity;
-bool el_cancelled(void *ctx) { return false; }
-void el_pressed(void *ctx) {
-    assert(ctx==&identity);
-    fprintf(stderr,"Mac drag accepted the offer.\n");
-    pressed++;
+static void checkSession(const char *sample) {
+    uint8_t bytes[262144];
+    size_t n = el_icon(sample,bytes,sizeof(bytes));
+    assert(n > 0);
+    void *handle = el_preview(bytes,n,"Holiday.png",1,false);
+    assert(handle != NULL);
+    __block NSPoint release;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        ELDragPreview *v = (__bridge ELDragPreview *)handle;
+        assert(v.badge.visible && v.target.visible);
+        assert(v.badge.ignoresMouseEvents && v.target.ignoresMouseEvents);
+        assert(v.thumbnail.image.isValid && v.thumbnail.image.size.width==96);
+        NSRect screen = NSScreen.screens.firstObject.visibleFrame;
+        NSPoint p = NSMakePoint(NSMidX(screen),NSMidY(screen));
+        [v moveTo:p];
+        NSPoint before = v.badge.frame.origin;
+        [v moveTo:NSMakePoint(p.x-100,p.y+50)];
+        assert(!NSEqualPoints(before,v.badge.frame.origin));
+    });
+    // The old Mac receiver timed out after one second while held.
+    [NSThread sleepForTimeInterval:1.35];
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        ELDragPreview *v = (__bridge ELDragPreview *)handle;
+        assert(v.badge.visible && v.target.visible && v.timer.valid);
+        NSPoint p = NSMakePoint(NSMidX(v.destination),NSMidY(v.destination));
+        [v moveTo:p];
+        assert(v.hovered);
+        release = NSMakePoint(p.x,NSMaxY(NSScreen.screens.firstObject.frame)-p.y);
+    });
+    char path[4096] = {};
+    assert(el_finish_preview(handle,true,release.x,release.y,path,sizeof(path))==1);
+    assert(strcmp(path,desktopFolder().fileSystemRepresentation)==0);
+    void *cancel = el_preview((const uint8_t *)"",0,"Two",2,true);
+    assert(cancel != NULL);
+    path[0] = 0;
+    assert(el_finish_preview(cancel,false,release.x,release.y,path,sizeof(path))==0);
+    assert(path[0]==0);
+    assert(!usableFolder(@"https://example.org/a"));
+    assert(!usableFolder(@"file://other-computer/path"));
+    assert(usableFolder([NSURL fileURLWithPath:NSTemporaryDirectory()]));
+    assert(!usableFolder([NSURL fileURLWithFileSystemRepresentation:sample isDirectory:NO relativeToURL:nil]));
+    puts("Mac thumbnail displayed, moved, survived hold, resolved Desktop and cancelled cleanly.");
 }
-void el_released(void *ctx, bool accepted) {
-    assert(ctx==&identity);
-    fprintf(stderr,"AppKit ended the drag, copy=%d\n",accepted);
-    released++;
-}
-bool el_write(void *ctx, size_t index, const char *path) { return false; }
-void el_finish(void *ctx, int32_t result) { assert(ctx==&identity); finished++; }
 
-static void sendTestMouse(NSPanel *win, NSEventType type) {
-    NSPoint pos = [win convertPointFromScreen:NSEvent.mouseLocation];
-    pos.x += 8;
-    pos.y -= 9;
-    NSEvent *event = [NSEvent mouseEventWithType:type location:pos
-        modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
-        windowNumber:win.windowNumber context:nil eventNumber:0 clickCount:1
-        pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
-    [NSApp postEvent:event atStart:YES];
-}
-
-int main(void) {
+int main(int argc, char **argv) {
     @autoreleasepool {
         if (!getenv("GITHUB_ACTIONS")) return 0;
+        assert(argc==2);
         prepare();
-        alarm(10);
-        // AppKit may run a nested event-tracking loop in beginDraggingSession.
-        // Keep the stimulus independent of when that method returns.
-        NSTimer *test = [NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer *timer) {
-            ELSource *source = sessions.anyObject;
-            if (!source || released) return;
-            ticks++;
-            if (source.began) began = true;
-            if (ticks==1 || ticks==15 || ticks==25)
-                fprintf(stderr,"Tick %d: started=%d began=%d ended=%d mode=%s\n",
-                    ticks,source.started,source.began,source.ended,NSRunLoop.mainRunLoop.currentMode.UTF8String);
-            if (source.starter && ticks<=18)
-                sendTestMouse(source.starter,ticks<16 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp);
-        }];
-        [NSRunLoop.mainRunLoop addTimer:test forMode:NSRunLoopCommonModes];
-        const char *manifest="[{\"name\":\"Example.txt\",\"index\":0,\"folder\":false}]";
-        el_start(&identity,(const uint8_t *)manifest,strlen(manifest),(uint8_t *)"",0);
-        double limit=NSProcessInfo.processInfo.systemUptime + 6;
-        do { el_pump(); } while (!released && NSProcessInfo.processInfo.systemUptime < limit);
-        [test invalidate];
-        fprintf(stderr,"AppKit session: pressed=%d began=%d ticks=%d released=%d finished=%d\n",
-            pressed,began,ticks,released,finished);
-        assert(pressed==1 && began && ticks>=16 && released==1);
+        alarm(18);
+        dispatch_semaphore_t done=dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+            @autoreleasepool { checkSession(argv[1]); }
+            dispatch_semaphore_signal(done);
+        });
+        while (dispatch_semaphore_wait(done,DISPATCH_TIME_NOW)) el_pump();
         alarm(0);
     }
     return 0;

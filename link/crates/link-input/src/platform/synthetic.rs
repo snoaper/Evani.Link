@@ -525,6 +525,7 @@ impl InputSource for Unsupported {
 /// link like the copying program would) or cancel it.
 #[derive(Clone, Default)]
 pub struct SyntheticDrag {
+    pub direct: Arc<std::sync::atomic::AtomicBool>,
     pub website: Arc<Mutex<Option<String>>>,
     pub opened: Arc<Mutex<Vec<String>>>,
     /// What the next catch finds (taken by it).
@@ -681,6 +682,9 @@ impl SyntheticDrag {
 }
 
 impl crate::drag::FileDrag for SyntheticDrag {
+    fn pointer_drop(&self) -> bool {
+        self.direct.load(std::sync::atomic::Ordering::SeqCst)
+    }
     fn open_website(&self, address: &str) -> bool {
         lock(&self.opened).push(address.to_owned());
         true

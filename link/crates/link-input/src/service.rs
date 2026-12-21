@@ -1756,7 +1756,9 @@ impl Brain {
                         tokio::spawn(async move {
                             while let Some((_, event)) = rx.recv().await {
                                 match event {
-                                    DropEvent::Pressed if token.cancelled() => {
+                                    DropEvent::Pressed
+                                        if token.cancelled() && !i.sys.drag.pointer_drop() =>
+                                    {
                                         i.sys.sink.button(Button::Left, false)
                                     }
                                     DropEvent::Ended(outcome) => {
@@ -1867,10 +1869,14 @@ impl Brain {
                     if let Some((peer, url)) = self.returned_site.take() {
                         open_site(inner, peer, url);
                     }
-                    if let Some((_, token)) = self.returned_files.take()
-                        && !token.dragging()
-                    {
-                        token.cancel_drag();
+                    if let Some((peer, token)) = self.returned_files.take() {
+                        if !token.dragging() {
+                            token.cancel_drag();
+                        } else if inner.sys.drag.pointer_drop() {
+                            // The physical mouse belongs here. The last injected
+                            // coordinate may be from an earlier visit.
+                            commit_preview(inner, peer, &token, inner.sys.sink.live_cursor());
+                        }
                     }
                 }
                 if let Where::Remote { out, .. } = &mut self.at {
@@ -2921,6 +2927,18 @@ fn pulls_of(inner: &Inner, peer: EndpointId) -> Arc<Pulls> {
         .clone()
 }
 
+fn commit_preview(inner: &Inner, peer: EndpointId, token: &DragToken, pos: Option<(i32, i32)>) {
+    if inner.host.over_internet(&peer)
+        || inner.host.check(&peer, Use::Control).is_err()
+        || inner.sys.sink.blocked_now().is_some()
+        || inner.sys.sink.desk() != Desk::Normal
+        || !inner.cfg.read().unwrap_or_else(|p| p.into_inner()).enabled
+        || !pos.is_some_and(|point| token.release_at(point))
+    {
+        token.cancel_drag();
+    }
+}
+
 fn track_drag(inner: &Inner, peer: EndpointId) -> Arc<DragToken> {
     let token = DragToken::new();
     {
@@ -3573,7 +3591,9 @@ impl Controlled {
                 .as_ref()
                 .is_some_and(|(_, t)| t.dragging() && !t.dropped() && !t.cancelled())
         {
-            self.guard.button(Button::Left, true);
+            if !self.inner.sys.drag.pointer_drop() {
+                self.guard.button(Button::Left, true);
+            }
             self.drag_pressed = true;
         }
     }
@@ -3587,7 +3607,7 @@ impl Controlled {
                     && self.drag.as_ref().is_some_and(|(_, t)| !t.cancelled());
                 if live {
                     self.adopt_native_press();
-                } else if !current || !self.drag_pressed {
+                } else if (!current || !self.drag_pressed) && !self.inner.sys.drag.pointer_drop() {
                     // Ended while starting: the button the drag pressed goes up.
                     self.sink().button(Button::Left, false);
                 }
@@ -3966,6 +3986,13 @@ impl Controlled {
                             return None;
                         }
                     }
+                    if key == Key::ESCAPE
+                        && self.inner.sys.drag.pointer_drop()
+                        && self.drag.as_ref().is_some_and(|(_, t)| !t.dropped())
+                    {
+                        self.cancel_drag();
+                        return None;
+                    }
                     if key == Key::ESCAPE && !self.drag_pressed {
                         // Esc while the drag here is still starting.
                         self.cancel_drag();
@@ -3998,6 +4025,19 @@ impl Controlled {
                         open_site(&self.inner, self.peer, url);
                         return None;
                     }
+                }
+                if button == Button::Left
+                    && self.inner.sys.drag.pointer_drop()
+                    && let Some((_, token)) = &self.drag
+                    && !token.dropped()
+                {
+                    if !down && self.active && self.drag_pressed {
+                        // catch_up above places every final move before the drop.
+                        commit_preview(&self.inner, self.peer, token, Some(self.model));
+                    } else {
+                        token.cancel_drag();
+                    }
+                    return None;
                 }
                 if button == Button::Left && !down && !self.drag_pressed {
                     // Let go before the drag here started: nothing is dropped.
@@ -4058,6 +4098,9 @@ impl Controlled {
                 let a = self.catch_up(at);
                 self.print_screen_down &= keys.contains(&Key::PRINT_SCREEN);
                 if buttons & Button::Left.bit() == 0 {
+                    if self.inner.sys.drag.pointer_drop() {
+                        self.cancel_drag();
+                    }
                     self.website = None;
                     self.catch_id = None;
                 }
@@ -4242,6 +4285,9 @@ impl Controlled {
             return None;
         }
         if self.guard.silent_for(now) >= crate::motion::SILENCE_RELEASE {
+            if self.inner.sys.drag.pointer_drop() {
+                self.cancel_drag();
+            }
             self.website = None;
             self.catch_id = None;
             self.print_screen_down = false;

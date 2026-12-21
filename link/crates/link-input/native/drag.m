@@ -1,17 +1,14 @@
-// AppKit belongs to the agent's main thread. All file bytes stay on the
-// existing paired stream and are requested only after a real Finder drop.
+// AppKit belongs to the main thread. File contents stay on the paired
+// stream until a real release over a destination on this Mac.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <QuartzCore/QuartzCore.h>
+#include <unistd.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 NS_ASSUME_NONNULL_BEGIN
-
-extern bool el_cancelled(void *);
-extern void el_pressed(void *);
-extern void el_released(void *, bool);
-extern bool el_write(void *, size_t, const char *);
-extern void el_finish(void *, int32_t);
 
 static void prepare(void) {
     static dispatch_once_t once;
@@ -210,154 +207,254 @@ size_t el_icon(const char *path, uint8_t *dst, size_t cap) {
     }
 }
 
-// Finder may request promises after the drag session ends. Each asynchronous
-// write retains this source. Only its final release gives the Rust box back.
-@interface ELSource : NSView <NSDraggingSource,NSFilePromiseProviderDelegate>
-@property(nonatomic) void *ctx;
-@property(nonatomic,strong, nullable) NSPanel *starter;
-@property(nonatomic,strong) NSArray *roots;
-@property(nonatomic,strong, nullable) NSImage *image;
-@property(nonatomic,strong) NSOperationQueue *queue;
-@property(nonatomic,strong, nullable) NSTimer *watch;
-@property(nonatomic) BOOL started, ended, accepted, failed;
-@property(nonatomic) BOOL began;
-@property(nonatomic) NSUInteger completed;
-@property(nonatomic) NSTimeInterval deadline;
+// An incoming drag has a real mouse button on just one machine. AppKit
+// cancels a native dragging session if that local button isn't down.
+// Display a non-activating thumbnail and let the input service commit the
+// release. No fake clicks, clipboard reads or button-state polling.
+static NSPoint cocoaPoint(CGPoint p) {
+    return NSMakePoint(p.x, NSMaxY(NSScreen.screens.firstObject.frame)-p.y);
+}
+
+static NSScreen *screenAt(NSPoint p) {
+    for (NSScreen *s in NSScreen.screens) {
+        if (NSPointInRect(p,s.frame)) return s;
+    }
+    return NSScreen.screens.firstObject;
+}
+
+static NSURL * _Nullable desktopFolder(void) {
+    return [NSFileManager.defaultManager URLsForDirectory:NSDesktopDirectory
+        inDomains:NSUserDomainMask].firstObject;
+}
+
+// Inspect geometry, not window titles or screen pixels. A background desktop
+// window is a valid target only when there is no app covering this point.
+static BOOL onDesktop(CGPoint p) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    for (NSDictionary *win in windows) {
+        if ([win[(__bridge NSString *)kCGWindowOwnerPID] intValue] == getpid() ||
+            [win[(__bridge NSString *)kCGWindowAlpha] doubleValue] == 0) continue;
+        CGRect frame;
+        NSDictionary *bounds = win[(__bridge NSString *)kCGWindowBounds];
+        if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds,&frame)
+            || !CGRectContainsPoint(frame,p)) continue;
+        NSNumber *layer = win[(__bridge NSString *)kCGWindowLayer];
+        return layer && layer.intValue <= CGWindowLevelForKey(kCGDesktopIconWindowLevelKey);
+    }
+    return NO;
+}
+
+static id _Nullable attr(AXUIElementRef element, CFStringRef attribute) {
+    CFTypeRef value = NULL;
+    if (AXUIElementCopyAttributeValue(element,attribute,&value) != kAXErrorSuccess) return nil;
+    return CFBridgingRelease(value);
+}
+
+// Finder alone can supply a folder. Never interpret text in an arbitrary
+// app, a network URL, a package or a file name as a destination.
+static NSURL * _Nullable usableFolder(id value) {
+    NSURL *url = nil;
+    if ([value isKindOfClass:NSURL.class]) url = value;
+    else if ([value isKindOfClass:NSString.class] && [value hasPrefix:@"file:"])
+        url = [NSURL URLWithString:value];
+    if (!url.fileURL || !url.path.isAbsolutePath ||
+        (url.host.length && ![url.host isEqual:@"localhost"])) return nil;
+    NSNumber *isDir = nil;
+    NSNumber *package = nil;
+    if (![url getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil] || !isDir.boolValue ||
+        ![url getResourceValue:&package forKey:NSURLIsPackageKey error:nil] || package.boolValue)
+        return nil;
+    return url;
+}
+
+static NSURL * _Nullable finderFolder(CGPoint pos) {
+    if (!AXIsProcessTrusted()) return nil;
+    AXUIElementRef system = AXUIElementCreateSystemWide();
+    AXUIElementRef hit = NULL;
+    AXUIElementSetMessagingTimeout(system,.3);
+    AXError err = AXUIElementCopyElementAtPosition(system,pos.x,pos.y,&hit);
+    CFRelease(system);
+    if (err != kAXErrorSuccess || !hit) return nil;
+    id object = CFBridgingRelease(hit);
+    pid_t pid = -1;
+    if (AXUIElementGetPid(hit,&pid) != kAXErrorSuccess ||
+        ![[NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier
+            isEqualToString:@"com.apple.finder"]) return nil;
+    // Prefer a folder icon to its enclosing window. Bound the parent walk
+    // and only accept an actual file URL from Finder.
+    AXUIElementSetMessagingTimeout(hit,.25);
+    for (int n=0; object && n<10; n++) {
+        if (CFGetTypeID((__bridge CFTypeRef)object) != AXUIElementGetTypeID()) break;
+        AXUIElementRef current = (__bridge AXUIElementRef)object;
+        NSString *role = attr(current,kAXRoleAttribute);
+        if ([role isEqual:@"AXApplication"]) break;
+        NSURL *folder = usableFolder(attr(current,kAXURLAttribute));
+        if (folder) return folder;
+        if ([role isEqual:@"AXWindow"]) return usableFolder(attr(current,kAXDocumentAttribute));
+        if ([role isEqual:@"AXDesktop"] || [attr(current,kAXSubroleAttribute) isEqual:@"AXDesktop"])
+            return desktopFolder();
+        object = attr(current,kAXParentAttribute);
+    }
+    return nil;
+}
+
+static NSPanel *floatingPanel(NSSize size) {
+    NSPanel *win = [[NSPanel alloc] initWithContentRect:(NSRect){NSZeroPoint,size}
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    win.opaque = NO;
+    win.releasedWhenClosed = NO;
+    win.backgroundColor = NSColor.clearColor;
+    win.ignoresMouseEvents = YES;
+    win.hidesOnDeactivate = NO;
+    win.hasShadow = YES;
+    win.level = NSStatusWindowLevel;
+    win.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                            NSWindowCollectionBehaviorFullScreenAuxiliary |
+                            NSWindowCollectionBehaviorIgnoresCycle;
+    return win;
+}
+
+static NSTextField *label(NSString *text, NSRect r, CGFloat size, NSFontWeight weight) {
+    NSTextField *field = [NSTextField labelWithString:text];
+    field.frame = r;
+    field.font = [NSFont systemFontOfSize:size weight:weight];
+    field.textColor = NSColor.whiteColor;
+    field.alignment = NSTextAlignmentCenter;
+    field.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    field.maximumNumberOfLines = 1;
+    return field;
+}
+
+@interface ELDragPreview : NSObject
+@property(nonatomic,strong) NSPanel *badge;
+@property(nonatomic,strong) NSPanel *target;
+@property(nonatomic,strong) NSImageView *thumbnail;
+@property(nonatomic,strong) NSTextField *hint;
+@property(nonatomic,strong) NSTimer *timer;
+@property(nonatomic) NSRect destination;
+@property(nonatomic) BOOL hovered;
 @end
-static NSMutableSet<ELSource *> *sessions;
-@implementation ELSource
-- (void)dealloc {
-    if (_ctx) el_finish(_ctx, _failed ? -1 : (_accepted && _completed == _roots.count ? 1 : 0));
-}
-- (void)draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)point {
-    _began = YES;
-}
-- (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c {
-    return el_cancelled(_ctx) ? NSDragOperationNone : NSDragOperationCopy;
-}
-- (BOOL)ignoreModifierKeysForDraggingSession:(NSDraggingSession *)session { return YES; }
-- (NSString *)filePromiseProvider:(NSFilePromiseProvider *)provider fileNameForType:(NSString *)type {
-    return provider.userInfo[@"name"];
-}
-- (NSOperationQueue *)operationQueueForFilePromiseProvider:(NSFilePromiseProvider *)provider {
-    return _queue;
-}
-- (void)filePromiseProvider:(NSFilePromiseProvider *)provider writePromiseToURL:(NSURL *)url
-          completionHandler:(void (^)(NSError * _Nullable))completion {
-    NSUInteger index = [provider.userInfo[@"index"] unsignedIntegerValue];
-    BOOL ok = url.fileURL && el_write(_ctx,index,url.fileSystemRepresentation);
-    completion(ok ? nil : [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil]);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        self.failed |= !ok;
-        self.completed++;
-        if (self.ended && self.completed >= self.roots.count) [self closeSession];
-    });
-}
-- (void)closeSession {
-    [_watch invalidate];
-    _watch = nil;
-    [_starter orderOut:nil];
-    _starter.contentView = nil;
-    _starter = nil;
-    [sessions removeObject:self];
-}
-- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)pt operation:(NSDragOperation)op {
-    if (_ended) return;
-    _ended = YES;
-    _accepted = (op & NSDragOperationCopy) != 0 && !el_cancelled(_ctx);
-    el_released(_ctx,_accepted);
-    _deadline = NSProcessInfo.processInfo.systemUptime + 90;
-    if (!_accepted || _completed >= _roots.count) [self closeSession];
-}
-- (void)beginAtCursor {
-    if (_started || _ended || el_cancelled(_ctx)) { [self closeSession]; return; }
-    // A PC press never took place in this window. Build the AppKit event
-    // directly in its coordinate system. Never aim a system click at the
-    // moving pointer or depend on a transparent window winning hit testing.
-    NSPoint location = [_starter convertPointFromScreen:NSEvent.mouseLocation];
-    NSEvent *event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
-        location:location modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
-        windowNumber:_starter.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
-    if (!event) { _failed = YES; [self closeSession]; return; }
-    NSMutableArray *items = [NSMutableArray array];
-    for (NSDictionary *row in _roots) {
-        NSString *ext = [row[@"name"] pathExtension];
-        UTType *type = [row[@"folder"] boolValue] ? UTTypeFolder :
-                        (ext.length ? [UTType typeWithFilenameExtension:ext] : nil);
-        NSFilePromiseProvider *provider = [[NSFilePromiseProvider alloc]
-            initWithFileType:(type ?: UTTypeData).identifier delegate:self];
-        provider.userInfo = row;
-        NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:provider];
-        NSImage *image = _image ?: [NSWorkspace.sharedWorkspace iconForContentType:type ?: UTTypeData];
-        [item setDraggingFrame:NSMakeRect(event.locationInWindow.x-32,event.locationInWindow.y-32,64,64) contents:image];
-        [items addObject:item];
+
+@implementation ELDragPreview
+- (void)moveTo:(NSPoint)p {
+    NSRect visible = screenAt(p).visibleFrame;
+    NSSize card = _target.frame.size;
+    NSRect area = NSMakeRect(round(NSMidX(visible)-card.width/2),
+        NSMaxY(visible)-card.height-16,card.width,card.height);
+    if (!NSEqualRects(_destination,area)) {
+        _destination = area;
+        [_target setFrameOrigin:area.origin];
     }
-    _started = YES;
-    el_pressed(_ctx);
-    @try {
-        NSDraggingSession *session = [self beginDraggingSessionWithItems:items event:event source:self];
-        if (session) {
-            session.animatesToStartingPositionsOnCancelOrFail = NO;
-            session.draggingFormation = NSDraggingFormationPile;
-            return;
-        }
-    } @catch (NSException *exception) {
-        NSLog(@"Evani Link could not start a file drag (%@)", exception.name);
+    BOOL hover = NSPointInRect(p,area);
+    if (hover != _hovered) {
+        _hovered = hover;
+        _target.contentView.layer.backgroundColor = (hover ?
+            [NSColor colorWithRed:.03 green:.34 blue:.84 alpha:.98] :
+            [NSColor colorWithWhite:.12 alpha:.94]).CGColor;
+        _hint.stringValue = hover ? @"Release to copy" : @"Drop here or in Finder";
     }
-    if (!_ended) {
-        _ended = YES;
-        _failed = YES;
-        el_released(_ctx,false);
-        [self closeSession];
-    }
+    NSSize size = _badge.frame.size;
+    CGFloat bx = p.x + 14;
+    if (bx + size.width > NSMaxX(visible)) bx = p.x - 14 - size.width;
+    CGFloat by = MIN(NSMaxY(visible)-size.height, MAX(NSMinY(visible),p.y-size.height+12));
+    [_badge setFrameOrigin:NSMakePoint(round(bx),round(by))];
 }
-- (void)tick:(NSTimer *)timer {
-    BOOL expired = NSProcessInfo.processInfo.systemUptime >= _deadline;
-    if (_ended) {
-        if (expired && _queue.operationCount == 0) {
-            _failed = _completed != _roots.count;
-            [self closeSession];
-        }
-        return;
-    }
-    if (el_cancelled(_ctx) || expired) {
-        // Close exactly once, even if AppKit never delivers an end
-        // callback after a cancelled drag.
-        if (_started) {
-            escapeDrag();
-            _ended = YES;
-            el_released(_ctx,false);
-        }
-        _failed = expired;
-        [self closeSession];
-    }
+- (void)show:(NSImage *)image title:(NSString *)title {
+    _badge = floatingPanel(NSMakeSize(144,105));
+    NSView *body = _badge.contentView;
+    body.wantsLayer = YES;
+    body.layer.backgroundColor = [NSColor colorWithWhite:.12 alpha:.87].CGColor;
+    body.layer.cornerRadius = 13;
+    body.layer.masksToBounds = YES;
+    _thumbnail = [[NSImageView alloc] initWithFrame:NSMakeRect(32,23,80,76)];
+    _thumbnail.imageScaling = NSImageScaleProportionallyUpOrDown;
+    _thumbnail.image = image;
+    [body addSubview:_thumbnail];
+    [body addSubview:label(title,NSMakeRect(6,5,132,16),11,NSFontWeightMedium)];
+    _target = floatingPanel(NSMakeSize(206,62));
+    body = _target.contentView;
+    body.wantsLayer = YES;
+    body.layer.cornerRadius = 16;
+    body.layer.masksToBounds = YES;
+    body.layer.backgroundColor = [NSColor colorWithWhite:.12 alpha:.94].CGColor;
+    [body addSubview:label(@"Copy to Desktop",NSMakeRect(8,30,190,20),15,NSFontWeightSemibold)];
+    _hint = label(@"Drop here or in Finder",NSMakeRect(8,10,190,17),12,NSFontWeightRegular);
+    [body addSubview:_hint];
+    [self moveTo:NSEvent.mouseLocation];
+    [_target orderFrontRegardless];
+    [_badge orderFrontRegardless];
+    __weak ELDragPreview *weak = self;
+    _timer = [NSTimer timerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
+        [weak moveTo:NSEvent.mouseLocation];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
+}
+- (void)hide {
+    [_timer invalidate];
+    [_badge orderOut:nil];
+    [_target orderOut:nil];
 }
 @end
 
-void el_start(void *ctx, const uint8_t *manifest, size_t size, const uint8_t *png, size_t len) {
+// Both functions are called by one worker thread. The opaque reference
+// holds only AppKit objects. No Rust pointers escape into deferred blocks.
+void * _Nullable el_preview(const uint8_t *png, size_t len, const char *name,
+                           size_t count, bool folder) {
     @autoreleasepool {
-        NSData *data = [NSData dataWithBytes:manifest length:size];
-        NSData *image = len ? [NSData dataWithBytes:png length:len] : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
+        __block void *opaque = NULL;
+        dispatch_sync(dispatch_get_main_queue(), ^{
             prepare();
-            if (el_cancelled(ctx)) { el_finish(ctx,0); return; }
-            ELSource *source = [ELSource new];
-            source.ctx = ctx;
-            source.roots = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-            if (!source.roots.count) { source.failed = YES; return; }
-            source.image = image ? [[NSImage alloc] initWithData:image] : nil;
-            source.queue = [NSOperationQueue new];
-            source.queue.maxConcurrentOperationCount = 1;
-            source.deadline = NSProcessInfo.processInfo.systemUptime + 600;
-            if (!sessions) sessions = [NSMutableSet set];
-            [sessions addObject:source];
-            CGPoint pos = currentPoint();
-            source.starter = panel(source,pos,96);
-            source.starter.ignoresMouseEvents = YES;
-            source.watch = [NSTimer timerWithTimeInterval:.05 target:source selector:@selector(tick:) userInfo:nil repeats:YES];
-            [NSRunLoop.mainRunLoop addTimer:source.watch forMode:NSRunLoopCommonModes];
-            [source beginAtCursor];
+            ELDragPreview *preview = [ELDragPreview new];
+            @try {
+                NSString *first = [NSString stringWithUTF8String:name];
+                NSString *title = count == 1 ? first :
+                    [NSString stringWithFormat:@"%lu items",(unsigned long)count];
+                NSImage *image = len ? [[NSImage alloc] initWithData:[NSData dataWithBytes:png length:len]] : nil;
+                if (!image.isValid) {
+                    NSString *ext = first.pathExtension;
+                    UTType *type = folder ? UTTypeFolder :
+                        (ext.length ? [UTType typeWithFilenameExtension:ext] : nil);
+                    image = [NSWorkspace.sharedWorkspace iconForContentType:type ?: UTTypeData];
+                }
+                [preview show:image title:title];
+                if (preview.badge.isVisible && preview.target.isVisible)
+                    opaque = (__bridge_retained void *)preview;
+                else [preview hide];
+            } @catch (NSException *exception) {
+                [preview hide];
+                NSLog(@"Evani Link could not present an incoming file (%@)",exception.name);
+            }
         });
+        return opaque;
+    }
+}
+
+// 0 = cancelled or unsupported target, 1 = folder, -1 = system error.
+int el_finish_preview(void *opaque, bool commit, int32_t x, int32_t y, char *out, size_t cap) {
+    @autoreleasepool {
+        __block BOOL desktop = NO;
+        __block BOOL failed = NO;
+        CGPoint point = CGPointMake(x,y);
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            ELDragPreview *preview = (__bridge_transfer ELDragPreview *)opaque;
+            @try {
+                desktop = commit && NSPointInRect(cocoaPoint(point),preview.destination);
+                [preview hide];
+            } @catch (NSException *exception) {
+                failed = YES;
+            }
+        });
+        if (failed) return -1;
+        if (!commit) return 0;
+        NSURL *url = desktop ? desktopFolder() : finderFolder(point);
+        if (!url && onDesktop(point)) url = desktopFolder();
+        if (!url) return 0;
+        const char *path = url.fileSystemRepresentation;
+        if (!path || strlen(path)>=cap) return -1;
+        memcpy(out,path,strlen(path)+1);
+        return 1;
     }
 }
 

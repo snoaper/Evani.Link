@@ -3354,3 +3354,142 @@ async fn observing_both_pointers_requires_screen_and_input_but_does_not_grant_co
     p.b.sink.set_blocked(Some(Blocked::Locked));
     assert!(p.a.svc.peer_pointer(peer).await.is_none());
 }
+
+// The PC holds the real button. A Mac receiver has no native button press
+// to release. Exercise the transfer engine with that exact arrangement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn mac_preview_awaits_remote_release_and_delivers_the_full_file() {
+    let p = ready_pair().await;
+    p.b.drag.direct.store(true, Ordering::SeqCst);
+    let src = tempfile::tempdir().unwrap();
+    let file = src.path().join("photo.png");
+    let bytes: Vec<_> = (0..38646).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&file, &bytes).unwrap();
+    *p.a.drag.next_catch.lock().unwrap() = Some(vec![file]);
+    p.a.drag.left.store(true, Ordering::SeqCst);
+    cross(&p).await;
+    until("Mac receives offer", 3000, || p.b.drag.pending().is_some()).await;
+    assert!(p.b.drag.press());
+    let preview = p.b.drag.take_drop().unwrap();
+    assert!(preview.list.icon_png.is_some());
+    let x0 = p.b.sink.pointer().0;
+    for _ in 0..10 {
+        p.a.source.move_by(30, 0);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    assert!(preview.token.dragging() && !preview.token.dropped() && !preview.token.cancelled());
+    assert_eq!(p.b.svc.pointer().unwrap().file_previews, 1);
+    p.a.source.move_by(12, 21);
+    p.a.source.feed(Captured::Button {
+        button: link_input::proto::Button::Left,
+        down: false,
+    });
+    let token = preview.token.clone();
+    let point = tokio::task::spawn_blocking(move || token.wait_release(Duration::from_secs(3)))
+        .await
+        .unwrap();
+    assert_eq!(point, Some((x0 + 312, 561)));
+    assert!(
+        !p.b.sink
+            .events()
+            .iter()
+            .any(|e| matches!(e, Injected::Button(..)))
+    );
+    let file = (preview.open)(0, 0);
+    let out = tokio::task::spawn_blocking(move || {
+        let mut result = vec![0u8; 38646];
+        let count = file
+            .read_full(&mut result, Duration::from_secs(3), Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(count, result.len());
+        result
+    })
+    .await
+    .unwrap();
+    assert_eq!(out, bytes);
+    preview.token.set_done();
+    (preview.events)(link_input::drag::DropEvent::Ended(
+        link_input::proto::DragOutcome::Copied {
+            files: 1,
+            bytes: out.len() as u64,
+        },
+    ));
+    assert_eq!(p.b.svc.pointer().unwrap().completed_drops, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn mac_preview_accepts_a_return_with_the_mouse_physically_on_the_mac() {
+    let p = ready_pair().await;
+    p.a.drag.direct.store(true, Ordering::SeqCst);
+    cross(&p).await;
+    let src = tempfile::tempdir().unwrap();
+    *p.b.drag.next_catch.lock().unwrap() = Some(drag_files(src.path()));
+    tokio::time::sleep(Duration::from_millis(220)).await;
+    let button = link_input::proto::Button::Left;
+    p.a.source.feed(Captured::Button { button, down: true });
+    until("press on PC", 2000, || {
+        p.b.sink.events().contains(&Injected::Button(button, true))
+    })
+    .await;
+    press_back(&p).await;
+    until("Mac shows the return preview", 3000, || {
+        p.a.drag.pending().is_some()
+    })
+    .await;
+    assert!(p.a.drag.press());
+    let preview = p.a.drag.take_drop().unwrap();
+    link_input::InputSink::warp(&p.a.sink, 900, 570);
+    p.a.source.feed(Captured::Button {
+        button,
+        down: false,
+    });
+    let token = preview.token.clone();
+    assert_eq!(
+        tokio::task::spawn_blocking(move || token.wait_release(Duration::from_secs(3)))
+            .await
+            .unwrap(),
+        Some((900, 570))
+    );
+    preview.token.set_done();
+    (preview.events)(link_input::drag::DropEvent::Ended(
+        link_input::proto::DragOutcome::NotTaken,
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn mac_preview_never_commits_on_escape_crossing_back_or_disconnect() {
+    for case in 0..3 {
+        let p = ready_pair().await;
+        p.b.drag.direct.store(true, Ordering::SeqCst);
+        let src = tempfile::tempdir().unwrap();
+        *p.a.drag.next_catch.lock().unwrap() = Some(drag_files(src.path()));
+        p.a.drag.left.store(true, Ordering::SeqCst);
+        cross(&p).await;
+        until("received preview", 3000, || p.b.drag.pending().is_some()).await;
+        assert!(p.b.drag.press());
+        let preview = p.b.drag.take_drop().unwrap();
+        tokio::time::sleep(Duration::from_millis(210)).await;
+        match case {
+            0 => {
+                p.a.source.key(Key::ESCAPE, true);
+                p.a.source.key(Key::ESCAPE, false);
+            }
+            1 => press_back(&p).await,
+            _ => p.b.svc.on_link(p.b.host.peer, false),
+        }
+        until("cancelled", 2000, || preview.token.cancelled()).await;
+        p.a.source.feed(Captured::Button {
+            button: link_input::proto::Button::Left,
+            down: false,
+        });
+        assert_eq!(preview.token.wait_release(Duration::ZERO), None);
+        assert!(!preview.token.dropped());
+        assert!(
+            !p.b.sink
+                .events()
+                .iter()
+                .any(|e| matches!(e, Injected::Button(..)))
+        );
+        assert_eq!(p.b.svc.pointer().unwrap().completed_drops, 0);
+    }
+}

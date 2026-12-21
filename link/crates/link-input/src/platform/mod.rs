@@ -210,7 +210,7 @@ impl Blocked {
                 )
             }
             Blocked::SecureDesktop => format!(
-                "{me} is showing a protected system screen. Use its local mouse and keyboard to continue."
+                "{me} is showing an administrator prompt or another protected system screen. Use its local mouse and keyboard to continue."
             ),
             Blocked::SecureInput => format!(
                 "A password field on {me} is blocking the keyboard. Click somewhere else on it first."

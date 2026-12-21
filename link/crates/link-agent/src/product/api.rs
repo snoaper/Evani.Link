@@ -1291,11 +1291,21 @@ impl Core for ProductCore {
         match request {
             Status => {}
             Pointer { peer } => {
+                let local = peer.is_none();
                 let report = match peer {
                     Some(id) => p.input.peer_pointer(paired(&id)?).await,
                     None => p.input.pointer(),
                 };
-                return Ok(serde_json::json!(report));
+                let mut value = serde_json::json!(report);
+                if local
+                    && value.is_object()
+                    && let Some((down, up, rejected)) = p.input.primary_totals()
+                {
+                    value["primary_injected"] = serde_json::json!({
+                        "down": down, "up": up, "rejected": rejected
+                    });
+                }
+                return Ok(value);
             }
             Stop => p.input.revoke_codex(),
             Grant { peer } => p.input.grant_codex(paired(&peer)?).map_err(failed)?,

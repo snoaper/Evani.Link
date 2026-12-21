@@ -226,6 +226,11 @@ impl Blocked {
 pub trait InputSink: Send + Sync {
     fn key(&self, key: Key, down: bool);
     fn button(&self, button: Button, down: bool);
+    /// Local diagnostics for Link's own outgoing OS events. Totals for
+    /// accepted presses, accepted releases and rejections since startup.
+    fn primary_totals(&self) -> Option<(u32, u32, u32)> {
+        None
+    }
     fn move_by(&self, dx: i32, dy: i32);
     /// During an edge handoff the destination is already known in pixels.
     /// A platform that accelerates relative motion can place this point

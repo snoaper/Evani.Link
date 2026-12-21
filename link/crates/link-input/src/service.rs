@@ -1374,10 +1374,12 @@ struct WebRelease {
 
 impl WebRelease {
     fn new(inner: &Inner) -> Option<Self> {
-        inner.sys.source.hardware_left()?;
+        // The website was just accepted. Use this first real sample too,
+        // in case the button comes up before the first polling interval.
+        let observed_down = inner.sys.source.hardware_left()?;
         Some(Self {
             next: Instant::now() + Duration::from_millis(12),
-            observed_down: false,
+            observed_down,
             saw_up: false,
         })
     }
@@ -4240,13 +4242,33 @@ impl Controlled {
         })
     }
 
+    fn remote_gesture(&mut self) {
+        if let Some(start) = &mut self.local_motion {
+            *start = self.inner.sys.source.local_motion();
+        }
+    }
+
     fn take_local_mouse(&mut self) -> Option<Answer> {
-        let start = self.local_motion?;
+        // Sample only on the 100 ms tick. A button's final move or a held
+        // snapshot must never end control before processing its release.
+        // Do not accumulate isolated corrections over a long session, or
+        // carry activity during a press into the next gesture.
+        let start = self.local_motion.as_mut()?;
+        let current = self.inner.sys.source.local_motion();
+        let activity = current.wrapping_sub(*start);
+        *start = current;
         if !self.active
+            || activity < 3
             || self.no_return_edge
             || self.view.is_some()
+            || Button::ALL.into_iter().any(|b| self.guard.holds_button(b))
+            || self.website.is_some()
+            || self.catch_id.is_some()
+            || self
+                .drag
+                .as_ref()
+                .is_some_and(|(_, t)| !t.dropped() && !t.cancelled())
             || self.inner.host.over_internet(&self.peer)
-            || self.inner.sys.source.local_motion().wrapping_sub(start) < 3
         {
             return None;
         }
@@ -4255,7 +4277,12 @@ impl Controlled {
         self.deactivate();
         self.inner.sys.source.park(false);
         self.inner.activity.physical_focus(None);
+        self.inner
+            .activity
+            .crossings
+            .fetch_add(1, Ordering::Relaxed);
         *lock(&self.inner.activity.last_pair) = Some(self.peer);
+        info!("The local mouse took over from {}.", self.name);
         Some(Answer::LocalMouse)
     }
 
@@ -4264,10 +4291,8 @@ impl Controlled {
         if !self.active {
             return None;
         }
-        if let Some(answer) = self.take_local_mouse() {
-            return Some(answer);
-        }
         let (dx, dy) = self.applier.apply(st)?;
+        self.remote_gesture();
         if self.blocked().is_some()
             && let Some(stop) = self.check_blocked()
         {
@@ -4569,6 +4594,7 @@ impl Controlled {
                 None
             }
             Ctl::Button { button, down, at } => {
+                self.remote_gesture();
                 let a = self.catch_up(at);
                 if a.is_some() {
                     return a;

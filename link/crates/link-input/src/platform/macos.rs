@@ -301,6 +301,33 @@ fn pointer() -> Option<(i32, i32)> {
     Some((p.x.round() as i32, p.y.round() as i32))
 }
 
+// A HID filter can suppress the corresponding session event. Keep both
+// halves of every click together on the session tap, including during a
+// browser drag. Only movement must be stopped before the local cursor moves.
+const EARLY_MOTION: [CGEventType; 4] = [
+    CGEventType::MouseMoved,
+    CGEventType::LeftMouseDragged,
+    CGEventType::RightMouseDragged,
+    CGEventType::OtherMouseDragged,
+];
+
+fn session_events() -> Vec<CGEventType> {
+    let mut events = EARLY_MOTION.to_vec();
+    events.extend([
+        CGEventType::LeftMouseDown,
+        CGEventType::LeftMouseUp,
+        CGEventType::RightMouseDown,
+        CGEventType::RightMouseUp,
+        CGEventType::OtherMouseDown,
+        CGEventType::OtherMouseUp,
+        CGEventType::ScrollWheel,
+        CGEventType::KeyDown,
+        CGEventType::KeyUp,
+        CGEventType::FlagsChanged,
+    ]);
+    events
+}
+
 /// Shared between the tap callback and the service side.
 struct TapShared {
     desk_keyboard: AtomicBool,
@@ -649,22 +676,7 @@ impl InputSource for TapSource {
                     CGEventTapLocation::Session,
                     CGEventTapPlacement::HeadInsertEventTap,
                     CGEventTapOptions::Default,
-                    vec![
-                        CGEventType::MouseMoved,
-                        CGEventType::LeftMouseDragged,
-                        CGEventType::RightMouseDragged,
-                        CGEventType::OtherMouseDragged,
-                        CGEventType::LeftMouseDown,
-                        CGEventType::LeftMouseUp,
-                        CGEventType::RightMouseDown,
-                        CGEventType::RightMouseUp,
-                        CGEventType::OtherMouseDown,
-                        CGEventType::OtherMouseUp,
-                        CGEventType::ScrollWheel,
-                        CGEventType::KeyDown,
-                        CGEventType::KeyUp,
-                        CGEventType::FlagsChanged,
-                    ],
+                    session_events(),
                     move |_proxy, ty, e| on_event(&cb_shared, ty, e),
                 );
                 let Ok(tap) = tap else {
@@ -686,22 +698,12 @@ impl InputSource for TapSource {
                     .run_loop
                     .store(rl.as_concrete_TypeRef() as usize, Ordering::Relaxed);
                 tap.enable();
-                // While controlling, take the genuine left release before
-                // AppKit's drag loop can consume it. A tagged synthetic release
-                // still passes through. Dropping a handled event here prevents
-                // duplicate forwarding on the session tap.
                 let early_shared = shared.clone();
                 let motion_tap = CGEventTap::new(
                     CGEventTapLocation::HID,
                     CGEventTapPlacement::HeadInsertEventTap,
                     CGEventTapOptions::Default,
-                    vec![
-                        CGEventType::LeftMouseUp,
-                        CGEventType::MouseMoved,
-                        CGEventType::LeftMouseDragged,
-                        CGEventType::RightMouseDragged,
-                        CGEventType::OtherMouseDragged,
-                    ],
+                    EARLY_MOTION.to_vec(),
                     move |_, ty, e| {
                         if !early_shared.grabbing.load(Ordering::Acquire)
                             || early_shared.stop.load(Ordering::Acquire)
@@ -1141,6 +1143,24 @@ fn region_selector_builds_mac_clipboard_shortcut_and_releases_flags() {
     }
 }
 
+#[test]
+fn mac_clicks_have_one_ordered_session_tap() {
+    // Exercise the masks installed at both tap locations. Calling on_event
+    // directly would miss a split press/release between the two taps.
+    let events = session_events();
+    for ty in [
+        CGEventType::LeftMouseDown,
+        CGEventType::LeftMouseUp,
+        CGEventType::RightMouseDown,
+        CGEventType::RightMouseUp,
+        CGEventType::OtherMouseDown,
+        CGEventType::OtherMouseUp,
+    ] {
+        assert!(!EARLY_MOTION.iter().any(|e| *e as u32 == ty as u32));
+        assert_eq!(events.iter().filter(|e| **e as u32 == ty as u32).count(), 1);
+    }
+}
+
 // A real Core Graphics event in memory exercises the same filter as the
 // physical mouse, without sending input to the user's desktop.
 #[test]
@@ -1200,25 +1220,50 @@ fn mac_holding_leftward_motion_keeps_only_the_remote_delta() {
         );
         assert!(rx.try_recv().is_err());
     }
-    for (ty, down) in [
-        (CGEventType::LeftMouseDown, true),
-        (CGEventType::LeftMouseUp, false),
-    ] {
-        let event = CGEvent::new_mouse_event(
-            source().unwrap(),
-            ty,
-            CGPoint::new(1720., 720.),
+    for (ty, native, button, down) in [
+        (
+            CGEventType::LeftMouseDown,
             CGMouseButton::Left,
-        )
-        .unwrap();
+            Button::Left,
+            true,
+        ),
+        (
+            CGEventType::LeftMouseUp,
+            CGMouseButton::Left,
+            Button::Left,
+            false,
+        ),
+        (
+            CGEventType::RightMouseDown,
+            CGMouseButton::Right,
+            Button::Right,
+            true,
+        ),
+        (
+            CGEventType::RightMouseUp,
+            CGMouseButton::Right,
+            Button::Right,
+            false,
+        ),
+        (
+            CGEventType::LeftMouseDown,
+            CGMouseButton::Left,
+            Button::Left,
+            true,
+        ),
+        (
+            CGEventType::LeftMouseUp,
+            CGMouseButton::Left,
+            Button::Left,
+            false,
+        ),
+    ] {
+        let event =
+            CGEvent::new_mouse_event(source().unwrap(), ty, CGPoint::new(1720., 720.), native)
+                .unwrap();
         assert!(matches!(on_event(tap, ty, &event), CallbackResult::Drop));
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            Captured::Button {
-                button: Button::Left,
-                down
-            }
-        );
+        assert_eq!(rx.try_recv().unwrap(), Captured::Button { button, down });
+        assert!(rx.try_recv().is_err());
     }
     let ty = CGEventType::MouseMoved;
     let local = CGPoint::new(943., 455.);

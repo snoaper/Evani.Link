@@ -1493,6 +1493,94 @@ async fn drag_back_carries_thumbnail_and_bytes_on_the_same_mouse() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_primary_clicks_arrive_in_order_on_windows_with_no_tab_or_stuck_button() {
+    use link_input::Os;
+    let p = keyboard_pair(Os::Mac, Os::Windows, false).await;
+    let mut expected = Vec::new();
+    for (button, held) in [
+        (Button::Left, 0),
+        (Button::Left, 0),
+        (Button::Right, 35),
+        (Button::Left, 410),
+        (Button::Left, 40),
+    ] {
+        p.a.source.log.lock().unwrap().hardware_left = Some(button == Button::Left);
+        p.a.source.feed(Captured::Button { button, down: true });
+        expected.push(Injected::Button(button, true));
+        if held > 0 {
+            // Hardware polling is only for a website drag. Even a change
+            // in that state cannot manufacture a normal mouse-up.
+            p.a.source.log.lock().unwrap().hardware_left = Some(false);
+            tokio::time::sleep(Duration::from_millis(held)).await;
+        }
+        p.a.source.feed(Captured::Button {
+            button,
+            down: false,
+        });
+        expected.push(Injected::Button(button, false));
+    }
+    p.a.source.key(Key::A, true);
+    p.a.source.key(Key::A, false);
+    until("ordered stream drained", 2000, || {
+        p.b.sink.events().contains(&Injected::Key(Key::A, false))
+    })
+    .await;
+    let actual: Vec<_> =
+        p.b.sink
+            .take()
+            .into_iter()
+            .filter(|ev| matches!(ev, Injected::Button(..)))
+            .collect();
+    assert_eq!(actual, expected);
+    assert!(p.b.drag.website_badge.lock().unwrap().is_none());
+    assert!(p.b.drag.opened.lock().unwrap().is_empty());
+    assert!(p.a.source.grabbed());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_primary_hold_cannot_be_cut_short_by_receiver_motion() {
+    use link_input::Os;
+    let p = keyboard_pair(Os::Mac, Os::Windows, false).await;
+    let button = Button::Left;
+    p.a.source.feed(Captured::Button { button, down: true });
+    until("primary button down", 2000, || {
+        p.b.sink.events().contains(&Injected::Button(button, true))
+    })
+    .await;
+    p.b.source.log.lock().unwrap().local_motion += 3;
+    p.a.source.move_by(32, 4);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    p.b.source.log.lock().unwrap().local_motion += 3;
+    tokio::time::sleep(Duration::from_millis(340)).await;
+    assert!(p.a.source.grabbed(), "held click lost its mouse owner");
+    assert!(!p.b.sink.events().contains(&Injected::Button(button, false)));
+    p.a.source.feed(Captured::Button {
+        button,
+        down: false,
+    });
+    until("real button up", 2000, || {
+        p.b.sink.events().contains(&Injected::Button(button, false))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(230)).await;
+    assert!(p.a.source.grabbed(), "stale motion stole the next click");
+    for _ in 0..3 {
+        p.b.source.log.lock().unwrap().local_motion += 1;
+        tokio::time::sleep(Duration::from_millis(160)).await;
+    }
+    assert!(p.a.source.grabbed(), "isolated corrections accumulated");
+    p.b.source.log.lock().unwrap().local_motion += 4;
+    until("fresh Windows movement can take over", 1500, || {
+        !p.a.source.grabbed() && p.b.svc.status().mode == Mode::Ready
+    })
+    .await;
+    assert_eq!(
+        p.a.svc.pointer().unwrap().crossings,
+        p.b.svc.pointer().unwrap().crossings
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mac_tab_hardware_release_ends_the_badge_on_either_mouse_path() {
     let url = "https://example.org/hotel?place=one#details";
     for returning in [false, true] {
@@ -1524,7 +1612,11 @@ async fn mac_tab_hardware_release_ends_the_badge_on_either_mouse_path() {
             receiver.website_badge.lock().unwrap().is_some()
         })
         .await;
+        if !returning {
+            p.b.source.log.lock().unwrap().local_motion += 3;
+        }
         tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(receiver.website_badge.lock().unwrap().is_some());
         assert!(receiver.opened.lock().unwrap().is_empty());
         // A browser swallowed the regular event. Only the hardware changed.
         p.a.source.log.lock().unwrap().hardware_left = Some(false);

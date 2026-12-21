@@ -317,6 +317,10 @@ impl InputService {
     pub fn pointer(&self) -> Option<PointerReport> {
         snapshot(&self.inner)
     }
+    /// Local process only. Keep these out of the peer's pointer protocol.
+    pub fn primary_totals(&self) -> Option<(u32, u32, u32)> {
+        self.inner.sys.sink.primary_totals()
+    }
     pub async fn peer_pointer(&self, peer: EndpointId) -> Option<PointerReport> {
         let conn = self.inner.host.connection(&peer)?;
         let ask = async {

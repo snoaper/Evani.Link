@@ -1024,11 +1024,9 @@ impl InputSource for HookSource {
     }
 }
 
-fn send_inputs(inputs: &[INPUT]) {
+fn send_inputs(inputs: &[INPUT]) -> u32 {
     // SAFETY: valid INPUT structures with their size.
-    unsafe {
-        SendInput(inputs, std::mem::size_of::<INPUT>() as i32);
-    }
+    unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) }
 }
 
 fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
@@ -1049,6 +1047,10 @@ fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
 
 /// Injection through `SendInput`.
 pub struct SendInputSink {
+    // Aggregate results only. Never record locations, times or local clicks.
+    primary_down: AtomicU32,
+    primary_up: AtomicU32,
+    primary_rejected: AtomicU32,
     /// The input desktop, looked at most every 200 ms.
     blocked_cache: Mutex<(Option<Instant>, Desk)>,
     /// AltGr's left Ctrl, made here for this computer's own layout.
@@ -1066,6 +1068,9 @@ impl Default for SendInputSink {
 impl SendInputSink {
     pub fn new() -> SendInputSink {
         SendInputSink {
+            primary_down: AtomicU32::new(0),
+            primary_up: AtomicU32::new(0),
+            primary_rejected: AtomicU32::new(0),
             blocked_cache: Mutex::new((None, Desk::Normal)),
             altgr: Mutex::new(AltGrInjector::default()),
             layout: Mutex::new(None),
@@ -1264,7 +1269,25 @@ impl InputSink for SendInputSink {
             (Button::Forward, true) => (MOUSEEVENTF_XDOWN, 2),
             (Button::Forward, false) => (MOUSEEVENTF_XUP, 2),
         };
-        send_inputs(&[mouse(0, 0, data, flags)]);
+        let accepted = send_inputs(&[mouse(0, 0, data, flags)]) == 1;
+        if button == Button::Left {
+            let count = if !accepted {
+                &self.primary_rejected
+            } else if down {
+                &self.primary_down
+            } else {
+                &self.primary_up
+            };
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn primary_totals(&self) -> Option<(u32, u32, u32)> {
+        Some((
+            self.primary_down.load(Ordering::Relaxed),
+            self.primary_up.load(Ordering::Relaxed),
+            self.primary_rejected.load(Ordering::Relaxed),
+        ))
     }
 
     fn move_by(&self, dx: i32, dy: i32) {

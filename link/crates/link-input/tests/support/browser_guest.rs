@@ -1,4 +1,4 @@
-//! Position two in a disposable Windows guest. An emulated Mac controls
+//! Mac Bluetooth in a disposable Windows guest. An emulated Mac controls
 //! an actual Edge window over Link, tears off a tab, and receives it back.
 use super::*;
 use link_input::{
@@ -56,7 +56,9 @@ fn stage(name: &str) {
     }
 }
 
-fn test_page() -> String {
+fn test_page() -> (String, Arc<AtomicU64>) {
+    let submissions = Arc::new(AtomicU64::new(0));
+    let count = submissions.clone();
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     socket.set_nonblocking(true).unwrap();
     let address = format!(
@@ -65,7 +67,7 @@ fn test_page() -> String {
     );
     std::thread::spawn(move || {
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(30) {
+        while start.elapsed() < Duration::from_secs(60) {
             let Ok((mut client, _)) = socket.accept() else {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
@@ -75,35 +77,40 @@ fn test_page() -> String {
                 .unwrap();
             let mut data = [0; 2048];
             let n = client.read(&mut data).unwrap_or_default();
+            if data[..n].starts_with(b"POST /clicked HTTP/") {
+                count.fetch_add(1, Ordering::SeqCst);
+                let _ = client.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                continue;
+            }
             if !data[..n].starts_with(b"GET /work%20item?first=a&second=b HTTP/") {
                 continue;
             }
-            let page = "<!doctype html><title>Link tab source</title><p id='detail'>Test</p>";
+            let page = "<!doctype html><title>Link tab source</title><form id='detail' method='post' action='/clicked'><button>Link primary test</button></form>";
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{page}",
                 page.len()
             );
-            client.write_all(response.as_bytes()).unwrap();
-            return;
+            let _ = client.write_all(response.as_bytes());
         }
     });
-    address
+    (address, submissions)
 }
 
 fn find_tab() -> (i32, i32) {
+    find_control(UIA_TabItemControlTypeId.0, "Link tab source")
+}
+
+fn find_control(kind: i32, name: &str) -> (i32, i32) {
     assert!(edge::in_guest());
-    // SAFETY: this test thread owns its COM client. Only the test tab in
-    // this disposable profile is eligible. No page contents are inspected.
+    // SAFETY: this thread owns its COM client. Only the named test controls
+    // in the disposable Edge profile are eligible.
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
         let client =
             CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
                 .unwrap();
         let condition = client
-            .CreatePropertyCondition(
-                UIA_ControlTypePropertyId,
-                &VARIANT::from(UIA_TabItemControlTypeId.0),
-            )
+            .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind))
             .unwrap();
         for _ in 0..60 {
             std::thread::sleep(Duration::from_millis(300));
@@ -121,7 +128,7 @@ fn find_tab() -> (i32, i32) {
                     .CurrentName()
                     .unwrap_or_default()
                     .to_string()
-                    .contains("Link tab source")
+                    .contains(name)
                 {
                     continue;
                 }
@@ -131,7 +138,7 @@ fn find_tab() -> (i32, i32) {
                 }
             }
         }
-        panic!("Edge did not show the loaded test page");
+        panic!("Edge did not show {name}");
     }
 }
 
@@ -182,7 +189,7 @@ async fn sandbox_edge_tab_returns_to_the_mouse_owner_through_link() {
     .await;
     stage("loading the local test tab");
     let temp = tempfile::tempdir().unwrap();
-    let url = test_page();
+    let (url, submissions) = test_page();
     let _browser = TestBrowser(
         edge::sandbox_browser(&temp.path().join("guard"))
             .arg(format!("--user-data-dir={}", temp.path().display()))
@@ -202,6 +209,34 @@ async fn sandbox_edge_tab_returns_to_the_mouse_owner_through_link() {
             down,
         })
     };
+    stage("testing real Edge clicks from the Mac");
+    press(true);
+    press(false);
+    let button =
+        std::thread::spawn(|| find_control(UIA_ButtonControlTypeId.0, "Link primary test"))
+            .join()
+            .unwrap();
+    sink.warp(button.0, button.1);
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    for (i, delay) in [0, 420, 40].into_iter().enumerate() {
+        press(true);
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            assert_eq!(submissions.load(Ordering::SeqCst), i as u64);
+        }
+        press(false);
+        until("Edge received the paired click", 2500, || {
+            submissions.load(Ordering::SeqCst) == i as u64 + 1
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(p.a.source.grabbed());
+    }
+    assert_eq!(submissions.load(Ordering::SeqCst), 3);
+    assert_eq!(sink.primary_totals(), Some((4, 4, 0)));
+    println!("Edge submitted one local form per remote left click, only on release.");
+    sink.warp(tab.0, tab.1);
+    tokio::time::sleep(Duration::from_millis(120)).await;
     stage("tearing off the tab");
     press(true);
     tokio::time::sleep(Duration::from_millis(130)).await;

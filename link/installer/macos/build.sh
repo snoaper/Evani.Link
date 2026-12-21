@@ -42,7 +42,7 @@ cargo build "${args[@]}"
 bin="$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
 cargo test "${args[@]}" --bin evani-link-codex
 cargo test --locked --release --target aarch64-apple-darwin -p link-updater -p link-input --lib --bins
-cargo test --locked --release --target aarch64-apple-darwin -p link-input --test loopback mac_preview_
+cargo test --locked --release --target aarch64-apple-darwin -p link-input --test loopback mac_
 if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
     cargo run --locked --release --target aarch64-apple-darwin -p link-input --example check_mac_drop
 fi

@@ -20,6 +20,18 @@ static _Atomic uint64_t latestUI;
 static dispatch_source_t guard;
 static uint64_t repairs;
 
+static unsigned int visibilityTick;
+
+int el_cursor_visibility(void) {
+    typedef bool (*Visible)(void);
+    static Visible query;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        query = (Visible)dlsym(RTLD_DEFAULT,"CGCursorIsVisible");
+    });
+    return query ? query() : -1;
+}
+
 static CGPoint livePoint(void) {
     CGEventRef event = CGEventCreate(NULL);
     if (!event) return CGPointMake(NAN,NAN);
@@ -102,12 +114,25 @@ static void repairCursor(uint64_t stamp) {
     pthread_mutex_lock(&cursorLock);
     if (stamp == generation && mode == ELHolding) {
         CGPoint actual = livePoint();
-        if (isfinite(actual.x) && isfinite(actual.y) && !samePoint(actual,anchor)) {
+        const BOOL moved = isfinite(actual.x) && isfinite(actual.y) && !samePoint(actual,anchor);
+        if (moved) {
             repairs++;
             CGAssociateMouseAndMouseCursorPosition(false);
             CGWarpMouseCursorPosition(anchor);
         }
-        hideOnce();
+        // An app, a display switch or WindowServer may restore the arrow
+        // independently of the position. Reassert only a missing hide, and
+        // never increase our reference count beyond one.
+        if (++visibilityTick >= 12 || !ownsHide) {
+            visibilityTick = 0;
+            if (el_cursor_visibility() == 1) {
+                showOnce();
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (stamp == atomic_load(&latestUI)) [blankCursor() set];
+                });
+            }
+            hideOnce();
+        }
     }
     pthread_mutex_unlock(&cursorLock);
 }
@@ -126,6 +151,7 @@ void el_cursor_hold(int32_t x, int32_t y) {
     mode = ELHolding;
     anchor = CGPointMake(x,y);
     repairs = 0;
+    visibilityTick = 0;
     hideOnce();
     // Disassociate before moving the old cursor. This can be refused for a
     // background process, so the event filter and guard stand on their own.

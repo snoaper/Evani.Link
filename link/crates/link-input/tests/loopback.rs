@@ -1283,12 +1283,39 @@ async fn mac_origin_reversal_stays_on_pc_until_continued_pressure() {
     .await;
     cross(&p).await;
     let waiting = p.a.source.pointer();
+    assert_eq!(waiting, (960, 540));
+    let before = p.a.svc.pointer().unwrap().crossings;
+    assert!(p.a.svc.pointer().unwrap().hidden_by_link);
+    assert!(!p.b.svc.pointer().unwrap().hidden_by_link);
     p.a.source.move_by(600, 0);
     until("in PC", 2000, || p.b.sink.pointer().0 >= 610).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     p.a.source.move_by(-300, 0);
     until("back half way", 2000, || p.b.sink.pointer().0 < 400).await;
     assert!(p.a.source.grabbed());
+    assert_eq!(p.a.source.pointer(), waiting);
+    // Leftward reversals followed by a click in the middle of the PC
+    // must not reveal or move the Mac pointer, even after a pause.
+    for _ in 0..5 {
+        for dx in [140, -45, -85, -10] {
+            p.a.source.move_by(dx, 0);
+            tokio::time::sleep(Duration::from_millis(12)).await;
+            let source = p.a.svc.pointer().unwrap();
+            assert!(source.hidden_by_link);
+            assert_eq!(source.crossings, before);
+            assert_eq!(p.a.source.pointer(), waiting);
+            assert!(!p.b.svc.pointer().unwrap().hidden_by_link);
+        }
+    }
+    let left = link_input::proto::Button::Left;
+    for down in [true, false] {
+        p.a.source.feed(Captured::Button { button: left, down });
+    }
+    until("click delivered only to the PC", 2000, || {
+        p.b.sink.events().contains(&Injected::Button(left, false))
+    })
+    .await;
+    assert!(p.a.sink.events().is_empty());
     assert_eq!(p.a.source.pointer(), waiting);
     // B cannot also claim A while receiving the same mouse.
     for _ in 0..12 {
@@ -1302,6 +1329,9 @@ async fn mac_origin_reversal_stays_on_pc_until_continued_pressure() {
     assert_eq!(p.a.source.pointer(), waiting);
     press_back(&p).await;
     until("return", 2000, || !p.a.source.grabbed()).await;
+    assert!(!p.a.svc.pointer().unwrap().hidden_by_link);
+    assert_eq!(p.a.svc.pointer().unwrap().crossings, before + 1);
+    assert_eq!(p.a.source.pointer(), (1903, 540));
     assert!(p.b.source.parked());
     p.b.source.move_by(5, 0);
     assert!(!p.b.source.parked());

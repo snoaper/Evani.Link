@@ -5,12 +5,6 @@
 #include <unistd.h>
 extern bool el_pump(void);
 
-static int visibility(void) {
-    typedef bool (*Visible)(void);
-    Visible visible = (Visible)dlsym(RTLD_DEFAULT,"CGCursorIsVisible");
-    return visible ? visible() : -1;
-}
-
 static void pumpFor(double seconds) {
     double end = NSProcessInfo.processInfo.systemUptime + seconds;
     do { el_pump(); } while (NSProcessInfo.processInfo.systemUptime<end);
@@ -27,13 +21,14 @@ int main(void) {
         CGRect screen = CGDisplayBounds(CGMainDisplayID());
         CGPoint pin = CGPointMake(floor(CGRectGetMidX(screen)),floor(CGRectGetMidY(screen)));
         CGPoint back = CGPointMake(CGRectGetMaxX(screen)-17,pin.y);
-        int start = visibility();
+        int start = el_cursor_visibility();
         el_cursor_hold(pin.x,pin.y);
         pumpFor(.12);
-        fprintf(stderr,"Hold: active=%d visibility=%d initial=%d hide=%d pin=%d\n",
-            NSApp.active,visibility(),start,ownsHide,samePoint(pin,livePoint()));
+        fprintf(stderr,"Hold: active=%d visibility=%d initial=%d pin=%d\n",
+            NSApp.active,el_cursor_visibility(),start,samePoint(pin,livePoint()));
         assert(samePoint(pin,livePoint()));
         assert(blankCursor().image.isValid);
+        assert(el_cursor_visibility()!=1);
         uint64_t original = generation;
         for (int n=0;n<12;n++) {
             // Simulate a background app losing disassociation. The pointer
@@ -47,14 +42,23 @@ int main(void) {
         pthread_mutex_lock(&cursorLock);
         uint64_t count=repairs;
         pthread_mutex_unlock(&cursorLock);
-        fprintf(stderr,"Repaired %llu forced slips, visibility=%d\n",(unsigned long long)count,visibility());
+        fprintf(stderr,"Repaired %llu forced slips, visibility=%d\n",(unsigned long long)count,el_cursor_visibility());
         assert(count>=12);
+        assert(el_cursor_visibility()!=1);
+        // A visibility reset while position stays fixed must be repaired too.
+        if (start==1) {
+            pthread_mutex_lock(&cursorLock);
+            showOnce();
+            pthread_mutex_unlock(&cursorLock);
+            pumpFor(.2);
+            assert(el_cursor_visibility()==0);
+        }
         el_cursor_return(true,back.x,back.y);
         repairCursor(original);
         pumpFor(.15);
         assert(samePoint(back,livePoint()));
         assert(!ownsHide && !guard && mode==ELLocal);
-        assert(visibility()==start);
+        assert(el_cursor_visibility()==start);
         for (int n=0;n<8;n++) {
             el_cursor_hold(pin.x,pin.y);
             el_cursor_hold(pin.x,pin.y);
@@ -66,7 +70,7 @@ int main(void) {
         el_pointer_warp(saved.x,saved.y);
         pumpFor(.14);
         assert(!guard && mode==ELLocal && !ownsHide);
-        assert(visibility()==start);
+        assert(el_cursor_visibility()==start);
         assert(samePoint(saved,livePoint()));
         puts("Cursor guard passed leftward drift, release, ownership changes and stale timers.");
         alarm(0);

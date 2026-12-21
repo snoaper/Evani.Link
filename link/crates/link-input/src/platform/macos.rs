@@ -68,6 +68,7 @@ unsafe extern "C" {
     fn el_cursor_hold(x: i32, y: i32);
     fn el_cursor_return(land: bool, x: i32, y: i32);
     fn el_pointer_warp(x: i32, y: i32);
+    fn el_cursor_visibility() -> i32;
     fn AXIsProcessTrusted() -> bool;
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
@@ -748,18 +749,11 @@ impl InputSource for TapSource {
     }
 
     fn visible(&self) -> Option<bool> {
-        // SAFETY: a read-only Core Graphics query on systems that export it.
-        unsafe {
-            let f = dlsym(
-                std::ptr::without_provenance_mut(usize::MAX - 1),
-                c"CGCursorIsVisible".as_ptr(),
-            );
-            if f.is_null() {
-                return None;
-            }
-            Some(std::mem::transmute::<*mut c_void, extern "C" fn() -> bool>(
-                f,
-            )())
+        // SAFETY: read-only Core Graphics query, with a sentinel if unavailable.
+        match unsafe { el_cursor_visibility() } {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
         }
     }
 
@@ -1060,4 +1054,85 @@ fn region_selector_builds_mac_clipboard_shortcut_and_releases_flags() {
         }
         assert!(state.flags.is_empty());
     }
+}
+
+// A real Core Graphics event in memory exercises the same filter as the
+// physical mouse, without sending input to the user's desktop.
+#[test]
+fn mac_holding_leftward_motion_keeps_only_the_remote_delta() {
+    let source_tap = TapSource::new();
+    let tap = &source_tap.shared;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    *tap.out.lock().unwrap() = Some(tx);
+    tap.pin_x.store(1720, Ordering::Relaxed);
+    tap.pin_y.store(720, Ordering::Relaxed);
+    tap.grabbing.store(true, Ordering::Release);
+    for (kind, dx, dy) in [
+        (CGEventType::MouseMoved, 60, 8),
+        (CGEventType::MouseMoved, -1, 0),
+        (CGEventType::MouseMoved, -575, -26),
+        (CGEventType::LeftMouseDragged, -20, 1),
+        (CGEventType::RightMouseDragged, -8, -2),
+        (CGEventType::OtherMouseDragged, -40, 15),
+    ] {
+        let p = CGPoint::new(f64::from(1720 + dx), f64::from(720 + dy));
+        let event =
+            CGEvent::new_mouse_event(source().unwrap(), kind, p, CGMouseButton::Left).unwrap();
+        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, dx as i64);
+        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, dy as i64);
+        assert!(matches!(on_event(tap, kind, &event), CallbackResult::Drop));
+        assert_eq!(event.location(), CGPoint::new(1720., 720.));
+        assert_eq!(
+            event.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X),
+            0
+        );
+        assert_eq!(
+            event.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y),
+            0
+        );
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Captured::Move {
+                pos: (1720 + dx, 720 + dy),
+                delta: Some((dx, dy))
+            }
+        );
+        assert!(rx.try_recv().is_err());
+    }
+    for (ty, down) in [
+        (CGEventType::LeftMouseDown, true),
+        (CGEventType::LeftMouseUp, false),
+    ] {
+        let event = CGEvent::new_mouse_event(
+            source().unwrap(),
+            ty,
+            CGPoint::new(1720., 720.),
+            CGMouseButton::Left,
+        )
+        .unwrap();
+        assert!(matches!(on_event(tap, ty, &event), CallbackResult::Drop));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Captured::Button {
+                button: Button::Left,
+                down
+            }
+        );
+    }
+    let ty = CGEventType::MouseMoved;
+    let local = CGPoint::new(943., 455.);
+    let event =
+        CGEvent::new_mouse_event(source().unwrap(), ty, local, CGMouseButton::Left).unwrap();
+    event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, INJECTED_MARK as i64);
+    assert!(matches!(on_event(tap, ty, &event), CallbackResult::Keep));
+    assert!(rx.try_recv().is_err());
+    event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, 0);
+    event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, -10);
+    tap.grabbing.store(false, Ordering::Release);
+    assert!(matches!(on_event(tap, ty, &event), CallbackResult::Keep));
+    assert_eq!(event.location(), local);
+    assert_eq!(
+        event.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X),
+        -10
+    );
 }

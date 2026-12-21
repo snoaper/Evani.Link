@@ -180,7 +180,8 @@ codex plugin add evani-link@evani-link-local
 Open a new chat and ask “Show me my paired computers.” Use Command+S
 for a Mac app, Ctrl+S for Windows. Text entry uses US keyboard positions.
 
-This preview has a local ad hoc signature. Apple has not notarized
-it. If macOS prevents opening it, verify the source and ZIP checksum first.
-Do not disable Gatekeeper. An identified Developer ID build requires the
-owner's signing and notarization setup. This build keeps Link protocol 0.7.0.
+Use the official Mac download from github.com/snoaper/Evani.Link/releases.
+Official releases from 0.7.21 use Developer ID signing and Apple
+notarization. Test builds may have only an ad hoc signature and can cause
+macOS to ask for access again. Keep Gatekeeper on. Leave the contents
+of Evani.Link.app unchanged so macOS can verify the signature.

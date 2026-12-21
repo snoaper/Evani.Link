@@ -2,6 +2,7 @@
 import io
 from pathlib import Path
 import plistlib
+from subprocess import CompletedProcess
 import stat
 import tempfile
 import unittest
@@ -84,6 +85,62 @@ class DistributionTests(unittest.TestCase):
             self.assertIn("--strict", command)
             self.assertIn("1.2.840.113635.100.6.1.13", command[-2])
             self.assertIn(release.TEAM, command[-2])
+
+    def test_future_updates_must_satisfy_both_previous_signing_requirements(self):
+        old, new = self.root / "old.app", self.root / "new.app"
+        for app in old, new:
+            (app / "Contents").mkdir(parents=True)
+            (app / "Contents/Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleIdentifier": "app.evani.link"}))
+        agent = "Contents/MacOS/evani-link-agent"
+        rules = {str(old): 'identifier "app.evani.link"',
+                 str(old / agent): 'identifier "app.evani.link.evani-link-agent"'}
+        for fail, expected in [(None, []), (str(new), ["Accessibility"]),
+                               (str(new / agent), ["Keychain"])]:
+            checked = {}
+
+            def codesign(command, **_):
+                if "-r-" in command:
+                    return CompletedProcess(command, 0, stdout="# designated => " + rules[command[-1]])
+                if command[-2].startswith("-R="):
+                    checked[command[-1]] = command[-2][3:]
+                    return CompletedProcess(command, int(command[-1] == fail))
+                return CompletedProcess(command, 0)
+
+            with patch.object(release.subprocess, "run", side_effect=codesign):
+                self.assertEqual(release.PACK["upgrade_compatibility"](old, new), expected)
+            self.assertEqual(checked, {str(new): rules[str(old)], str(new / agent): rules[str(old / agent)]})
+        with patch.object(release.subprocess, "run", return_value=CompletedProcess([], 0, stdout="")):
+            with self.assertRaisesRegex(ValueError, "Unable to read"):
+                release.PACK["upgrade_compatibility"](old, new)
+
+    def test_public_layout_matches_packager_and_rejects_unexpected_files(self):
+        import shutil
+        folder = self.root / "Evani Link"
+        app = folder / release.APP / "Contents"
+        res = app / "Resources"
+        release.PACK["install_plugin"](res)
+        shutil.copytree(release.ROOT / "link/notices/aarch64-apple-darwin", res / "Notices")
+        shutil.copytree(release.ROOT / "link/third-party", res / "ThirdParty")
+        for name in ("Notices/Other.md", "CREDITS.md", "LICENSE", "AppIcon.icns", release.MIC):
+            (res / name).touch()
+        (app / "MacOS").mkdir()
+        for tool in release.PACK["PROGRAMS"]:
+            (app / "MacOS" / tool).touch()
+        (app / "_CodeSignature").mkdir()
+        for name in ("Info.plist", "CodeResources", "_CodeSignature/CodeResources"):
+            (app / name).touch()
+        for doc in (release.MAC / "Start here.txt", release.ROOT / "LICENSE"):
+            shutil.copyfile(doc, folder / doc.name)
+        release.check_release_files(folder)
+        for extra in (folder / "extra.command", res / "private.txt", app / "unrelated"):
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, "file list"):
+                release.check_release_files(folder)
+            extra.unlink()
+        (folder / "Start here.txt").write_text("wrong instructions")
+        with self.assertRaisesRegex(ValueError, "documentation"):
+            release.check_release_files(folder)
 
     def test_nonregular_duplicate_and_out_of_scope_entries_rejected(self):
         for name, mode in [("Evani Link/../escape", stat.S_IFREG),

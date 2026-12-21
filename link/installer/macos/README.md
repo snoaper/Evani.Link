@@ -14,19 +14,14 @@ The official Developer ID release goes through the [distribution checks](../../.
 - To reproduce an ad hoc update, install a different build over a previously approved copy after quitting Link. If macOS still shows the old switch on, **Replace old approval** offers an inline confirmation in Home and Keyboard & mouse. Test Cancel first. Once confirmed it resets just `Accessibility app.evani.link`, requests access for the current bundle and opens the pane. No administrator command or direct database changes are used.
 - After approval, verify that the agent reports both `accessibility_trusted` and `capture_ready`. Test both crossing directions with a paired computer allowed on each receiving side.
 
-## Earlier installer design
+## Files and signing
 
-The older installer notes below describe planned optional integration. LaunchAgent registration, Quick Actions and automatic updates are outside the portable build.
+- `bundle-id.txt` fixes the application identifier at `app.evani.link`. Keep it consistent with the tray and `Info.plist.part`. Changing it would give the app a different identity.
+- `Info.plist.part` supplies the menu bar and privacy settings and the Bonjour service types for local discovery.
+- `agent.entitlements` lets the agent request microphone and camera access under the hardened runtime. macOS still checks the owner's permission.
+- `developer-team.txt` identifies the team that signs the official app, helpers and microphone components. The app and its agent have distinct, stable code signing identifiers.
+- `app.evani.link.agent.plist`, `entitlements.plist` and `verify-install.sh` describe the earlier LaunchAgent design. The current portable app starts the agent itself. Use the [release checks](../../../BUILD.md) to verify a distribution.
 
-| File | What it is |
-|---|---|
-| `bundle-id.txt` | The bundle identifier, frozen (robustness 10): macOS ties the Local Network and Login Items permissions to it. `app.evani.link` is a placeholder until the owner's D2 answer (publisher and domain); write that answer here when it changes. `link-tray/tests/no_core.rs` fails if `tauri.conf.json` or `Info.plist.part` differ from it. |
-| `Info.plist.part` | Keys merged into `Evani.Link.app/Contents/Info.plist`: menu-bar only (`LSUIElement`), the Local Network explanation and the Bonjour service types local discovery uses (`_evanilink._udp`, `_evanipair._udp`, from `link-core/src/discovery.rs`). |
-| `app.evani.link.agent.plist` | The LaunchAgent, placed in `Contents/Library/LaunchAgents/` and registered with `SMAppService` on first launch; `RunAtLoad` and `KeepAlive`. Its label is `link-agent`'s `MAC_LAUNCH_AGENT_LABEL`. |
-| `entitlements.plist` | Hardened runtime with the minimum: network client and server. |
-| `verify-install.sh` | What `verify-install.ps1` checks on Windows, for a Mac. |
+## Optional Finder Quick Action
 
-## Shared keyboard and mouse (Premium)
-
-- **Accessibility permission.** Capturing and moving the pointer and keys uses a Quartz event tap and posted events. macOS asks for *Privacy & Security > Accessibility* the first time "Share keyboard and mouse" is turned on; the agent tears the tap down at once if the permission is taken away, and the window says so.
-- **Paste from another PC.** `paste-from-quick-action.sh` (copy it into `Evani.Link.app/Contents/MacOS/`, executable) is the body of a Finder Quick Action: in Automator make a Quick Action that receives "files or folders" in Finder, add one "Run Shell Script" step (`/bin/sh`, input "as arguments") that runs the script with `"$@"`, and save it as "Paste from another PC". It calls `evani-link paste-from --newest --into <folder>` and shows the result as a notification. The Windows installer adds the matching right-click entry by itself; on the Mac this step is still manual.
+Keep custom scripts outside the app. Modifying the installed bundle can invalidate its signature. To use `paste-from-quick-action.sh`, save the executable script in `~/Library/Scripts`. Create a Finder Quick Action in Automator that receives files or folders and runs a shell script with input passed as arguments. Run `"$HOME/Library/Scripts/paste-from-quick-action.sh" "$@"` with `/bin/sh`. The script calls the installed Link command to save the newest available copy into the selected folder.

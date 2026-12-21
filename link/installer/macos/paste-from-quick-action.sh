@@ -6,12 +6,11 @@
 # Quick Action: "Workflow receives current files or folders in Finder", one
 # "Run Shell Script" action, shell /bin/sh, pass input "as arguments", with:
 #
-#   "/Applications/Evani.Link.app/Contents/MacOS/paste-from-quick-action.sh" "$@"
+#   "$HOME/Library/Scripts/paste-from-quick-action.sh" "$@"
 #
 # Not tried on a real Mac yet (see README.md).
 set -u
-CLI="$(dirname "$0")/evani-link"
-[ -x "$CLI" ] || CLI="/Applications/Evani.Link.app/Contents/MacOS/evani-link"
+CLI="/Applications/Evani.Link.app/Contents/MacOS/evani-link"
 target="${1:-$HOME/Desktop}"
 [ -d "$target" ] || target="$(dirname "$target")"
 if out="$("$CLI" paste-from --newest --into "$target" 2>&1)"; then

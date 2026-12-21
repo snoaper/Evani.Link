@@ -142,6 +142,30 @@ def check_identity(path, identifier):
             "anchor apple" in rules[0] and "cdhash" not in rules[0], "Unstable code identity")
 
 
+def check_release_files(folder):
+    """Allow only the documented release files on the public verification branch."""
+    contents = f"{APP}/Contents/"
+    res = contents + "Resources/"
+    files = {"Start here.txt", "LICENSE", contents + "Info.plist", contents + "CodeResources",
+             contents + "_CodeSignature/CodeResources", res + "AppIcon.icns", res + MIC,
+             res + "LICENSE", res + "CREDITS.md", res + "Notices/Other.md",
+             res + "Codex/.agents/plugins/marketplace.json"}
+    files.update(contents + "MacOS/" + tool for tool in PACK["PROGRAMS"])
+    files.update(res + "Codex/plugins/evani-link/" + entry for entry in
+                 ("LICENSE", "bridge.sh", "icon.png", "mcp.json", "plugin.json",
+                  "skills/evani-link/SKILL.md", "skills/evani-link/agents/openai.yaml"))
+    for source, target in (("link/notices/aarch64-apple-darwin", "Notices"),
+                           ("link/third-party", "ThirdParty")):
+        base = ROOT / source
+        files.update(res + target + "/" + p.relative_to(base).as_posix()
+                     for p in base.rglob("*") if p.is_file())
+    actual = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+    require(actual == files, "Unexpected public release file list")
+    for doc in (MAC / "Start here.txt", ROOT / "LICENSE"):
+        require((folder / doc.name).read_bytes().replace(b"\r\n", b"\n") ==
+                doc.read_bytes().replace(b"\r\n", b"\n"), "Unexpected release documentation")
+
+
 def check_public(path):
     """Only distribute the signed microphone or the stapled release app."""
     with tempfile.TemporaryDirectory() as work:
@@ -151,6 +175,7 @@ def check_public(path):
         else:
             require(path.name == f"Evani-Link-Codex-{VERSION}-macOS-Apple-Silicon.zip", "Unexpected release name")
             unpack_preview(path, Path(work) / "stage")
+            check_release_files(Path(work) / "stage/Evani Link")
             contents = Path(work) / "stage/Evani Link" / APP / "Contents"
             require((contents / "CodeResources").is_file(), "Missing stapled ticket")
             programs = [contents / "MacOS" / name for name in PACK["PROGRAMS"]]
@@ -267,6 +292,7 @@ def verify():
     old = extract(VERIFY / "previous.zip", VERIFY / "previous", prior)
     candidate = INPUT / "candidate.zip"
     app = extract(candidate, VERIFY / "candidate", VERSION)
+    check_release_files(app.parent)
     check_bundle(app)
     if prior == "0.7.20" and VERSION == "0.7.21":
         require(digest(VERIFY / "previous.zip") == LAST_ADHOC, "Unexpected ad hoc predecessor")

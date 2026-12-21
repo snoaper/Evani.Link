@@ -218,30 +218,53 @@ def assemble():
         publish_check("mac-installer.zip", [package, dest / "installer.sha256"])
 
 
-def download(url, out):
+def download(url, out, limit=LIMIT):
     request = urllib.request.Request(url, headers={"User-Agent": "Evani-Link-release-check"})
     with urllib.request.urlopen(request, timeout=90) as response, out.open("xb") as f:
         require(response.geturl().startswith("https://"), "HTTPS required")
         while chunk := response.read(1024 * 1024):
-            require(f.tell() + len(chunk) <= LIMIT, "Unexpected download size")
+            require(f.tell() + len(chunk) <= limit, "Unexpected download size")
             f.write(chunk)
+
+
+def previous_manifest(data):
+    """Use the same signed public channel and pinned key as the installed updater."""
+    require(0 < len(data) <= 1024, "Unexpected update manifest length")
+    body, separator, signature = data.rpartition(b"\n")
+    require(separator and re.fullmatch(rb"[0-9a-f]{128}", signature), "Missing update signature")
+    key = (ROOT / "link/crates/link-updater/release-key.hex").read_text().strip()
+    require(re.fullmatch(r"[a-f0-9]{64}", key), "Unexpected update key")
+    # Use Node's Ed25519 verifier, also used to sign the public update manifests.
+    verify = """
+const crypto = require('node:crypto')
+const key = crypto.createPublicKey({type:'spki', format:'der',
+  key:Buffer.from('302a300506032b6570032100' + process.argv[1], 'hex')})
+if (!crypto.verify(null, require('node:fs').readFileSync(0), key,
+                   Buffer.from(process.argv[2], 'hex'))) process.exit(1)
+"""
+    result = subprocess.run(["node", "-e", verify, key, signature.decode("ascii")], input=body)
+    require(result.returncode == 0, "Previous release signature did not verify")
+    fields = body.decode("ascii").split("\n")
+    require(len(fields) == 5 and fields[0] == "Evani.Link release 1" and fields[2] == "macos-arm64",
+            "Wrong product or platform")
+    _, prior, _, size, sha = fields
+    require(re.fullmatch(r"\d+\.\d+\.\d+", prior) and re.fullmatch(r"[0-9a-f]{64}", sha)
+            and size.isdigit() and 0 < int(size) <= LIMIT, "Unexpected release metadata")
+    return prior, int(size), sha
 
 
 def fetch():
     VERIFY.mkdir(parents=True, exist_ok=False)
-    download(f"https://api.github.com/repos/{REPO}/releases/latest", VERIFY / "latest.json")
-    last = json.loads((VERIFY / "latest.json").read_bytes())
-    tag = last["tag_name"]
-    require(re.fullmatch(r"v\d+\.\d+\.\d+", tag), "Unexpected previous version")
-    prior = tag[1:]
+    base = f"https://github.com/{REPO}/releases"
+    manifest = VERIFY / "previous.txt"
+    download(f"{base}/latest/download/evani-link-macos-arm64.txt", manifest, 1024)
+    prior, size, sha = previous_manifest(manifest.read_bytes())
     require(tuple(map(int, prior.split("."))) < tuple(map(int, VERSION.split("."))),
             "Expected an upgrade over the previous stable release")
     name = f"Evani-Link-Codex-{prior}-macOS-Apple-Silicon.zip"
-    matches = [a for a in last["assets"] if a["name"] == name]
-    require(len(matches) == 1, "Missing previous Apple silicon archive")
     previous = VERIFY / "previous.zip"
-    download(f"https://github.com/{REPO}/releases/download/{tag}/{name}", previous)
-    require(matches[0]["digest"] == "sha256:" + digest(previous), "Previous archive mismatch")
+    download(f"{base}/download/v{prior}/{name}", previous, size)
+    require(previous.stat().st_size == size and digest(previous) == sha, "Previous archive mismatch")
     (VERIFY / "previous-version").write_text(prior)
 
 

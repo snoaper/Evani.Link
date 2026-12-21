@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 import plistlib
 from subprocess import CompletedProcess
+import shutil
 import stat
 import tempfile
 import unittest
@@ -17,6 +18,19 @@ class DistributionTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    @unittest.skipUnless(shutil.which("node"), "The release verifier requires Node.js")
+    def test_signed_public_update_record_and_corrupt_copies(self):
+        # Published v0.7.20 signature. No signing material is needed for this test.
+        record = (b"Evani.Link release 1\n0.7.20\nmacos-arm64\n25997065\n"
+                  b"30e097e893b03a48695b197150abba904480d43f59e14bb5f0bba8cf24b96c89\n"
+                  b"3c5e8d0832d645b3bd78c91e00bda64c6034b6a7dc8394db37294fa76ee3389e"
+                  b"cc297994e1a490627c57b28fcc72a1ae935423fc1e23574a101782db143b3007")
+        self.assertEqual(release.previous_manifest(record), ("0.7.20", 25997065, release.LAST_ADHOC))
+        for bad in (record.replace(b"0.7.20", b"0.7.19"), record.replace(b"arm64", b"intel"),
+                    record.replace(b"25997065", b"25997066"), record[:-1], record + b"\n", b"a" * 1025):
+            with self.assertRaises(ValueError):
+                release.previous_manifest(bad)
 
     def test_driver_transport_only_accepts_the_three_package_files(self):
         driver = self.root / release.DRIVER
@@ -135,7 +149,6 @@ class DistributionTests(unittest.TestCase):
                 release.PACK["upgrade_compatibility"](old, new)
 
     def test_public_layout_matches_packager_and_rejects_unexpected_files(self):
-        import shutil
         folder = self.root / "Evani Link"
         app = folder / release.APP / "Contents"
         res = app / "Resources"

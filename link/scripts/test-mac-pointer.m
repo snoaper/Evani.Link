@@ -22,8 +22,9 @@ int main(void) {
         CGPoint pin = CGPointMake(floor(CGRectGetMidX(screen)),floor(CGRectGetMidY(screen)));
         CGPoint back = CGPointMake(CGRectGetMaxX(screen)-17,pin.y);
         int start = el_cursor_visibility();
+        NSRunningApplication *prior = NSWorkspace.sharedWorkspace.frontmostApplication;
         el_cursor_hold(pin.x,pin.y);
-        pumpFor(.12);
+        pumpFor(.35);
         fprintf(stderr,"Hold: active=%d visibility=%d initial=%d pin=%d\n",
             NSApp.active,el_cursor_visibility(),start,samePoint(pin,livePoint()));
         assert(samePoint(pin,livePoint()));
@@ -59,6 +60,11 @@ int main(void) {
         assert(samePoint(back,livePoint()));
         assert(!ownsHide && !guard && mode==ELLocal);
         assert(el_cursor_visibility()==start);
+        if (prior && !prior.terminated) {
+            pumpFor(.2);
+            fprintf(stderr,"Restored previous app: %d\n",prior.active);
+            assert(prior.active);
+        }
         for (int n=0;n<8;n++) {
             el_cursor_hold(pin.x,pin.y);
             el_cursor_hold(pin.x,pin.y);

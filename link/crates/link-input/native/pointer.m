@@ -73,8 +73,30 @@ static NSCursor *blankCursor(void) {
 }
 @end
 
+// macOS only guarantees disassociation and hiding for the frontmost
+// application. Hold focus with the accessory agent while the physical
+// pointer is on a different computer. Never activate the tray window.
+static NSRunningApplication *previousApp;
+static void takeCursorFocus(void) {
+    if (NSApp.active) return;
+    NSRunningApplication *active = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (active && active.processIdentifier != NSRunningApplication.currentApplication.processIdentifier)
+        previousApp = active;
+    [NSApp activate];
+}
+
+static void restoreCursorFocus(void) {
+    NSRunningApplication *prior = previousApp;
+    previousApp = nil;
+    if (!prior || !NSApp.active) return;
+    // Do not override a manual switch or reopen an app that has quit.
+    if (!prior.terminated) {
+        [NSApp yieldActivationToApplication:prior];
+        [prior activateWithOptions:0];
+    }
+}
+
 // AppKit only on the main queue. A late hide must not land after a return.
-// The surface never activates Link or changes the user's keyboard focus.
 static void updateSurface(void) {
     const uint64_t stamp = generation;
     atomic_store(&latestUI,stamp);
@@ -86,6 +108,7 @@ static void updateSurface(void) {
         BOOL hadPanel = panel != nil;
         [panel orderOut:nil];
         panel = nil;
+        if (state != ELHolding) restoreCursorFocus();
         if (state == ELLocal) {
             if (hadPanel) [NSCursor.arrowCursor set];
             return;
@@ -97,6 +120,9 @@ static void updateSurface(void) {
         panel = el_input_panel([ELHeldCursorView new],p,state==ELHolding ? 160 : 10);
         [panel invalidateCursorRectsForView:panel.contentView];
         [panel.contentView resetCursorRects];
+        if (state == ELHolding && stamp == atomic_load(&latestUI)) {
+            takeCursorFocus();
+        }
     });
 }
 

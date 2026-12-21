@@ -220,6 +220,7 @@ size_t el_icon(const char *path, uint8_t *dst, size_t cap) {
 @property(nonatomic,strong) NSOperationQueue *queue;
 @property(nonatomic,strong, nullable) NSTimer *watch;
 @property(nonatomic) BOOL started, ended, accepted, failed;
+@property(nonatomic) BOOL began;
 @property(nonatomic) NSUInteger completed;
 @property(nonatomic) NSTimeInterval deadline;
 @end
@@ -228,7 +229,9 @@ static NSMutableSet<ELSource *> *sessions;
 - (void)dealloc {
     if (_ctx) el_finish(_ctx, _failed ? -1 : (_accepted && _completed == _roots.count ? 1 : 0));
 }
-- (BOOL)acceptsFirstMouse:(NSEvent * _Nullable)event { return YES; }
+- (void)draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)point {
+    _began = YES;
+}
 - (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c {
     return el_cancelled(_ctx) ? NSDragOperationNone : NSDragOperationCopy;
 }
@@ -266,8 +269,16 @@ static NSMutableSet<ELSource *> *sessions;
     _deadline = NSProcessInfo.processInfo.systemUptime + 90;
     if (!_accepted || _completed >= _roots.count) [self closeSession];
 }
-- (void)mouseDown:(NSEvent *)event {
-    if (_started || _ended || el_cancelled(_ctx)) return;
+- (void)beginAtCursor {
+    if (_started || _ended || el_cancelled(_ctx)) { [self closeSession]; return; }
+    // A PC press never took place in this window. Build the AppKit event
+    // directly in its coordinate system. Never aim a system click at the
+    // moving pointer or depend on a transparent window winning hit testing.
+    NSPoint location = [_starter convertPointFromScreen:NSEvent.mouseLocation];
+    NSEvent *event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+        location:location modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+        windowNumber:_starter.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    if (!event) { _failed = YES; [self closeSession]; return; }
     NSMutableArray *items = [NSMutableArray array];
     for (NSDictionary *row in _roots) {
         NSString *ext = [row[@"name"] pathExtension];
@@ -282,13 +293,23 @@ static NSMutableSet<ELSource *> *sessions;
         [items addObject:item];
     }
     _started = YES;
-    _deadline = NSProcessInfo.processInfo.systemUptime + 600;
-    NSDraggingSession *session = [self beginDraggingSessionWithItems:items event:event source:self];
-    session.animatesToStartingPositionsOnCancelOrFail = NO;
-    session.draggingFormation = NSDraggingFormationPile;
-    _starter.ignoresMouseEvents = YES;
-    [_starter orderOut:nil];
     el_pressed(_ctx);
+    @try {
+        NSDraggingSession *session = [self beginDraggingSessionWithItems:items event:event source:self];
+        if (session) {
+            session.animatesToStartingPositionsOnCancelOrFail = NO;
+            session.draggingFormation = NSDraggingFormationPile;
+            return;
+        }
+    } @catch (NSException *exception) {
+        NSLog(@"Evani Link could not start a file drag (%@)", exception.name);
+    }
+    if (!_ended) {
+        _ended = YES;
+        _failed = YES;
+        el_released(_ctx,false);
+        [self closeSession];
+    }
 }
 - (void)tick:(NSTimer *)timer {
     BOOL expired = NSProcessInfo.processInfo.systemUptime >= _deadline;
@@ -307,7 +328,6 @@ static NSMutableSet<ELSource *> *sessions;
             _ended = YES;
             el_released(_ctx,false);
         }
-        post(CGEventCreateMouseEvent(NULL,kCGEventLeftMouseUp,currentPoint(),kCGMouseButtonLeft));
         _failed = expired;
         [self closeSession];
     }
@@ -328,14 +348,15 @@ void el_start(void *ctx, const uint8_t *manifest, size_t size, const uint8_t *pn
             source.image = image ? [[NSImage alloc] initWithData:image] : nil;
             source.queue = [NSOperationQueue new];
             source.queue.maxConcurrentOperationCount = 1;
-            source.deadline = NSProcessInfo.processInfo.systemUptime + 1;
+            source.deadline = NSProcessInfo.processInfo.systemUptime + 600;
             if (!sessions) sessions = [NSMutableSet set];
             [sessions addObject:source];
             CGPoint pos = currentPoint();
             source.starter = panel(source,pos,96);
+            source.starter.ignoresMouseEvents = YES;
             source.watch = [NSTimer timerWithTimeInterval:.05 target:source selector:@selector(tick:) userInfo:nil repeats:YES];
             [NSRunLoop.mainRunLoop addTimer:source.watch forMode:NSRunLoopCommonModes];
-            post(CGEventCreateMouseEvent(NULL,kCGEventLeftMouseDown,pos,kCGMouseButtonLeft));
+            [source beginAtCursor];
         });
     }
 }

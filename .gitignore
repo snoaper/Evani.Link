@@ -18,5 +18,14 @@ link/crates/link-tray/gen/
 node_modules/
 *.log
 *.exe
+# Mac release credentials belong to the maintainer's personal signing store.
+*.p8
+*.p12
+*.pfx
+*.pkcs8
+*.dpapi
+*.certSigningRequest
+*.keychain-db
+*.mobileprovision
 /plugins/evani-link/bin/
 __pycache__/

@@ -9,6 +9,13 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/link/target}"
 cd "$root/link"
+# A dedicated release worktree supplies one signed public component. This
+# packaging pass does not execute its contents or need signing credentials.
+if [[ -d installer/macos/release-input ]]; then
+    python3 installer/macos/distribution.py build-check
+    exit 0
+fi
+python3 installer/macos/test_distribution.py
 # Compile the Finder bridge before the slower release build.
 xcrun clang -fobjc-arc -fblocks -Wall -Werror -fsyntax-only crates/link-input/native/drag.m
 xcrun clang -fobjc-arc -fblocks -Wall -Werror -fsyntax-only crates/link-input/native/browser.m

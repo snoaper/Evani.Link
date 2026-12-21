@@ -80,6 +80,11 @@ Updating an existing Mac installation
    both computers. Direct connections can also cross the internet when
    internet linking is enabled. Keep unused sharing switches off.
 
+Automatic Mac updates replace the app in Applications. Link keeps one
+verified recovery ZIP in its own update cache after a successful start.
+Older updater backups are checked and retired. Manually named copies
+and your downloads stay where you put them.
+
 New installation or a second Mac
 
 1. Move Evani.Link.app to Applications and open it there. Use build 0.7.19

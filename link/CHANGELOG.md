@@ -6,6 +6,8 @@ gets the next version (see "Versions" in `README.md`). Open About in the app, or
 
 ## Mac mouse buttons and monitor sound, build 0.7.19
 
+- Mac updates keep one rollback ZIP outside Applications. After startup, Link checks and retires older signed backup apps created by its updater. Manually named copies and downloaded files are left alone.
+
 - The Mac handles both halves of a left click in order when controlling Windows. The early motion filter only handles movement. A separate physical release check remains available during a website drag.
 - A held button, file preview or website keeps its controller. Isolated pointer corrections no longer add up across an entire session. After release, moving a newly connected mouse can take over again.
 - Mac playback uses the shared system mixer without setting the hardware format on an external monitor. System default follows the selected output. An explicit speaker choice stays with that device.

@@ -25,6 +25,9 @@ const PLATFORM: &str = if cfg!(windows) {
 const PUBLIC: &str = include_str!("../release-key.hex");
 const LIMIT: u64 = 384 * 1024 * 1024;
 
+#[cfg(any(target_os = "macos", test))]
+mod recovery;
+
 #[derive(Debug)]
 struct Release {
     version: Version,
@@ -383,11 +386,7 @@ fn install(bin: &Path, unpack: &Path, version: &Version) -> Result<()> {
             "Unexpected app metadata"
         );
     }
-    swap(
-        app,
-        &candidate,
-        &parent.join(format!(".Evani.Link-before-{version}.app")),
-    )
+    swap(app, &candidate, &recovery::pending(parent, version))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -462,9 +461,7 @@ fn apply_and_restart(cache: &Path, bin: &Path, mut decision: impl Read) -> Resul
             "Run Evani.Link from Applications"
         );
         ensure!(
-            !parent
-                .join(format!(".Evani.Link-before-{target}.app"))
-                .try_exists()?,
+            !recovery::pending(parent, &target).try_exists()?,
             "The previous recovery copy is still present"
         );
         let _test = tempfile::Builder::new()
@@ -539,6 +536,12 @@ fn run() -> Result<String> {
         return Err(anyhow::anyhow!(e).context("Another update is in progress"));
     }
     let result = match action.as_str() {
+        #[cfg(target_os = "macos")]
+        "--finish-recovery" => {
+            // Separate from download preferences. Runs only from this
+            // installation after the replacement has launched successfully.
+            return recovery::finish(bin, &cache, &Version::parse(BUILD.trim())?);
+        }
         "--check" => {
             let _ = fs::remove_file(cache.join("failed-version"));
             if cache.join("cancelled").exists() {

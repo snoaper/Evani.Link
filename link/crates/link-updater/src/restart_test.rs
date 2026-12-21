@@ -117,7 +117,7 @@ fn fixture(root: &Path, source: &Path, zip: &Path) -> (PathBuf, PathBuf, PathBuf
             .unwrap()
             .success()
     );
-    let saved = apps.join(".Evani.Link-before-99.0.0.app/Contents/MacOS/evani-link-tray");
+    let saved = apps.join(".Evani.Link-before-99.0.0.recovery/Contents/MacOS/evani-link-tray");
     (bin, apps.join("reopened.txt"), saved)
 }
 

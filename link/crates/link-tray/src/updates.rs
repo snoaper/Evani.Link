@@ -117,6 +117,21 @@ fn automatic_restart(flag: &std::path::Path) -> bool {
     std::fs::read(flag).is_ok_and(|v| v == b"2")
 }
 
+#[cfg(target_os = "macos")]
+pub fn finish_recovery() {
+    // The previous helper may still hold its install lock when Launch
+    // Services returns. Cleanup belongs to the first healthy connection,
+    // even if macOS needed time to approve Keychain access.
+    tauri::async_runtime::spawn(async move {
+        for delay in [5, 20, 60] {
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            if call("--finish-recovery").await.is_ok() {
+                return;
+            }
+        }
+    });
+}
+
 pub fn start(app: &tauri::AppHandle) {
     let Ok(flag) = preference(&app.state::<Shared>()) else {
         return;

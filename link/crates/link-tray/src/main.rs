@@ -1118,12 +1118,17 @@ async fn follow(app: AppHandle) {
     };
     #[cfg(target_os = "macos")]
     let mut last_step = None;
+    #[cfg(target_os = "macos")]
+    let mut finish_recovery = shared.opts.config_dir.is_none();
     loop {
         match client.events().await {
             Ok(mut stream) => {
                 #[cfg(target_os = "macos")]
                 {
                     last_step = None;
+                    if std::mem::take(&mut finish_recovery) {
+                        updates::finish_recovery();
+                    }
                 }
                 #[cfg(target_os = "macos")]
                 shared

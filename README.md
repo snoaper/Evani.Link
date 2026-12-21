@@ -10,6 +10,8 @@ For a home network, check **More → Settings → Connections** on both computer
 
 ## Set up the computers
 
+On Mac, signed updates replace **Applications → Evani.Link**. After a successful start, Link keeps one verified rollback ZIP in its own update cache. It retires old app bundles created under its hidden backup names. Manually named copies and downloaded installers stay where you put them.
+
 1. Quit the old tray or menu bar app before updating. Keep your pairings and preferences. On Windows x64, extract the whole ZIP and run **Launch Evani Link.cmd**. On an Apple silicon Mac with macOS 14 or later, move the app to Applications and open that copy. See [Mac setup](link/installer/macos/Start%20here.txt) for updates and permissions.
 2. On the same local network, choose **Add computer** on each. Start on one side and join on the other. Compare the fingerprints on both computers before confirming. Already paired computers reconnect automatically.
 3. On Home, pick the other computer by name. Matching names have a short ID. Choose **Connect** for the selected computer. For individual devices, open **Advanced** and choose **Share from** or **Use from**. Choosing a computer or direction alone gives no permissions.

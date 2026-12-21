@@ -28,6 +28,9 @@ cpal.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation.workspace = true
+# Shared playback without reprogramming a USB display's physical format.
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "AudioQueue", "objc2-core-audio-types", "objc2-core-foundation"] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["CoreAudioBaseTypes"] }
 
 # One tray app per settings folder (a named mutex and event).
 [target.'cfg(windows)'.dependencies]

@@ -322,6 +322,58 @@ impl Playback {
     }
 }
 
+// The audio feed is bounded. Keep draining it while a USB output opens,
+// and discard stale audio during an outage. A second format announcement
+// after a lag must not open another stream over the same device.
+enum Speaker<T> {
+    Start,
+    Opening(tokio::sync::oneshot::Receiver<Option<T>>),
+    Connected(T),
+    Retry(Instant),
+}
+
+impl<T: Send + 'static> Speaker<T> {
+    fn poll(
+        &mut self,
+        now: Instant,
+        failures: &mut u32,
+        open: impl FnOnce() -> Option<T> + Send + 'static,
+        healthy: impl FnOnce(&mut T) -> bool,
+    ) -> Option<&'static str> {
+        use tokio::sync::oneshot::{self, error::TryRecvError};
+        match self {
+            Self::Connected(player) => {
+                if healthy(player) {
+                    return None;
+                }
+            }
+            Self::Opening(rx) => match rx.try_recv() {
+                Ok(Some(player)) => {
+                    *self = Self::Connected(player);
+                    *failures = 0;
+                    return Some("quiet");
+                }
+                Err(TryRecvError::Empty) => return None,
+                _ => {}
+            },
+            Self::Retry(at) if now < *at => return None,
+            Self::Retry(_) | Self::Start => {
+                let (tx, rx) = oneshot::channel();
+                tokio::task::spawn_blocking(move || {
+                    if !tx.is_closed() {
+                        let _ = tx.send(open());
+                    }
+                });
+                *self = Self::Opening(rx);
+                return None;
+            }
+        }
+        *failures = failures.saturating_add(1);
+        *self = Self::Retry(now + retry_delay(*failures));
+        Some("output")
+    }
+}
+
 async fn monitor(
     client: &Client,
     id: &DeviceId,
@@ -330,6 +382,7 @@ async fn monitor(
     update: impl Fn(&'static str),
 ) {
     let mut failures = 0u32;
+    let output = output.map(std::sync::Arc::<str>::from);
     loop {
         let mut reason = "reconnecting";
         let result = if standalone {
@@ -337,13 +390,14 @@ async fn monitor(
         } else {
             client.screen_sound(id).await
         };
-        let mut player = None;
+        let mut speaker: Option<Speaker<output::Player>> = None;
+        let mut output_failures = 0;
         let mut activity = Playback::default();
         if let Ok(mut stream) = result {
             while let Ok(Some(Ok(record))) =
                 tokio::time::timeout(Duration::from_secs(12), stream.next()).await
             {
-                match record {
+                match &record {
                     MicRecord::Json(v) if v["type"] == "started" => {
                         if v["channels"] != 2
                             || v["sample_rate"] != output::HZ
@@ -354,23 +408,12 @@ async fn monitor(
                             reason = "unsupported";
                             break;
                         }
-                        let preferred = output.clone();
-                        player = tokio::task::spawn_blocking(move || {
-                            output::Player::open(preferred.as_deref())
-                        })
-                        .await
-                        .ok()
-                        .flatten();
-                        if player.is_none() {
-                            reason = "output";
-                            break;
-                        }
+                        speaker.get_or_insert(Speaker::Start);
                         failures = 0;
-                        activity = Playback::default();
-                        update("quiet");
                     }
                     MicRecord::Json(v) if v["type"] == "paused" => {
-                        player = None;
+                        speaker = None;
+                        output_failures = 0;
                         update("waiting");
                         failures = 0;
                     }
@@ -385,19 +428,39 @@ async fn monitor(
                         }
                         _ => break,
                     },
-                    MicRecord::Audio(block) => {
-                        if !player.as_ref().is_some_and(|p| p.push(&block)) {
-                            break;
-                        }
-                        if let Some(state) = activity.observe(&block.pcm, Instant::now()) {
-                            update(state);
-                        }
-                    }
                     _ => {}
+                }
+                let Some(route) = &mut speaker else { continue };
+                let now = Instant::now();
+                let preferred = output.clone();
+                if let Some(state) = route.poll(
+                    now,
+                    &mut output_failures,
+                    move || output::Player::open(preferred.as_deref()),
+                    output::Player::healthy,
+                ) {
+                    activity = Playback::default();
+                    update(state);
+                }
+                if let Speaker::Connected(player) = route {
+                    let samples = match &record {
+                        MicRecord::Audio(block) => {
+                            if !player.push(block) {
+                                reason = "unsupported";
+                                break;
+                            }
+                            block.pcm.as_slice()
+                        }
+                        MicRecord::Json(v) if v["type"] == "idle" => &[],
+                        _ => continue,
+                    };
+                    if let Some(state) = activity.observe(samples, now) {
+                        update(state);
+                    }
                 }
             }
         }
-        drop(player);
+        drop(speaker);
         failures = failures.saturating_add(1);
         update(reason);
         tokio::time::sleep(retry_delay(failures)).await;
@@ -407,6 +470,74 @@ async fn monitor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_slow_monitor_never_blocks_the_feed_or_reopens_for_each_start() {
+        let now = Instant::now();
+        let mut failures = 0;
+        let mut route = Speaker::<u8>::Start;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let no_open = || panic!("duplicate output open");
+        assert_eq!(
+            route.poll(
+                now,
+                &mut failures,
+                move || rx.recv_timeout(Duration::from_secs(2)).ok(),
+                |_| true
+            ),
+            None
+        );
+        for _ in 0..45 {
+            assert_eq!(route.poll(now, &mut failures, no_open, |_| true), None);
+            assert!(matches!(route, Speaker::Opening(_)));
+        }
+        tx.send(7).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while route.poll(now, &mut failures, no_open, |_| true).is_none() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(matches!(route, Speaker::Connected(7)));
+        assert_eq!(route.poll(now, &mut failures, no_open, |_| true), None);
+        assert!(matches!(route, Speaker::Connected(7)));
+    }
+
+    #[tokio::test]
+    async fn an_unplugged_or_changed_output_recovers_without_reconnecting_the_computers() {
+        let mut now = Instant::now();
+        let mut failures = 0;
+        let mut route = Speaker::Connected("old output");
+        let no_open = || panic!("unexpected output retry");
+        assert_eq!(
+            route.poll(now, &mut failures, no_open, |_| false),
+            Some("output")
+        );
+        assert!(matches!(route, Speaker::Retry(_)));
+        for next in [None, Some("returned monitor")] {
+            assert_eq!(route.poll(now, &mut failures, no_open, |_| true), None);
+            let Speaker::Retry(at) = route else {
+                panic!("missing backoff")
+            };
+            now = at;
+            assert_eq!(route.poll(now, &mut failures, move || next, |_| true), None);
+            let status = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if let Some(state) = route.poll(now, &mut failures, no_open, |_| true) {
+                        return state;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(status, if next.is_some() { "quiet" } else { "output" });
+        }
+        assert_eq!(failures, 0);
+        assert!(matches!(route, Speaker::Connected("returned monitor")));
+    }
+
     #[test]
     fn permanent_speakers_are_idle_between_tracks_but_stay_connected() {
         let now = Instant::now();

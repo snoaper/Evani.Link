@@ -4,6 +4,13 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Mac mouse buttons and monitor sound, build 0.7.19
+
+- The Mac handles both halves of a left click in order when controlling Windows. The early motion filter only handles movement. A separate physical release check remains available during a website drag.
+- A held button, file preview or website keeps its controller. Isolated pointer corrections no longer add up across an entire session. After release, moving a newly connected mouse can take over again.
+- Mac playback uses the shared system mixer without setting the hardware format on an external monitor. System default follows the selected output. An explicit speaker choice stays with that device.
+- Link keeps reading the audio stream while speakers open or reconnect. It discards stale audio and retries a stalled output automatically. The microphone and system output selections stay unchanged.
+
 ## One keyboard, fixed Mac speakers and tab release, build 0.7.18
 
 - One Keyboard & mouse switch controls both directions for the selected pair. With both owners’ Home permissions, typing follows the active desktop even when the keyboard and mouse are connected to different computers.

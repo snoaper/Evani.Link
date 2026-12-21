@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.18** switches control when you move a newly connected mouse, keeps typing on the active desktop and lets both computers use the Mac’s speakers. It also recovers a Mac browser tab release when a browser consumes the usual mouse-up event. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
+Build **0.7.19** keeps Mac mouse presses and releases together when controlling Windows. A held click or tab drag keeps its mouse until release. The Mac now plays through its shared audio mixer and retries a slow or disconnected speaker independently of the network stream. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
 Choose **Connect to Mac** or **Connect to PC** on Home. Link remembers your Advanced choices for that pairing and reconnects automatically, including computer sound. Two Windows PCs, two Macs or a Mac and a PC can send and receive.
 
@@ -35,11 +35,13 @@ Link restores a remembered screen and sound connection only to the same trusted 
 
 With a Windows PC and Mac, a new full connection uses the Mac’s speakers for both computers. The PC shares its output and the Mac plays that beside its own apps. Moving the pointer never changes playback. In **Advanced → Computer sound**, the cog opens **Use Mac speakers for both computers**. Clear it to select each direction separately. Existing Stop and mute choices take priority. This changes Link’s playback routing and leaves the operating system output selections alone.
 
+To use monitor speakers, select them in **System Settings → Sound → Output** on the Mac and keep **Play through** on **System default** in Link. Link then follows the Mac’s selected output, including when you change it after connecting. Selecting a specific output in Link holds playback for that device if you unplug it. It resumes when the device is available again.
+
 ## Use one keyboard and mouse
 
 On Home, **Advanced → Keyboard & mouse** is one switch for both directions with the selected computer. It is the same switch under either tab. The detailed controls for one-way setups remain available in **More → Keyboard & mouse**. Each owner controls their own permissions.
 
-On two 0.7.18 computers with a saved Home connection and two-way access, either keyboard can type on the desktop with the pointer after a handoff. If you change your mouse’s hardware selector, move it on the new computer to take control. The previous pointer stays hidden. Link does not need to know your channel numbers. The shared keyboard returns locally on release, disconnect, lock or loss of permission.
+On two computers running 0.7.18 or later with a saved Home connection and two-way access, either keyboard can type on the desktop with the pointer after a handoff. If you change your mouse’s hardware selector, move it on the new computer to take control. The previous pointer stays hidden. Link does not need to know your channel numbers. The shared keyboard returns locally on release, disconnect, lock or loss of permission.
 
 ### Locked computers
 

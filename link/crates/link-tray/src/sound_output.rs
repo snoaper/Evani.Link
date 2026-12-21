@@ -12,6 +12,10 @@ pub(super) const HZ: u32 = 48_000;
 pub(super) const SAMPLES: usize = 960;
 const CAPACITY: usize = SAMPLES * 5;
 
+#[cfg(target_os = "macos")]
+#[path = "mac_speakers.rs"]
+mod mac;
+
 struct Buffer {
     samples: VecDeque<[f32; 2]>,
     phase: u32,
@@ -71,12 +75,26 @@ impl Buffer {
 pub(super) struct Player {
     frames: Arc<Mutex<Buffer>>,
     failed: Arc<AtomicBool>,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(windows)]
     _stream: cpal::Stream,
+    #[cfg(target_os = "macos")]
+    queue: mac::Queue,
 }
 
 impl Player {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(target_os = "macos")]
+    pub(super) fn open(output: Option<&str>) -> Option<Self> {
+        let frames = Arc::new(Mutex::new(Buffer::new()));
+        let failed = Arc::new(AtomicBool::new(false));
+        let queue = mac::Queue::open(output, frames.clone(), failed.clone())?;
+        Some(Self {
+            frames,
+            failed,
+            queue,
+        })
+    }
+
+    #[cfg(windows)]
     pub(super) fn open(output: Option<&str>) -> Option<Self> {
         use cpal::{
             SampleFormat as F,
@@ -124,8 +142,16 @@ impl Player {
         None
     }
 
+    pub(super) fn healthy(&mut self) -> bool {
+        #[cfg(target_os = "macos")]
+        if !self.queue.healthy() {
+            return false;
+        }
+        !self.failed.load(Ordering::Acquire)
+    }
+
     pub(super) fn push(&self, frame: &link_api::mic::AudioRecord) -> bool {
-        if self.failed.load(Ordering::Acquire) || frame.pcm.len() != SAMPLES * 4 {
+        if frame.pcm.len() != SAMPLES * 4 {
             return false;
         }
         self.frames
@@ -136,7 +162,7 @@ impl Player {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 fn build<T>(
     dev: &cpal::Device,
     config: cpal::StreamConfig,

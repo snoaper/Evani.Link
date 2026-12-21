@@ -3445,6 +3445,8 @@ dependencies = [
  "cpal",
  "link-api",
  "link-qos",
+ "objc2-audio-toolbox",
+ "objc2-core-audio-types",
  "serde",
  "serde_json",
  "tauri",

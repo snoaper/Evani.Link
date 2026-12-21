@@ -28,7 +28,11 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
     "$testdir/check-pointer"
     xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ApplicationServices -framework QuartzCore -framework ImageIO \
         -framework UniformTypeIdentifiers -framework CoreGraphics scripts/test-mac-session.m -o "$testdir/check-session"
-    "$testdir/check-session" "$root/link/crates/link-tray/icons/icon.png"
+    if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+        python3 scripts/test-mac-browser.py "$testdir/check-session" "$root/link/crates/link-tray/icons/icon.png"
+    else
+        "$testdir/check-session" "$root/link/crates/link-tray/icons/icon.png"
+    fi
 fi
 xcrun clang -fobjc-arc -fblocks -framework AVFoundation -framework CoreVideo \
     -framework CoreMedia -framework Foundation scripts/test-mac-camera.m -o "$testdir/check-camera"

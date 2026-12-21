@@ -1,6 +1,7 @@
 // Real AppKit panels and a worker-thread release, with no global mouse
 // events. Resolving a destination never writes to the runner's desktop.
 #import "../crates/link-input/native/drag.m"
+#import "../crates/link-input/native/browser.m"
 #include <assert.h>
 
 static void checkSession(const char *sample) {
@@ -82,12 +83,19 @@ static void checkSession(const char *sample) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (!getenv("GITHUB_ACTIONS")) return 0;
-        assert(argc==2);
+        assert(argc==2 || argc==3);
+        if (argc==3) {
+            assert(getenv("RUNNER_ENVIRONMENT") && !strcmp(getenv("RUNNER_ENVIRONMENT"),"github-hosted"));
+            assert(!strncmp(argv[2],"http://127.0.0.1:",strlen("http://127.0.0.1:")));
+        }
         prepare();
-        alarm(18);
+        alarm(36);
         dispatch_semaphore_t done=dispatch_semaphore_create(0);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-            @autoreleasepool { checkSession(argv[1]); }
+            @autoreleasepool {
+                checkSession(argv[1]);
+                if (argc==3) assert(el_open_website(argv[2]));
+            }
             dispatch_semaphore_signal(done);
         });
         while (dispatch_semaphore_wait(done,DISPATCH_TIME_NOW)) el_pump();

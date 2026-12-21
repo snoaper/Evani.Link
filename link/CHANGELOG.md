@@ -9,6 +9,7 @@ gets the next version (see "Versions" in `README.md`). Open About in the app, or
 - Drag a tab or web link through the shared edge and release to open its address in the receiving computer’s default browser. The original stays open. Safari opens when it is the default on the Mac.
 - A click-through badge displays the hostname on the receiving computer. Press Esc or cross back to cancel. No page title, cookies, passwords or browser profile are sent separately.
 - Recognise a browser tab on either side of a mouse handoff, including a tab being dragged back to the computer with the physical mouse. Keep ordinary window moves, resize edges and text selections local.
+- When Edge shortens a loaded page’s address, match the visible text to its full browser URL before handing it over. Preserve the actual scheme, query and fragment.
 - Support Safari’s native URL and title format, verified browser tab controls on macOS, and additional Windows browser controls. Use the site link from the address bar when an application does not expose a tab URL.
 
 ## Home connections, edge alignment and desktop drops, build 0.7.16

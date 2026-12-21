@@ -179,6 +179,101 @@ fn browser_process(hwnd: HWND) -> Option<u32> {
     }
 }
 
+/// Edge often hides the scheme and a leading www. in the unfocused toolbar.
+/// Match that view to the browser's own URL, including its path, query and
+/// fragment. Never invent a scheme, upgrade HTTP or infer the missing path.
+fn matching_page(display: &str, address: &str) -> Option<String> {
+    let address = crate::website::checked(address)?;
+    let (scheme, _) = address.split_once("://")?;
+    let display = display.trim();
+    if display.is_empty()
+        || display.len() > 8192
+        || display.starts_with(['/', '\\'])
+        || display
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\\' | '"'))
+    {
+        return None;
+    }
+    let shown = display.replace(' ', "%20");
+    for prefix in ["", "www."] {
+        let candidate = format!("{scheme}://{prefix}{shown}");
+        if crate::website::checked(&candidate).as_deref() == Some(&address) {
+            return Some(address);
+        }
+    }
+    None
+}
+
+fn complete_address(
+    uia: &IUIAutomation,
+    root: &IUIAutomationElement,
+    display: &str,
+) -> Option<String> {
+    if let Some(full) = crate::website::checked(display) {
+        return Some(full);
+    }
+    if display.is_empty() || display.len() > 8192 {
+        return None;
+    }
+    // SAFETY: this is the foreground browser and this thread's COM client.
+    // In the document-only tree, direct children are top-level documents.
+    // Chromium exposes their URL as the Value property. Never read a text
+    // range, an embedded frame, the contents of the page or the clipboard.
+    unsafe {
+        let documents = uia
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_DocumentControlTypeId.0),
+            )
+            .ok()?;
+        let walker = uia.CreateTreeWalker(&documents).ok()?;
+        let mut page = walker.GetFirstChildElement(root).ok()?;
+        for _ in 0..4 {
+            if !page.CurrentIsPassword().ok()?.as_bool()
+                && let Ok(value) =
+                    page.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                && let Ok(url) = value.CurrentValue()
+                && let Some(address) = matching_page(display, &url.to_string())
+            {
+                return Some(address);
+            }
+            page = walker.GetNextSiblingElement(&page).ok()?;
+        }
+    }
+    None
+}
+
+#[test]
+fn address_requires_a_matching_complete_browser_url() {
+    for (display, url) in [
+        (
+            "127.0.0.1:8080/work%20item?first=a&second=b#detail",
+            "http://127.0.0.1:8080/work%20item?first=a&second=b#detail",
+        ),
+        ("example.org", "https://www.example.org/"),
+        ("example.org/a b?p=42#x", "https://example.org/a%20b?p=42#x"),
+        (
+            "example.org/?next=https://other.example/",
+            "http://example.org/?next=https://other.example/",
+        ),
+    ] {
+        assert_eq!(matching_page(display, url).as_deref(), Some(url));
+    }
+    for (display, url) in [
+        ("example.org/private", "https://wrong.example/private"),
+        ("example.org/a", "https://example.org/b"),
+        ("example.org/", "https://example.org/?private=1"),
+        ("example.org/#a", "https://example.org/#b"),
+        ("example.org", "file:///example.org"),
+        ("search phrase", "https://example.org/"),
+        ("example.org", "https://name:password@example.org/"),
+        ("edge://settings", "https://example.org/"),
+    ] {
+        assert!(matching_page(display, url).is_none());
+    }
+}
+
 /// Called on the catcher's OLE apartment, once at a deliberate crossing.
 pub(super) fn address() -> Option<String> {
     let gesture = PRESS.load(Ordering::Acquire);
@@ -194,8 +289,8 @@ pub(super) fn address() -> Option<String> {
     if gesture == 0 || TAB.load(Ordering::Acquire) != gesture || !active() {
         return None;
     }
-    // SAFETY: all COM calls stay on the calling thread. Search only native
-    // browser toolbars. Never read a document, password or arbitrary edit field.
+    // SAFETY: all COM calls stay on the calling thread. Start only from
+    // a verified native browser toolbar and its address control.
     unsafe {
         let hwnd = GetForegroundWindow();
         let pid = browser_process(hwnd)?;
@@ -257,11 +352,12 @@ pub(super) fn address() -> Option<String> {
                 }
                 let value: IUIAutomationValuePattern =
                     input.GetCurrentPatternAs(UIA_ValuePatternId).ok()?;
-                let url = value.CurrentValue().ok()?.to_string();
+                let display = value.CurrentValue().ok()?.to_string();
+                let url = complete_address(&uia, &root, &display)?;
                 if PRESS.load(Ordering::Acquire) != gesture || GetForegroundWindow() != hwnd {
                     return None;
                 }
-                return crate::website::checked(&url);
+                return Some(url);
             }
         }
     }

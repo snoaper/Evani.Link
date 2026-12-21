@@ -15,8 +15,37 @@ use std::{
 };
 use windows::Win32::{
     System::{Com::*, Variant::VARIANT},
-    UI::{Accessibility::*, WindowsAndMessaging::*},
+    UI::{Accessibility::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
+
+struct TestBrowser(std::process::Child);
+impl Drop for TestBrowser {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn local_mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32) {
+    assert!(edge::in_guest());
+    let event = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    // SAFETY: this test is explicitly gated to the isolated Windows guest.
+    // An unmarked event follows the physical mouse path through the real hook.
+    assert_eq!(
+        unsafe { SendInput(&[event], std::mem::size_of::<INPUT>() as i32) },
+        1
+    );
+}
 
 fn stage(name: &str) {
     eprintln!("Tab handoff test: {name}");
@@ -154,11 +183,13 @@ async fn sandbox_edge_tab_returns_to_the_mouse_owner_through_link() {
     stage("loading the local test tab");
     let temp = tempfile::tempdir().unwrap();
     let url = test_page();
-    let mut browser = edge::sandbox_browser(&temp.path().join("guard"))
-        .arg(format!("--user-data-dir={}", temp.path().display()))
-        .args([url.as_str(), "about:blank"])
-        .spawn()
-        .unwrap();
+    let _browser = TestBrowser(
+        edge::sandbox_browser(&temp.path().join("guard"))
+            .arg(format!("--user-data-dir={}", temp.path().display()))
+            .args([url.as_str(), "about:blank"])
+            .spawn()
+            .unwrap(),
+    );
     let tab = std::thread::spawn(find_tab).join().unwrap();
     stage("controlling Windows with the paired mouse");
     cross(&p).await;
@@ -193,13 +224,48 @@ async fn sandbox_edge_tab_returns_to_the_mouse_owner_through_link() {
     stage("releasing on the controller");
     press(false);
     tokio::time::sleep(Duration::from_millis(350)).await;
-    let _ = browser.kill();
-    let _ = browser.wait();
     stage("checking the returned website");
     assert_eq!(badge.as_deref(), Some("127.0.0.1"));
     assert!(!p.a.source.grabbed());
-    assert_eq!(p.a.drag.opened.lock().unwrap().as_slice(), [url]);
+    assert_eq!(p.a.drag.opened.lock().unwrap().as_slice(), [url.as_str()]);
     assert!(p.a.drag.website_badge.lock().unwrap().is_none());
-    stage("verified");
     println!("A paired mouse picked up a loaded Edge tab. Exact URL delivered once on release.");
+
+    // Now switch to the Windows mouse and use the exact same tab. This
+    // exercises the other sender, receiver and button release paths.
+    stage("switching to the Windows mouse");
+    let mut cfg = p.b.svc.config();
+    cfg.layout = vec![(p.b.host.peer, Side::Left)];
+    p.b.svc.set_config(cfg);
+    until("ready for Windows mouse", 5000, || {
+        peer_state(&p.b.svc) == Some(PeerState::Ready)
+    })
+    .await;
+    local_mouse(MOUSEEVENTF_MOVE, 4, 0);
+    let tab = std::thread::spawn(find_tab).join().unwrap();
+    sink.warp(tab.0, tab.1);
+    tokio::time::sleep(Duration::from_millis(130)).await;
+    local_mouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    for i in 0..85 {
+        if p.a.drag.website_badge.lock().unwrap().is_some() {
+            break;
+        }
+        local_mouse(MOUSEEVENTF_MOVE, -16, if i < 8 { 16 } else { 0 });
+        tokio::time::sleep(Duration::from_millis(18)).await;
+    }
+    let badge = p.a.drag.website_badge.lock().unwrap().clone();
+    let prior = p.a.drag.opened.lock().unwrap().len();
+    local_mouse(MOUSEEVENTF_LEFTUP, 0, 0);
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert_eq!(prior, 1);
+    assert_eq!(badge.as_deref(), Some("127.0.0.1"));
+    assert_eq!(
+        p.a.drag.opened.lock().unwrap().as_slice(),
+        [url.as_str(), url.as_str()]
+    );
+    assert!(p.a.drag.website_badge.lock().unwrap().is_none());
+    p.b.svc.release();
+    stage("verified");
+    println!("The Windows mouse dragged the same tab. Exact URL delivered once on release.");
 }

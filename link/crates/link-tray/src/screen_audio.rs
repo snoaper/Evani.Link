@@ -3,7 +3,11 @@
 use crate::Shared;
 use link_api::{Client, DeviceId, mic::MicRecord};
 use serde::Serialize;
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 #[path = "sound_output.rs"]
@@ -289,6 +293,35 @@ fn retry_delay(failures: u32) -> Duration {
     Duration::from_millis(300 * (1 << failures.min(4)))
 }
 
+// A permanent speaker is normally connected all day. A stream of silence
+// should neither look like audible playback nor postpone idle updates.
+#[derive(Default)]
+struct Playback {
+    last_signal: Option<Instant>,
+}
+
+impl Playback {
+    fn observe(&mut self, pcm: &[u8], now: Instant) -> Option<&'static str> {
+        let audible = pcm
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|s| i16::from_le_bytes(*s).unsigned_abs() > 32);
+        if audible {
+            if self.last_signal.replace(now).is_none() {
+                return Some("playing");
+            }
+        } else if self
+            .last_signal
+            .is_some_and(|last| now.duration_since(last) >= Duration::from_secs(2))
+        {
+            self.last_signal = None;
+            return Some("quiet");
+        }
+        None
+    }
+}
+
 async fn monitor(
     client: &Client,
     id: &DeviceId,
@@ -305,6 +338,7 @@ async fn monitor(
             client.screen_sound(id).await
         };
         let mut player = None;
+        let mut activity = Playback::default();
         if let Ok(mut stream) = result {
             while let Ok(Some(Ok(record))) =
                 tokio::time::timeout(Duration::from_secs(12), stream.next()).await
@@ -332,7 +366,8 @@ async fn monitor(
                             break;
                         }
                         failures = 0;
-                        update("playing");
+                        activity = Playback::default();
+                        update("quiet");
                     }
                     MicRecord::Json(v) if v["type"] == "paused" => {
                         player = None;
@@ -350,8 +385,13 @@ async fn monitor(
                         }
                         _ => break,
                     },
-                    MicRecord::Audio(block) if !player.as_ref().is_some_and(|p| p.push(&block)) => {
-                        break;
+                    MicRecord::Audio(block) => {
+                        if !player.as_ref().is_some_and(|p| p.push(&block)) {
+                            break;
+                        }
+                        if let Some(state) = activity.observe(&block.pcm, Instant::now()) {
+                            update(state);
+                        }
                     }
                     _ => {}
                 }
@@ -367,6 +407,23 @@ async fn monitor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn permanent_speakers_are_idle_between_tracks_but_stay_connected() {
+        let now = Instant::now();
+        let mut a = Playback::default();
+        assert_eq!(a.observe(&[0, 0, 0, 0], now), None);
+        assert_eq!(a.observe(&[0, 0, 1, 1], now), Some("playing"));
+        assert_eq!(a.observe(&[0, 0, 0, 0], now + Duration::from_secs(1)), None);
+        assert_eq!(
+            a.observe(&[0, 0, 0, 0], now + Duration::from_secs(2)),
+            Some("quiet")
+        );
+        assert_eq!(a.observe(&[0, 0], now + Duration::from_secs(30)), None);
+        assert_eq!(
+            a.observe(&[0, 2, 0, 0], now + Duration::from_secs(45)),
+            Some("playing")
+        );
+    }
     #[test]
     fn reconnect_after_long_disconnect_keeps_a_bounded_delay() {
         assert_eq!(retry_delay(1), Duration::from_millis(600));

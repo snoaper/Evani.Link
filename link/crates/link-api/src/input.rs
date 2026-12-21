@@ -121,6 +121,8 @@ pub enum InputDevice {
     Keyboard,
     Control,
     Clipboard,
+    /// One saved, two-way keyboard and mouse for this pairing.
+    KeyboardMouse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,6 +280,10 @@ impl InputSettings {
                     InputDevice::Keyboard => flags.keyboard = choice.allowed,
                     InputDevice::Clipboard => flags.clipboard = choice.allowed,
                     InputDevice::Control => p.allowed = choice.allowed,
+                    InputDevice::KeyboardMouse => {
+                        p.allowed = choice.allowed;
+                        flags.keyboard = choice.allowed;
+                    }
                 }
             }
             enabled |= flags.keyboard || p.allowed;
@@ -684,6 +690,13 @@ mod tests {
         assert_eq!(reload, s);
         assert!(s.choose(&[], &change(InputDevice::Keyboard, true)).is_err());
         assert_eq!(reload, s);
+        s.choose(&peers, &change(InputDevice::KeyboardMouse, true))
+            .unwrap();
+        assert!(s.enabled && s.peer(&a).allowed && s.sharing_for(&s.peer(&a)).keyboard);
+        assert!(!s.peer(&b).allowed && !s.sharing_for(&s.peer(&b)).keyboard);
+        s.choose(&peers, &change(InputDevice::KeyboardMouse, false))
+            .unwrap();
+        assert!(!s.enabled && !s.peer(&a).allowed && s.sharing_for(&s.peer(&a)).clipboard);
     }
 
     #[test]

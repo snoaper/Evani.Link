@@ -80,7 +80,7 @@ fn home(state: LinkState, path: &PathStatus) -> bool {
 }
 
 impl Product {
-    pub(super) fn saved_screen_target(&self) -> Option<EndpointId> {
+    pub(crate) fn saved_screen_target(&self) -> Option<EndpointId> {
         self.auto_share
             .get()
             .as_ref()

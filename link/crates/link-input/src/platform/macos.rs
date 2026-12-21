@@ -13,7 +13,8 @@
 //! - Events this computer posts carry [`INJECTED_MARK`] in their user-data field;
 //!   the tap passes them on.
 //! - Nothing is injected while the screen is locked, without the permission, or
-//!   while a password field has Secure Keyboard Entry on.
+//!   while a password field has Secure Keyboard Entry on. A confirmed
+//!   unlocked app can keep ordinary pointing with keyboard sharing paused.
 //! - Lag (0.6.10, a tester's Mac and PC): a cursor warp makes macOS ignore the
 //!   Mac's own mouse for about a quarter of a second unless the mouse is attached
 //!   to the cursor again straight after, so every warp here is followed by that
@@ -34,7 +35,7 @@ use std::{
     ffi::c_void,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -64,6 +65,8 @@ use crate::layout::{Monitor, Rect};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
+    fn el_hardware_left() -> bool;
+    fn el_regular_app_on_console() -> bool;
     fn el_tab_button(down: bool, x: i32, y: i32);
     fn el_park(hide: bool);
     fn el_cursor_hold(x: i32, y: i32);
@@ -301,6 +304,8 @@ fn pointer() -> Option<(i32, i32)> {
 
 /// Shared between the tap callback and the service side.
 struct TapShared {
+    desk_keyboard: AtomicBool,
+    local_motion: AtomicU32,
     ownership: Mutex<()>,
     grabbing: AtomicBool,
     pin_x: AtomicI32,
@@ -365,6 +370,29 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
         return CallbackResult::Keep;
     }
     if !grabbing
+        && e.get_integer_value_field(EventField::EVENT_SOURCE_STATE_ID)
+            == CGEventSourceStateID::HIDSystemState as i64
+    {
+        match ty {
+            CGEventType::MouseMoved
+            | CGEventType::LeftMouseDragged
+            | CGEventType::RightMouseDragged
+            | CGEventType::OtherMouseDragged
+                if e.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X) != 0
+                    || e.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y) != 0 =>
+            {
+                s.local_motion.fetch_add(1, Ordering::Relaxed);
+            }
+            CGEventType::LeftMouseDown
+            | CGEventType::OtherMouseDown
+            | CGEventType::RightMouseDown
+            | CGEventType::ScrollWheel => {
+                s.local_motion.fetch_add(3, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+    }
+    if !grabbing
         && matches!(
             ty,
             CGEventType::MouseMoved
@@ -381,6 +409,8 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
     if grabbing {
         in_use();
     }
+    let desk_key =
+        !grabbing && PARKED.load(Ordering::Acquire) && s.desk_keyboard.load(Ordering::Acquire);
     let keep_or_drop = |grab: bool| {
         if grab {
             CallbackResult::Drop
@@ -467,6 +497,10 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
             let Some(key) = from_mac(code) else {
                 return keep_or_drop(grabbing);
             };
+            if desk_key {
+                emit(s, Captured::DeskKey { key, down });
+                return CallbackResult::Drop;
+            }
             emit(s, Captured::Key { key, down });
             if grabbing && !down {
                 let mut p = s.pass_up.lock().unwrap_or_else(|p| p.into_inner());
@@ -494,6 +528,10 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
                     true
                 }
             };
+            if desk_key {
+                emit(s, Captured::DeskKey { key, down });
+                return CallbackResult::Drop;
+            }
             emit(s, Captured::Key { key, down });
             keep_or_drop(grabbing)
         }
@@ -517,6 +555,8 @@ impl TapSource {
     pub fn new() -> TapSource {
         TapSource {
             shared: Arc::new(TapShared {
+                desk_keyboard: AtomicBool::new(false),
+                local_motion: AtomicU32::new(0),
                 ownership: Mutex::new(()),
                 grabbing: AtomicBool::new(false),
                 pin_x: AtomicI32::new(0),
@@ -533,6 +573,7 @@ impl TapSource {
     }
 
     fn tear_down(shared: &TapShared) {
+        shared.desk_keyboard.store(false, Ordering::Release);
         shared.stop.store(true, Ordering::Relaxed);
         PARKED.store(false, Ordering::Release);
         release_hold(shared, None);
@@ -550,6 +591,16 @@ impl TapSource {
 }
 
 impl InputSource for TapSource {
+    fn desk_keyboard(&self, enabled: bool) {
+        self.shared.desk_keyboard.store(enabled, Ordering::Release);
+    }
+    fn local_motion(&self) -> u32 {
+        self.shared.local_motion.load(Ordering::Relaxed)
+    }
+    fn hardware_left(&self) -> Option<bool> {
+        // SAFETY: read-only HID button state, never the clipboard or keyboard.
+        Some(unsafe { el_hardware_left() })
+    }
     fn accessibility_trusted(&self) -> Option<bool> {
         Some(trusted())
     }
@@ -636,16 +687,17 @@ impl InputSource for TapSource {
                     .run_loop
                     .store(rl.as_concrete_TypeRef() as usize, Ordering::Relaxed);
                 tap.enable();
-                // When macOS allows it, consume only held movement before
-                // the WindowServer cursor advances. Keep all normal local
-                // movement and all keyboard/buttons on the existing session
-                // tap. Dropping a move here prevents duplicate forwarding.
+                // While controlling, take the genuine left release before
+                // AppKit's drag loop can consume it. A tagged synthetic release
+                // still passes through. Dropping a handled event here prevents
+                // duplicate forwarding on the session tap.
                 let early_shared = shared.clone();
                 let motion_tap = CGEventTap::new(
                     CGEventTapLocation::HID,
                     CGEventTapPlacement::HeadInsertEventTap,
                     CGEventTapOptions::Default,
                     vec![
+                        CGEventType::LeftMouseUp,
                         CGEventType::MouseMoved,
                         CGEventType::LeftMouseDragged,
                         CGEventType::RightMouseDragged,
@@ -692,9 +744,13 @@ impl InputSource for TapSource {
                                 emit(&shared, Captured::Lost(LostReason::PermissionRevoked));
                                 return;
                             }
-                            if shared.grabbing.load(Ordering::Acquire) && screen_locked() {
+                            if (shared.grabbing.load(Ordering::Acquire)
+                                || shared.desk_keyboard.load(Ordering::Acquire))
+                                && screen_locked()
+                            {
                                 // Clear the native hold independently of network tasks.
                                 // A late return must not warp the lock screen.
+                                shared.desk_keyboard.store(false, Ordering::Release);
                                 release_hold(&shared, None);
                                 emit(&shared, Captured::Desktop(Desk::Locked));
                             }
@@ -1044,9 +1100,14 @@ fn blocked_now() -> Option<Blocked> {
     if screen_locked() {
         return Some(Blocked::Locked);
     }
-    // SAFETY: plain call.
+    // SAFETY: both checks are read-only. Only a regular application in
+    // the unlocked console session qualifies for pointer-only use.
     if unsafe { IsSecureEventInputEnabled() } {
-        return Some(Blocked::SecureInput);
+        return Some(if unsafe { el_regular_app_on_console() } {
+            Blocked::SecureInput
+        } else {
+            Blocked::SecureDesktop
+        });
     }
     None
 }

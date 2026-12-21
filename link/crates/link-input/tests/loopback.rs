@@ -64,6 +64,7 @@ fn addr_of(ep: &Endpoint) -> EndpointAddr {
 type Shelf = Arc<Mutex<HashMap<u64, Vec<(String, PathBuf)>>>>;
 
 struct TestHost {
+    shared_keyboard: AtomicBool,
     name: String,
     peer: EndpointId,
     conn: Mutex<Option<Connection>>,
@@ -87,6 +88,9 @@ struct TestHost {
 }
 
 impl Host for TestHost {
+    fn shared_keyboard(&self, _peer: &EndpointId) -> bool {
+        self.shared_keyboard.load(Ordering::SeqCst)
+    }
     fn sharing_pointer(&self, peer: &EndpointId) -> bool {
         *peer == self.peer && self.screen_grant.load(Ordering::SeqCst)
     }
@@ -243,6 +247,7 @@ fn make_with_system(
     let clip = MemoryClipboard::default();
     let drag = SyntheticDrag::default();
     let host = Arc::new(TestHost {
+        shared_keyboard: AtomicBool::new(false),
         name: name.into(),
         peer,
         conn: Mutex::new(None),
@@ -1485,6 +1490,318 @@ async fn drag_back_carries_thumbnail_and_bytes_on_the_same_mouse() {
             std::fs::read(dest.path().join(item)).unwrap()
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_tab_hardware_release_ends_the_badge_on_either_mouse_path() {
+    let url = "https://example.org/hotel?place=one#details";
+    for returning in [false, true] {
+        let p = ready_pair().await;
+        if returning {
+            cross(&p).await;
+            tokio::time::sleep(Duration::from_millis(240)).await;
+            *p.b.drag.website.lock().unwrap() = Some(url.into());
+            p.a.source.feed(Captured::Button {
+                button: link_input::proto::Button::Left,
+                down: true,
+            });
+            until("remote button", 2000, || {
+                p.b.sink
+                    .events()
+                    .contains(&Injected::Button(link_input::proto::Button::Left, true))
+            })
+            .await;
+            p.a.source.log.lock().unwrap().hardware_left = Some(true);
+            press_back(&p).await;
+        } else {
+            p.a.source.log.lock().unwrap().hardware_left = Some(true);
+            *p.a.drag.website.lock().unwrap() = Some(url.into());
+            p.a.drag.left.store(true, Ordering::SeqCst);
+            cross(&p).await;
+        }
+        let receiver = if returning { &p.a.drag } else { &p.b.drag };
+        until("website preview", 2000, || {
+            receiver.website_badge.lock().unwrap().is_some()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(receiver.opened.lock().unwrap().is_empty());
+        // A browser swallowed the regular event. Only the hardware changed.
+        p.a.source.log.lock().unwrap().hardware_left = Some(false);
+        until("hardware release", 1500, || {
+            receiver.opened.lock().unwrap().len() == 1
+        })
+        .await;
+        assert!(receiver.website_badge.lock().unwrap().is_none());
+        p.a.source.feed(Captured::Button {
+            button: link_input::proto::Button::Left,
+            down: false,
+        });
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        assert_eq!(receiver.opened.lock().unwrap().as_slice(), [url]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_tab_never_auto_opens_on_an_unconfirmed_or_cancelled_button() {
+    let p = ready_pair().await;
+    p.a.source.log.lock().unwrap().hardware_left = Some(false);
+    *p.a.drag.website.lock().unwrap() = Some("https://example.org/".into());
+    p.a.drag.left.store(true, Ordering::SeqCst);
+    cross(&p).await;
+    until("badge", 2000, || {
+        p.b.drag.website_badge.lock().unwrap().is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(p.b.drag.opened.lock().unwrap().is_empty());
+    p.a.source.log.lock().unwrap().hardware_left = Some(true);
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    p.a.source.key(Key::ESCAPE, true);
+    p.a.source.key(Key::ESCAPE, false);
+    until("cancelled", 1000, || {
+        p.b.drag.website_badge.lock().unwrap().is_none()
+    })
+    .await;
+    p.a.source.log.lock().unwrap().hardware_left = Some(false);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(p.b.drag.opened.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_to_windows_hardware_switch_frees_the_edge_without_a_manual_release() {
+    let p = ready_pair().await;
+    let mut b = p.b.svc.config();
+    b.layout = vec![(p.b.host.peer, Side::Left)];
+    p.b.svc.set_config(b);
+    until("both senders", 5000, || {
+        peer_state(&p.b.svc) == Some(PeerState::Ready)
+    })
+    .await;
+    cross(&p).await;
+    tokio::time::sleep(Duration::from_millis(180)).await;
+    p.a.source.move_by(81, 22);
+    p.b.source.move_by(12, 2);
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(
+        p.a.source.grabbed(),
+        "a warp or injected event cannot take over"
+    );
+    let warps = p.a.source.log.lock().unwrap().warps.len();
+    p.b.source.log.lock().unwrap().local_motion += 3;
+    p.b.source.move_by(14, 3);
+    until("position one is active", 1500, || {
+        !p.a.source.grabbed() && p.b.svc.status().mode == Mode::Ready
+    })
+    .await;
+    assert!(p.a.source.log.lock().unwrap().parked);
+    assert_eq!(p.a.source.log.lock().unwrap().warps.len(), warps);
+    p.b.source.feed(Captured::Move {
+        pos: (0, 400),
+        delta: Some((-5, 0)),
+    });
+    for _ in 0..10 {
+        p.b.source.move_by(-8, 0);
+    }
+    until("Windows can cross back", 2500, || {
+        p.b.source.grabbed() && matches!(p.a.svc.status().mode, Mode::Controlled(_))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    p.a.source.log.lock().unwrap().local_motion += 3;
+    p.a.source.move_by(11, 2);
+    until("position three is active again", 1500, || {
+        !p.b.source.grabbed() && p.a.svc.status().mode == Mode::Ready
+    })
+    .await;
+    assert!(p.b.source.log.lock().unwrap().parked);
+    assert!(!p.a.source.log.lock().unwrap().parked);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_separate_keyboard_follows_only_the_active_saved_mouse_pair() {
+    let p = ready_pair().await;
+    for pc in [&p.a, &p.b] {
+        pc.host.shared_keyboard.store(true, Ordering::SeqCst);
+    }
+    let mut b = p.b.svc.config();
+    b.layout = vec![(p.b.host.peer, Side::Left)];
+    p.b.svc.set_config(b);
+    until("ready for both directions", 5000, || {
+        peer_state(&p.b.svc) == Some(PeerState::Ready)
+    })
+    .await;
+    cross(&p).await;
+    tokio::time::sleep(Duration::from_millis(240)).await;
+    press_back(&p).await;
+    until("keyboard follows pointer home", 2000, || {
+        p.b.source.log.lock().unwrap().desk_keyboard
+    })
+    .await;
+    assert!(!p.b.source.grabbed());
+    assert!(p.b.source.log.lock().unwrap().parked);
+    p.b.source.key(Key::A, true);
+    p.b.source.key(Key::A, false);
+    until("typing at cursor", 2000, || {
+        p.a.sink.events().contains(&Injected::Key(Key::A, false))
+    })
+    .await;
+    assert!(
+        !p.b.source
+            .log
+            .lock()
+            .unwrap()
+            .seen
+            .iter()
+            .any(|(k, _)| *k == Key::A)
+    );
+    assert!(p.a.sink.events().contains(&Injected::Key(Key::A, true)));
+    p.b.source.key(Key::LEFT_SHIFT, true);
+    until("modifier follows too", 2000, || {
+        p.a.sink
+            .events()
+            .contains(&Injected::Key(Key::LEFT_SHIFT, true))
+    })
+    .await;
+    p.b.source.log.lock().unwrap().local_motion += 3;
+    p.b.source.move_by(45, 0);
+    until("switch returns held keys", 2000, || {
+        p.a.sink
+            .events()
+            .contains(&Injected::Key(Key::LEFT_SHIFT, false))
+    })
+    .await;
+    p.b.source.key(Key::LEFT_SHIFT, false);
+    until("inactive cursor hidden", 2000, || {
+        p.a.source.log.lock().unwrap().desk_keyboard
+    })
+    .await;
+    p.a.source.key(Key::S, true);
+    p.a.source.key(Key::S, false);
+    until("other keyboard follows", 2000, || {
+        p.b.sink.events().contains(&Injected::Key(Key::S, false))
+    })
+    .await;
+    assert!(!p.b.source.log.lock().unwrap().desk_keyboard);
+    p.b.sink.set_blocked(Some(Blocked::Locked));
+    p.a.source.key(Key::C, true);
+    p.a.source.key(Key::C, false);
+    until("locked desktop returns keyboard", 2000, || {
+        !p.a.source.log.lock().unwrap().desk_keyboard
+    })
+    .await;
+    assert!(!p.b.sink.events().contains(&Injected::Key(Key::C, true)));
+    assert!(!p.a.source.log.lock().unwrap().parked);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_shared_keyboard_does_not_redirect_after_release_or_a_missing_grant() {
+    for enabled in [false, true] {
+        let p = ready_pair().await;
+        p.a.host.shared_keyboard.store(enabled, Ordering::SeqCst);
+        p.b.host.shared_keyboard.store(enabled, Ordering::SeqCst);
+        let mut b = p.b.svc.config();
+        b.layout = vec![(p.b.host.peer, Side::Left)];
+        p.b.svc.set_config(b);
+        until("paired", 5000, || {
+            peer_state(&p.b.svc) == Some(PeerState::Ready)
+        })
+        .await;
+        cross(&p).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        press_back(&p).await;
+        until("crossed", 2000, || !p.a.source.grabbed()).await;
+        if enabled {
+            until("follows", 2000, || {
+                p.b.source.log.lock().unwrap().desk_keyboard
+            })
+            .await;
+            p.b.svc.release();
+            until("local release", 2000, || {
+                !p.b.source.log.lock().unwrap().desk_keyboard
+            })
+            .await;
+        }
+        p.b.source.key(Key::A, true);
+        p.b.source.key(Key::A, false);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(
+            p.b.source
+                .log
+                .lock()
+                .unwrap()
+                .seen
+                .contains(&(Key::A, true))
+        );
+        assert!(!p.a.sink.events().contains(&Injected::Key(Key::A, true)));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_secure_app_keeps_only_the_pointer_and_a_real_lock_still_hands_back() {
+    let p = ready_pair().await;
+    p.b.sink.set_blocked(Some(Blocked::SecureInput));
+    cross(&p).await;
+    until("controller knows typing is protected", 2000, || {
+        p.a.svc
+            .status()
+            .notice
+            .is_some_and(|s| s.contains("Typing is protected"))
+    })
+    .await;
+    p.b.sink.take();
+    p.a.source.move_by(41, 8);
+    p.a.source.key(Key::A, true);
+    p.a.source.key(Key::A, false);
+    p.a.source.feed(Captured::Button {
+        button: Button::Left,
+        down: true,
+    });
+    p.a.source.feed(Captured::Button {
+        button: Button::Left,
+        down: false,
+    });
+    until("ordinary mouse click reached the app", 1500, || {
+        p.b.sink
+            .events()
+            .contains(&Injected::Button(Button::Left, false))
+    })
+    .await;
+    let protected = p.b.sink.take();
+    assert!(protected.iter().any(|e| matches!(e, Injected::Move(..))));
+    assert!(!protected.iter().any(|e| matches!(e, Injected::Key(..))));
+    p.b.sink.set_blocked(None);
+    until("normal keys resumed", 1500, || {
+        p.a.svc
+            .status()
+            .notice
+            .is_some_and(|s| s.contains("Keyboard and mouse are ready"))
+    })
+    .await;
+    p.a.source.key(Key::C, true);
+    p.a.source.key(Key::C, false);
+    until("keys delivered once unlocked", 1500, || {
+        p.b.sink.events().contains(&Injected::Key(Key::C, false))
+    })
+    .await;
+    p.b.sink.set_blocked(Some(Blocked::Locked));
+    until(
+        "operating system lock releases the controller",
+        2000,
+        || !p.a.source.grabbed(),
+    )
+    .await;
+    assert!(p.b.svc.status().mode == Mode::Ready);
+    p.b.sink.take();
+    p.a.source.move_by(20, 0);
+    p.a.source.key(Key::S, true);
+    p.a.source.key(Key::S, false);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(p.b.sink.events().is_empty());
+    p.b.sink.set_blocked(None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    cross(&p).await;
+    assert!(p.a.source.grabbed());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

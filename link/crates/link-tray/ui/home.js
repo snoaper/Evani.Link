@@ -190,7 +190,8 @@ function homeSwitch(kind, on, label, disabled = false) {
   const saved=editingChoices(home.peer)
   const field=choiceField[kind]
   if (saved && field) {
-    on=saved[field] || (kind==='send-sound' && saved.speaker)
+    on=kind==='keyboard_mouse' ? saved.keyboard && saved.control :
+      saved[field] || (kind==='send-sound' && saved.speaker)
     disabled=false
   }
   return `<button class="home-switch" role="switch" aria-label="${esc(label)}" aria-checked="${!!on}" data-toggle="${kind}" ${disabled || home.pending.has(kind) ? 'disabled' : ''}><span></span></button>`
@@ -204,15 +205,16 @@ function mediaAvailable(kind, id) {
 
 function shareRows(peer, name, input, mobile) {
   const receive = home.direction === 'receive'
-  const role = receive ? 'control' : 'keyboard'
+  const role = 'keyboard_mouse'
   const narrow = !!input?.sharing
-  const on = receive ? kvm.input?.enabled && input?.allowed : input?.sharing?.keyboard
+  const on = kvm.input?.enabled && input?.allowed && input?.sharing?.keyboard
   const unavailable = !narrow || !kvm.input?.premium
-  const waiting = input?.state === 'refused' && !receive && on && kvm.input?.mode !== 'controlled'
-  const label = receive ? 'Allow ' + name + ' to control this computer' : 'Send keyboard and mouse to ' + name
+  const waiting = input?.state === 'refused' && on && kvm.input?.mode !== 'controlled'
+  const label = 'Use one keyboard and mouse in both directions with ' + name
   const hint = unavailable ? (narrow ? 'Requires Evani Premium' : 'Update Evani.Link on this computer') :
-    waiting ? 'On ' + name + ', allow this computer under Use from.' :
-    receive ? 'Allow ' + name + ' to control this computer.' : ''
+    waiting ? input.text || 'Check keyboard and mouse access on ' + name :
+    on ? 'Both directions · Typing follows the pointer' :
+    input?.allowed || input?.sharing?.keyboard ? 'One direction enabled · Turn on for both' : 'Use either mouse and keyboard'
   let rows = quickRows(peer,name) + homeRow('keyboard', homeSwitch(role, on, label, unavailable && !on), hint)
   const copied = kvm.clip?.peers?.find(x => x.peer.id === peer.id)
   if (receive) {
@@ -554,7 +556,7 @@ async function keychainAction(action) {
 // The user's last Advanced selection is distinct from the current availability
 // of the other computer. Store only booleans scoped to both IDs and pairing.
 const connectionChoices = new Map()
-const choiceField = {keyboard:'keyboard',control:'control',clipboard:'clipboard',camera:'camera',
+const choiceField = {keyboard_mouse:'keyboard',keyboard:'keyboard',control:'control',clipboard:'clipboard',camera:'camera',
   mic:'mic','use-mic':'receiveMic','share-screen':'screen','view-screen':'view',
   'send-sound':'sound','play-sound':'listen'}
 function editingChoices(id) {
@@ -567,6 +569,7 @@ function editSavedSwitch(id, kind, enabled) {
   const field=choiceField[kind]
   if (!field || !prior) return false
   const next={...prior,[field]:enabled}
+  if(kind==='keyboard_mouse') next.control=enabled
   if (kind==='send-sound') {
     next.speaker=enabled
     next.follow=false
@@ -600,13 +603,13 @@ function currentChoices(id,share=screens.share) {
   if (!item?.sharing || !grants || !share) return null
   const saved=share.reconnect_to?.id===id
   const screen=saved ? share.reconnect_screen : share.sharing && share.screen_to?.id===id
-  const speaker=saved ? share.reconnect_speaker : share.sound_to?.id===id && pointerAudio.sending!==id
-  const listen=rememberedAudio(id,'listen') || (screenAudioStates.get(id)?.standalone && pointerAudio.playing!==id)
+  const speaker=saved ? share.reconnect_speaker : share.sound_to?.id===id
+  const listen=wantsSpeaker(id) || screenAudioStates.get(id)?.standalone
   return {keyboard:item.sharing.keyboard,control:item.allowed,clipboard:item.sharing.clipboard,
     screen,sound:screen && (saved ? share.reconnect_sound : share.sound),speaker,listen,
     view:rememberedAudio(id,'view'),camera:grants.camera && home.camera?.sharing!==false,
     mic:grants.mic && home.mic?.sharing!==false,receiveMic:home.micSetup?.preferences?.receive===id,
-    follow:!speaker && !listen && rememberedAudio(id,'follow',true)}
+    follow:false}
 }
 async function keepAdvanced(id) {
   if (selectedComputer()?.id!==id || state.down || state.status?.paused || home.pending.has('disconnect')) return
@@ -632,7 +635,7 @@ function simplifiedButton(settings = false) {
   const info = home.peripherals?.peers?.find(x => x.id === id)
   const name = esc(homePeerName(peer,state.peers))
   const ready = p?.allowed && p.sharing?.keyboard && p.sharing.clipboard &&
-    screens.share?.screen_to?.id === id && screens.share?.sound && screens.share?.sharing &&
+    screens.share?.screen_to?.id === id && (screens.share?.sound || wantsSpeaker(id)) && screens.share?.sharing &&
     ['camera','mic'].every(kind => home.peripherals?.supports?.[kind] === false || info?.media?.[kind])
   const busy = home.pending.has('simplified')
   const offline = peer.link !== 'ready' || state.status?.paused || info?.state === 'not_home_network'
@@ -668,19 +671,35 @@ async function simplified(id, remember = false, choices = null) {
       if (!valid()) throw new Error('The selected computer changed. Check the switches on Home.')
       try { await run() } catch (e) { errors.push(label + ' — ' + (e.message || String(e))) }
     }
-    for (const device of ['keyboard','control','clipboard']) {
+    const both = !choices || (choices.keyboard && choices.control)
+    const devices = both ? ['keyboard_mouse','clipboard'] : ['keyboard','control','clipboard']
+    for (const device of devices) {
+      if (device==='keyboard_mouse') {
+        if (!(peer.allowed && input.enabled && peer.sharing.keyboard)) {
+          await step('Keyboard and mouse',async()=>{
+            homeUpdate('input',await api('PUT','/v1/input',{share:{id,device,allowed:true}}))
+          })
+        }
+        continue
+      }
       if (choices && !choices[device]) continue
       if (device === 'control' ? peer.allowed && input.enabled : peer.sharing[device]) continue
       await step(device === 'control' ? 'Remote mouse' : deviceNames[device], async () => {
         homeUpdate('input', await api('PUT','/v1/input',{share:{id,device,allowed:true}}))
       })
     }
+    const role=fixedSpeakerRole(id)
     const screen = choices ? choices.screen : true
-    const sound = choices ? choices.sound : true
+    const sound = choices ? choices.sound : role!=='listen'
+    const speaker = choices ? choices.speaker || (choices.follow && choices.sound && role==='send') : role==='send'
+    const listen = choices ? choices.listen || (choices.follow && choices.sound && role==='listen') : role==='listen'
     if (remember || !share.sharing || !share.sound) await step('Screen and sound', () =>
       shareChange({sharing:screen, to:id, sound:screen && sound, ...(remember ? {reconnect:true} : {})}))
-    if (choices?.speaker && share.sound_to?.id!==id) await step('Computer sound',()=>sendSpeaker(id))
-    if (choices?.receiveMic && home.micSetup?.preferences?.receive!==id) {
+    if (speaker && share.sound_to?.id!==id) await step('Computer sound',()=>sendSpeaker(id))
+    const borrowMic = choices ? choices.receiveMic :
+      deskSpeakerRole(id)==='listen' && home.micSetup?.installed && mediaAvailable('mic',id) &&
+      !home.micSetup?.preferences?.receive && !home.micSetup?.preferences?.follow
+    if (borrowMic && home.micSetup?.preferences?.receive!==id) {
       await step('Microphone for calls',async()=>{
         await refreshMicSetup()
         const current=home.micSetup?.preferences?.receive
@@ -702,7 +721,9 @@ async function simplified(id, remember = false, choices = null) {
             setup?.inputs?.find(x => x.system_default) || setup?.inputs?.[0]
           if (!source) throw new Error('Choose a microphone on Home.')
           if (!valid()) throw new Error('The selected computer changed.')
-          const follow = choices ? !!prefs.follow : !!setup.installed && !prefs.receive
+          // Both computers keep the same mic irrespective of pointer location.
+          // An explicit Advanced choice remains available for other setups.
+          const follow = !!choices && !!prefs.follow
           if (source.id !== prefs.input || follow !== prefs.follow)
             await configureMic({action:'choose', input:source.id, follow, mouse:follow ? prefs.mouse || null : null})
         }
@@ -713,16 +734,12 @@ async function simplified(id, remember = false, choices = null) {
     }
     if (remember && valid()) {
       rememberAudio(id,'disconnected',false)
-      rememberAudio(id, 'follow', choices ? choices.follow : true)
-      if (choices?.listen) rememberAudio(id,'listen',true)
+      rememberAudio(id,'listen',!!listen)
       if (choices?.view) rememberAudio(id,'view',true)
       const current=currentChoices(id)
       if (current) saveChoices(id,current)
       if (choices?.view && state.screen==='home') await lookAgain()
       restoreHomeSound()
-    } else if (valid() && screens.share?.screen_to?.id === id && screens.share?.sound && !share.sound_to) {
-      pointerAudio.peer = id
-      await routePointerAudio(kvm.input)
     }
     if (errors.length) throw new Error('Check these switches. ' + errors.join(' · '))
     if (state.screen !== 'home') toast('Sharing enabled for this computer.')
@@ -750,11 +767,13 @@ function connectionPanel(peer, name) {
     ? state.status.paused ? 'Your settings are saved. Resume Link to reconnect.'
       : offline ? 'Link will reconnect automatically when both computers are available.'
       : recovering ? 'Link will keep trying. Your speaker choice is saved.'
+      : fixedSpeakerRole(id)==='send' && screens.share.reconnect_speaker
+        ? 'Auto-reconnect is on. PC and Mac sound plays on the Mac.'
+      : fixedSpeakerRole(id)==='listen' && wantsSpeaker(id) && !speakerMuted(id)
+        ? 'Auto-reconnect is on. Both computers use this Mac’s speakers.'
       : screens.share.reconnect_speaker ? 'Auto-reconnect is on. Computer sound is shared with ' + name + '.'
       : audio?.standalone && !audio.muted ? 'Auto-reconnect is on. Sound from ' + name + ' plays here.'
-      : screens.share.reconnect_sound && !monitorMuted(id) && rememberedAudio(id,'follow',true)
-        ? 'Auto-reconnect is on. Sound follows your mouse.'
-        : 'Auto-reconnect is on. Your sound settings are saved.'
+      : 'Auto-reconnect is on. Your sound settings are saved.'
     : saved ? 'Use your last Advanced settings. Link reconnects automatically on your home network.'
       : 'Share your keyboard, mouse, clipboard, files, screen, sound, camera and microphone. Reconnect automatically on your home network.'
   return `<section class="pair-action ${active?'is-saved':''}" aria-label="Full connection">
@@ -776,8 +795,6 @@ async function disconnectHome(id) {
     rememberAudio(id,'disconnected',true)
     rememberAudio(id,'listen',false)
     rememberAudio(id,'view',false)
-    rememberAudio(id,'follow',false)
-    await stopFollowingSound(id)
     if (viewer.id === id) stopWatching()
     if (kvm.input?.other?.id === id) homeUpdate('input', await api('POST','/v1/input/release'))
     if (TAURI && screenAudioStates.get(id)?.standalone) await controlScreenAudio(id,'stop')
@@ -793,7 +810,7 @@ async function disconnectHome(id) {
       if (home.peripherals?.peers?.find(p=>p.id===id)?.media?.[kind])
         await attempt(async()=>homeUpdate('peripherals',await api('PUT','/v1/peripherals/media',{id,device:kind,allowed:false})))
     }
-    for (const device of ['control','keyboard','clipboard']) {
+      for (const device of ['keyboard_mouse','clipboard']) {
       await attempt(async()=>homeUpdate('input',await api('PUT','/v1/input',{share:{id,device,allowed:false}})))
     }
     if (home.peripherals?.peers?.find(p=>p.id===id)?.allowed)
@@ -885,7 +902,7 @@ async function saveChoice(key, action) {
   try {
     await action()
     if (home.advanced && owner && selectedComputer()?.id===owner &&
-      ['keyboard','control','clipboard','share-screen','play-sound','send-sound','camera','mic','revoke-camera-'+owner,'revoke-mic-'+owner,'save-mic','use-mic','home-screen-default','home-follow-sound'].includes(key)) {
+        ['keyboard_mouse','keyboard','control','clipboard','share-screen','play-sound','send-sound','camera','mic','revoke-camera-'+owner,'revoke-mic-'+owner,'save-mic','use-mic','home-screen-default','home-mac-speakers'].includes(key)) {
       await keepAdvanced(owner)
     }
   } catch (e) {
@@ -1074,7 +1091,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }, 3000)
   el.addEventListener('change', e => {
-    if (['home-screen-default','home-monitor-default','home-quality','home-speakers','home-follow-sound'].includes(e.target.id)) return quickDefault(e.target)
+    if (['home-screen-default','home-monitor-default','home-quality','home-speakers','home-mac-speakers'].includes(e.target.id)) return quickDefault(e.target)
     if (e.target.id === 'home-peer') {
       if (e.target.value === '+') {
         e.target.value = home.peer

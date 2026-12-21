@@ -56,6 +56,12 @@ pub const INJECTED_MARK: usize = 0x4576_4C6B;
 /// One captured event.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Captured {
+    /// A key redirected while the mouse is physically attached to the
+    /// other desktop. Unlike a full grab, movement remains local.
+    DeskKey {
+        key: Key,
+        down: bool,
+    },
     /// The pointer moved. `pos` is where the system says it is (or would be);
     /// `delta` is the device's own movement when the system tells it.
     Move {
@@ -127,6 +133,19 @@ pub enum SourceError {
 
 /// Watching this computer's own mouse and keyboard.
 pub trait InputSource: Send + Sync {
+    /// Forward only the keyboard of an inactive, parked desktop. Never
+    /// confine or pin the mouse for this operation.
+    fn desk_keyboard(&self, _enabled: bool) {}
+    /// Evidence of local pointing-device activity. Injected movement, cursor
+    /// warps and forwarded keyboard events must never take ownership.
+    fn local_motion(&self) -> u32 {
+        0
+    }
+    /// The physical primary button, independent of Link's simulated release.
+    /// A platform without a separate reliable state uses the normal hook.
+    fn hardware_left(&self) -> Option<bool> {
+        None
+    }
     /// Live, non-prompting check in the process that owns the input tap.
     fn accessibility_trusted(&self) -> Option<bool> {
         None
@@ -186,10 +205,12 @@ impl Blocked {
     pub fn sentence(self, me: &str) -> String {
         match self {
             Blocked::Locked => {
-                format!("{me} is locked, so it can't be controlled until it's unlocked.")
+                format!(
+                    "{me} is locked. Sign in with its local controls. Link will reconnect automatically."
+                )
             }
             Blocked::SecureDesktop => format!(
-                "{me} is showing an administrator prompt. Answer it with {me}'s own mouse and keyboard."
+                "{me} is showing a protected system screen. Use its local mouse and keyboard to continue."
             ),
             Blocked::SecureInput => format!(
                 "A password field on {me} is blocking the keyboard. Click somewhere else on it first."

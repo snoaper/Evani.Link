@@ -6,7 +6,7 @@
 #include <stdatomic.h>
 
 extern bool el_button(uint32_t number);
-extern void el_cancel_local_drag(void);
+extern void el_cancel_web_drag(void);
 
 static bool supportedBrowser(NSString *bundle) {
     static NSSet<NSString *> *browsers;
@@ -183,7 +183,7 @@ bool el_take_tab(uint64_t sequence) {
         });
         if (pid <= 0 || !foregroundBrowser(pid) || !el_button(0) ||
             sequence != atomic_load(&buttonSequence)) return false;
-        el_cancel_local_drag();
+        el_cancel_web_drag();
         return true;
     }
 }

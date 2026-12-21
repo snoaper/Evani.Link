@@ -69,6 +69,11 @@ pub type SentFiles = ([u8; 16], u64, u64);
 
 /// What the agent supplies: the trust check, the links, and file transfers.
 pub trait Host: Send + Sync + 'static {
+    /// Only a named Home connection with keyboard access enabled locally
+    /// in both directions may use a separately attached keyboard.
+    fn shared_keyboard(&self, _peer: &EndpointId) -> bool {
+        false
+    }
     fn sharing_pointer(&self, _peer: &EndpointId) -> bool {
         false
     }
@@ -351,6 +356,10 @@ struct Outgoing {
 }
 
 impl Outgoing {
+    fn desktop_v3(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| v.version >= 3)
+    }
+
     fn desktop_v2(&self) -> bool {
         self.view.as_ref().is_some_and(|v| v.version >= 2)
     }
@@ -381,6 +390,7 @@ impl Outgoing {
 
 /// Messages into the brain (the task that owns this computer's mouse and keyboard).
 enum Cmd {
+    RefreshFocus,
     Up(Outgoing),
     Down {
         peer: EndpointId,
@@ -497,6 +507,9 @@ struct Activity {
     websites: AtomicUsize,
     // None before first handoff. Some(None) means the local desktop.
     location: Mutex<Option<Option<EndpointId>>>,
+    /// Only the two desktops that actually exchanged control can change
+    /// physical ownership without another crossing.
+    last_pair: Mutex<Option<EndpointId>>,
 }
 
 struct Inner {
@@ -738,6 +751,7 @@ impl InputService {
     /// A new local physical-mouse choice takes priority over an old crossing.
     pub fn reset_idle_pointer(&self) {
         *lock(&self.inner.activity.location) = None;
+        *lock(&self.inner.activity.last_pair) = None;
     }
 
     pub fn status(&self) -> Status {
@@ -992,6 +1006,20 @@ fn stop_controlled(inner: &Arc<Inner>, why: StopReason) {
     if let Some(c) = lock(&inner.controlled).as_ref() {
         let _ = c.stop.send(why);
     }
+}
+
+fn permitted_keyboard(inner: &Inner, peer: EndpointId) -> bool {
+    let enabled = {
+        let cfg = inner.cfg.read().unwrap_or_else(|e| e.into_inner());
+        cfg.enabled && cfg.layout.iter().any(|(key, _)| *key == peer)
+    };
+    enabled
+        && *lock(&inner.activity.last_pair) == Some(peer)
+        && !inner.host.over_internet(&peer)
+        && inner.host.shared_keyboard(&peer)
+        && inner.host.check(&peer, Use::Control).is_ok()
+        && inner.sys.sink.desk() == Desk::Normal
+        && inner.sys.sink.blocked_now().is_none()
 }
 
 fn set_peer_state(inner: &Inner, peer: EndpointId, st: PeerState) {
@@ -1309,8 +1337,51 @@ enum Where {
     },
 }
 
+// A browser can consume a primary release during its own tear-off. On
+// systems with a separate hardware state we can still observe that exact
+// held -> released transition. Neither a timer nor a synthetic up counts.
+struct WebRelease {
+    next: Instant,
+    observed_down: bool,
+    saw_up: bool,
+}
+
+impl WebRelease {
+    fn new(inner: &Inner) -> Option<Self> {
+        inner.sys.source.hardware_left()?;
+        Some(Self {
+            next: Instant::now() + Duration::from_millis(12),
+            observed_down: false,
+            saw_up: false,
+        })
+    }
+
+    fn released(&mut self, now: Instant, inner: &Inner) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.next = now + Duration::from_millis(12);
+        match inner.sys.source.hardware_left() {
+            Some(true) => {
+                self.observed_down = true;
+                self.saw_up = false;
+            }
+            Some(false) if self.observed_down => {
+                if self.saw_up {
+                    return true;
+                }
+                self.saw_up = true;
+            }
+            _ => self.saw_up = false,
+        }
+        false
+    }
+}
+
 struct Brain {
     at: Where,
+    pointer_only: bool,
+    keyboard_peer: Option<EndpointId>,
     sessions: HashMap<EndpointId, Outgoing>,
     edges: Vec<(EndpointId, Edge)>,
     merger: Merger,
@@ -1331,6 +1402,7 @@ struct Brain {
     /// Files were caught; their list is being made (drag number).
     drag_pending: Option<u64>,
     returned_site: Option<(EndpointId, crate::website::Pending)>,
+    web_release: Option<WebRelease>,
     returned_files: Option<(EndpointId, Arc<DragToken>)>,
     /// The computers over the internet (no edge crossing; switch hotkeys).
     internet: HashSet<EndpointId>,
@@ -1348,6 +1420,8 @@ async fn brain(
 ) {
     let mut b = Brain {
         at: Where::Local,
+        pointer_only: false,
+        keyboard_peer: None,
         sessions: HashMap::new(),
         edges: Vec::new(),
         merger: Merger::new(MOVE_PERIOD),
@@ -1362,6 +1436,7 @@ async fn brain(
         caught_hold: false,
         drag_pending: None,
         returned_site: None,
+        web_release: None,
         returned_files: None,
         internet: HashSet::new(),
         last_pos: None,
@@ -1376,7 +1451,12 @@ async fn brain(
                 let held = b.last_held + HELD_PERIOD;
                 Some(b.merger.deadline().map_or(held, |d| d.min(held)))
             }
+            Where::Local if b.keyboard_peer.is_some() => Some(b.last_held + HELD_PERIOD),
             Where::Local => None,
+        };
+        let deadline = match &b.web_release {
+            Some(w) => Some(deadline.map_or(w.next, |d| d.min(w.next))),
+            None => deadline,
         };
         let sleep = async {
             match deadline {
@@ -1395,13 +1475,73 @@ async fn brain(
                 let Some(i) = inner.upgrade() else { return };
                 b.on_cmd(&i, c);
             }
-            _ = sleep => b.tick(Instant::now()),
+            _ = sleep => {
+                let Some(i) = inner.upgrade() else { return };
+                b.tick(&i,Instant::now());
+            }
         }
     }
 }
 
 impl Brain {
+    fn end_keyboard(&mut self, inner: &Inner) {
+        if let Some(peer) = self.keyboard_peer.take() {
+            inner.sys.source.desk_keyboard(false);
+            if let Some(out) = self.sessions.get(&peer) {
+                out.send(Ctl::DeskHeld { keys: Vec::new() });
+            }
+            self.sent.clear();
+        }
+    }
+
+    fn update_keyboard(&mut self, inner: &Inner) {
+        let target = if matches!(self.at, Where::Local)
+            && self.cfg.enabled
+            && inner.sys.source.parked()
+            && self.local.is_empty()
+            && inner.status.borrow().mode == Mode::Ready
+        {
+            let last = *lock(&inner.activity.location);
+            last.flatten().filter(|peer| {
+                self.sessions.get(peer).is_some_and(Outgoing::desktop_v3)
+                    && permitted_keyboard(inner, *peer)
+            })
+        } else {
+            None
+        };
+        if self.keyboard_peer == target {
+            return;
+        }
+        self.end_keyboard(inner);
+        if let Some(peer) = target {
+            self.keyboard_peer = Some(peer);
+            self.last_held = Instant::now();
+            inner.sys.source.desk_keyboard(true);
+            notice(
+                inner,
+                format!(
+                    "Keyboard follows the pointer on {}.",
+                    inner.host.peer_name(&peer)
+                ),
+            );
+        }
+    }
+
+    fn local_focus(&mut self, inner: &Inner) {
+        self.end_keyboard(inner);
+        let previous = lock(&inner.activity.location).replace(None);
+        if let Some(Some(peer)) = previous
+            && let Some(out) = self.sessions.get(&peer)
+            && out.desktop_v3()
+            && !inner.host.over_internet(&peer)
+            && lock(&inner.controlled).is_none()
+        {
+            out.send(Ctl::PointerHere);
+        }
+    }
+
     fn cancel_return(&mut self) {
+        self.web_release = None;
         self.returned_site = None;
         if let Some((_, token)) = self.returned_files.take() {
             token.cancel_drag();
@@ -1601,9 +1741,11 @@ impl Brain {
 
     fn on_cmd(&mut self, inner: &Arc<Inner>, c: Cmd) {
         match c {
+            Cmd::RefreshFocus => self.update_keyboard(inner),
             Cmd::Up(out) => {
                 self.sessions.insert(out.peer, out);
                 self.sync_swallow(inner);
+                self.update_keyboard(inner);
             }
             Cmd::Down { peer, session } => {
                 let gone = self
@@ -1611,8 +1753,13 @@ impl Brain {
                     .get(&peer)
                     .is_some_and(|o| session == 0 || o.session == session);
                 if gone {
+                    if self.keyboard_peer == Some(peer) {
+                        self.end_keyboard(inner);
+                        inner.sys.source.park(false);
+                    }
                     if self.returned_site.as_ref().is_some_and(|v| v.0 == peer) {
                         self.returned_site = None;
+                        self.web_release = None;
                     }
                     if self.returned_files.as_ref().is_some_and(|v| v.0 == peer)
                         && let Some((_, token)) = self.returned_files.take()
@@ -1640,6 +1787,13 @@ impl Brain {
             Cmd::Places(set) => {
                 self.internet = set;
                 self.sync_swallow(inner);
+                if self
+                    .keyboard_peer
+                    .is_some_and(|p| self.internet.contains(&p))
+                {
+                    self.end_keyboard(inner);
+                    inner.sys.source.park(false);
+                }
             }
             Cmd::Caught {
                 peer,
@@ -1673,6 +1827,10 @@ impl Brain {
             }
             Cmd::Release => {
                 self.cancel_return();
+                if inner.sys.source.parked() {
+                    inner.sys.source.park(false);
+                    self.local_focus(inner);
+                }
                 if matches!(self.at, Where::Remote { .. }) {
                     self.back(inner, None, true);
                 }
@@ -1687,6 +1845,14 @@ impl Brain {
             Cmd::Config => {
                 self.config(inner);
                 self.sync_swallow(inner);
+                if self.local.is_empty()
+                    || !self.cfg.enabled
+                    || self
+                        .keyboard_peer
+                        .is_some_and(|p| !permitted_keyboard(inner, p))
+                {
+                    self.update_keyboard(inner);
+                }
                 if !self.cfg.enabled {
                     self.cancel_return();
                     if matches!(self.at, Where::Remote { .. }) {
@@ -1705,6 +1871,15 @@ impl Brain {
     }
 
     fn on_answer(&mut self, inner: &Arc<Inner>, peer: EndpointId, a: Answer) {
+        if self.keyboard_peer == Some(peer)
+            && let Answer::Stopped { message, .. } = &a
+        {
+            self.end_keyboard(inner);
+            inner.sys.source.park(false);
+            *lock(&inner.activity.location) = Some(None);
+            notice(inner, message.clone());
+            return;
+        }
         if let Answer::DragEnded { drag, outcome } = &a {
             let known = lock(&inner.drags)
                 .remove(drag)
@@ -1729,6 +1904,24 @@ impl Brain {
         }
         let name = out.name.clone();
         match a {
+            Answer::PointerOnly(on) if out.desktop_v3() => {
+                self.pointer_only = on;
+                self.sent.clear();
+                if on {
+                    self.web_release = None;
+                    self.drag_pending = None;
+                    notice(
+                        inner,
+                        format!("Typing is protected on {name}. The mouse is still available."),
+                    );
+                } else {
+                    notice(inner, format!("Keyboard and mouse are ready on {name}."));
+                }
+            }
+            Answer::LocalMouse if out.desktop_v3() && !inner.host.over_internet(&peer) => {
+                self.end_control(inner, None, false, true);
+                self.update_keyboard(inner);
+            }
             Answer::Returned { fraction } => {
                 self.back(inner, Some(fraction), false);
                 take_clipboard_from(inner, peer);
@@ -1753,6 +1946,9 @@ impl Brain {
                         self.returned_site =
                             crate::website::Pending::new(&url, inner.sys.drag.as_ref())
                                 .map(|site| (peer, site));
+                        if self.returned_site.is_some() {
+                            self.web_release = WebRelease::new(inner);
+                        }
                     }
                     Carry::Files(drag) => {
                         let token = track_drag(inner, peer);
@@ -1795,7 +1991,7 @@ impl Brain {
                 } else {
                     message
                 };
-                if reason == StopReason::PermissionLost {
+                if matches!(reason, StopReason::PermissionLost | StopReason::Locked) {
                     alert(inner, text);
                 } else {
                     notice(inner, text);
@@ -1807,8 +2003,19 @@ impl Brain {
 
     fn on_captured(&mut self, inner: &Arc<Inner>, ev: Captured) {
         let now = Instant::now();
+        if matches!(
+            ev,
+            Captured::Move { .. } | Captured::Button { down: true, .. } | Captured::Wheel { .. }
+        ) && matches!(self.at, Where::Local)
+            && !inner.sys.source.parked()
+            && (self.keyboard_peer.is_some()
+                || matches!(*lock(&inner.activity.location), Some(Some(_))))
+        {
+            self.local_focus(inner);
+        }
         match ev {
             Captured::Lost(why) => {
+                self.end_keyboard(inner);
                 self.cancel_return();
                 if matches!(self.at, Where::Remote { .. }) {
                     self.back(inner, None, true);
@@ -1826,7 +2033,12 @@ impl Brain {
                 self.local.clear();
             }
             Captured::Desktop(desk) => self.on_desktop(inner, desk, now),
-            Captured::Key { key, down } => self.on_key(inner, key, down),
+            Captured::Key { key, down } => self.on_key(inner, key, down, false),
+            Captured::DeskKey { key, down } => {
+                if matches!(self.at, Where::Local) {
+                    self.on_key(inner, key, down, true)
+                }
+            }
             Captured::Move { pos, delta } => match &mut self.at {
                 Where::Local => {
                     // A receiving desktop is never a second controller for the
@@ -1892,6 +2104,7 @@ impl Brain {
             },
             Captured::Button { button, down } => {
                 if button == Button::Left && !down {
+                    self.web_release = None;
                     // Let go before the list was ready: nothing is dragged.
                     self.drag_pending = None;
                     self.caught_hold = false;
@@ -2004,6 +2217,9 @@ impl Brain {
     /// doesn't cross by itself.
     fn on_desktop(&mut self, inner: &Arc<Inner>, desk: Desk, now: Instant) {
         if desk != Desk::Normal {
+            self.end_keyboard(inner);
+            inner.sys.source.park(false);
+            *lock(&inner.activity.location) = None;
             self.cancel_return();
             lock(&inner.assist).take();
         }
@@ -2056,7 +2272,7 @@ impl Brain {
         debug!("input: the input desktop is now {desk:?}; capture resynced");
     }
 
-    fn on_key(&mut self, inner: &Arc<Inner>, key: Key, down: bool) {
+    fn on_key(&mut self, inner: &Arc<Inner>, key: Key, down: bool, desk_key: bool) {
         let hotkey = down && self.cfg.hotkey.matches(key, &self.local);
         if hotkey {
             lock(&inner.assist).take();
@@ -2086,6 +2302,31 @@ impl Brain {
             Where::Local => {
                 if hotkey {
                     stop_controlled(inner, StopReason::Hotkey);
+                    if inner.sys.source.parked() {
+                        inner.sys.source.park(false);
+                        self.local_focus(inner);
+                    }
+                } else if desk_key
+                    && !secure
+                    && !key.is_local_only()
+                    && let Some(peer) = self.keyboard_peer
+                    && let Some(out) = self.sessions.get(&peer)
+                    && inner.sys.source.parked()
+                    && permitted_keyboard(inner, peer)
+                {
+                    let k = remap_between(key, self.cfg.os, out.os, self.cfg.swap_ctrl_cmd);
+                    if down {
+                        self.sent.press(k);
+                    } else if !self.sent.release(k) {
+                        return;
+                    }
+                    out.send(Ctl::DeskKey { key: k, down });
+                } else if !down
+                    && self.local.is_empty()
+                    && self.keyboard_peer.is_none()
+                    && inner.sys.source.parked()
+                {
+                    self.update_keyboard(inner);
                 }
             }
             Where::Remote { out, .. } => {
@@ -2106,7 +2347,7 @@ impl Brain {
                     self.pass_up.remove(i);
                     return;
                 }
-                if secure || key.is_local_only() {
+                if self.pointer_only || secure || key.is_local_only() {
                     // AltGr's made-up Ctrl stays here: the other computer makes
                     // its own from right Alt (see `crate::altgr`).
                     return;
@@ -2257,6 +2498,7 @@ impl Brain {
             self.enter(inner, peer, side, fraction, pin, None);
             if let Where::Remote { out, .. } = &self.at {
                 self.buttons |= Button::Left.bit();
+                self.web_release = WebRelease::new(inner);
                 out.send(Ctl::Website { url });
             }
             return;
@@ -2298,6 +2540,7 @@ impl Brain {
         if lock(&inner.controlled).is_some() {
             return;
         }
+        self.end_keyboard(inner);
         self.pass_up = self.local.keys();
         // Keep the original crossing for return mapping, but hold the
         // actual cursor away from hot corners, resize grips and clipped deltas.
@@ -2328,13 +2571,24 @@ impl Brain {
         self.selecting_region = false;
         self.buttons = 0;
         self.last_held = Instant::now();
-        out.send(Ctl::Enter {
-            side: side.opposite(),
-            fraction,
-            at,
-        });
-        if out.desktop_v2() && view.is_none() && !inner.host.over_internet(&peer) {
-            out.send(Ctl::DesktopV2);
+        self.pointer_only = false;
+        let direct = view.is_none() && !inner.host.over_internet(&peer);
+        if direct && out.desktop_v3() {
+            *lock(&inner.activity.last_pair) = Some(peer);
+            out.send(Ctl::EnterDesk {
+                side: side.opposite(),
+                fraction,
+                at,
+            });
+        } else {
+            out.send(Ctl::Enter {
+                side: side.opposite(),
+                fraction,
+                at,
+            });
+            if direct && out.desktop_v2() {
+                out.send(Ctl::DesktopV2);
+            }
         }
         inner.activity.crossings.fetch_add(1, Ordering::Relaxed);
         info!("The mouse and keyboard moved to {}.", out.name);
@@ -2361,6 +2615,10 @@ impl Brain {
     /// Back to this computer: through the edge at `fraction` (the pointer was
     /// pushed back), or by the hotkey, the window or a dropped link.
     fn back(&mut self, inner: &Arc<Inner>, fraction: Option<f32>, tell: bool) {
+        self.end_control(inner, fraction, tell, false);
+    }
+
+    fn end_control(&mut self, inner: &Arc<Inner>, fraction: Option<f32>, tell: bool, parked: bool) {
         let Where::Remote {
             out,
             departure: pin,
@@ -2386,7 +2644,13 @@ impl Brain {
             // Back on the edge it left through, at the same place along it.
             screens.entry_point(side, f, inset)
         };
-        inner.sys.source.finish_grab(landing);
+        if parked {
+            inner.sys.source.set_grab(None);
+            inner.sys.source.park(true);
+        } else {
+            inner.sys.source.finish_grab(landing);
+        }
+        self.web_release = None;
         self.caught_hold = false;
         if let Some((_, e)) = self.edges.iter_mut().find(|(p, _)| *p == out.peer) {
             e.cool_down(Instant::now());
@@ -2404,7 +2668,7 @@ impl Brain {
         // Full-screen views return to the explicitly selected mouse owner.
         // Only a physical edge traversal identifies a new idle desktop.
         if !by_hotkey {
-            *lock(&inner.activity.location) = Some(None);
+            *lock(&inner.activity.location) = Some(parked.then_some(out.peer));
         }
         inner.activity.crossings.fetch_add(1, Ordering::Relaxed);
         info!("The mouse and keyboard are back on {}.", self.cfg.name);
@@ -2420,7 +2684,45 @@ impl Brain {
         });
     }
 
-    fn tick(&mut self, now: Instant) {
+    fn tick(&mut self, inner: &Arc<Inner>, now: Instant) {
+        if let Some(peer) = self.keyboard_peer
+            && now >= self.last_held + HELD_PERIOD
+        {
+            if inner.sys.source.parked()
+                && permitted_keyboard(inner, peer)
+                && let Some(out) = self.sessions.get(&peer)
+            {
+                self.last_held = now;
+                if !self.sent.is_empty() {
+                    out.send(Ctl::DeskHeld {
+                        keys: self.sent.keys(),
+                    });
+                }
+            } else {
+                self.end_keyboard(inner);
+                inner.sys.source.park(false);
+            }
+        }
+        if self
+            .web_release
+            .as_mut()
+            .is_some_and(|w| w.released(now, inner))
+        {
+            if inner.sys.sink.blocked_now().is_some() || inner.sys.sink.desk() != Desk::Normal {
+                self.cancel_return();
+                self.back(inner, None, true);
+                return;
+            }
+            // Same ordered button path as a real mouse-up. The first release
+            // consumes the offer and a later delayed hook event is harmless.
+            self.on_captured(
+                inner,
+                Captured::Button {
+                    button: Button::Left,
+                    down: false,
+                },
+            );
+        }
         let Where::Remote { out, .. } = &mut self.at else {
             return;
         };
@@ -3361,6 +3663,9 @@ async fn controlled(
         drag: None,
         drag_pressed: false,
         desktop_v2: false,
+        local_motion: None,
+        pointer_only: false,
+        pointer_changed: false,
         website: None,
         return_tx,
         catch_id: None,
@@ -3436,6 +3741,9 @@ async fn controlled(
             if let Some(a) = answer {
                 write_frame(&mut send, &a, MAX_MSG).await?;
             }
+            if std::mem::take(&mut c.pointer_changed) && c.active {
+                write_frame(&mut send, &Answer::PointerOnly(c.pointer_only), MAX_MSG).await?;
+            }
         }
     };
     c.end();
@@ -3479,6 +3787,9 @@ struct Controlled {
     /// The system's drag loop holds the left button for it.
     drag_pressed: bool,
     desktop_v2: bool,
+    local_motion: Option<u32>,
+    pointer_only: bool,
+    pointer_changed: bool,
     website: Option<crate::website::Pending>,
     return_tx: mpsc::UnboundedSender<(u64, f32, Option<Carry>)>,
     catch_id: Option<u64>,
@@ -3525,7 +3836,8 @@ impl Controlled {
     }
 
     fn catch_return(&mut self, pos: (i32, i32), fraction: f32) {
-        if self.tried_return
+        if self.pointer_only
+            || self.tried_return
             || !self.desktop_v2
             || self.inner.host.over_internet(&self.peer)
             || !self.inner.sys.drag.supported()
@@ -3585,12 +3897,19 @@ impl Controlled {
             .fetch_add(1, Ordering::Relaxed);
         self.inner.sys.source.park(true);
         self.deactivate();
+        let _ = self.inner.cmd.send(Cmd::RefreshFocus);
         Some(Answer::ReturnDrag { fraction, carry })
     }
 
     fn on_drag_start(&mut self, drag: u64) -> Option<Answer> {
         if !self.active {
             return None;
+        }
+        if self.pointer_only || self.sink().blocked_now().is_some() {
+            return Some(Answer::DragEnded {
+                drag,
+                outcome: DragOutcome::Cancelled,
+            });
         }
         // Not over the internet: the sending computer refuses it too, but this
         // computer doesn't rely on that.
@@ -3775,6 +4094,9 @@ impl Controlled {
     }
 
     fn deactivate(&mut self) {
+        self.pointer_only = false;
+        self.pointer_changed = false;
+        self.local_motion = None;
         self.arrival = None;
         self.print_screen_down = false;
         self.cancel_drag();
@@ -3840,7 +4162,30 @@ impl Controlled {
     /// Asks live (not the short cache moves use) whether input is blocked here, and
     /// if so stops the control: before every key press, click and entry.
     fn check_blocked(&mut self) -> Option<Answer> {
-        let b = self.sink().blocked_now()?;
+        let blocked = self.sink().blocked_now();
+        // Secure Keyboard Entry in an *unlocked* application protects
+        // keystrokes, not ordinary pointing. Never apply this to an OS
+        // lock, a sign-in desktop, a privileged prompt or a remote view.
+        let mouse_only = blocked == Some(Blocked::SecureInput)
+            && self.local_motion.is_some()
+            && self.view.is_none()
+            && self.sink().desk() == Desk::Normal
+            && !self.inner.host.over_internet(&self.peer);
+        if mouse_only != self.pointer_only {
+            self.pointer_only = mouse_only;
+            self.pointer_changed = true;
+            if mouse_only {
+                self.website = None;
+                self.catch_id = None;
+                self.cancel_drag();
+                let old = self.guard.release_all();
+                self.release(old);
+            }
+        }
+        if mouse_only {
+            return None;
+        }
+        let b = blocked?;
         let why = match b {
             Blocked::NoPermission => StopReason::PermissionLost,
             _ => StopReason::Locked,
@@ -3863,14 +4208,38 @@ impl Controlled {
         })
     }
 
+    fn take_local_mouse(&mut self) -> Option<Answer> {
+        let start = self.local_motion?;
+        if !self.active
+            || self.no_return_edge
+            || self.view.is_some()
+            || self.inner.host.over_internet(&self.peer)
+            || self.inner.sys.source.local_motion().wrapping_sub(start) < 3
+        {
+            return None;
+        }
+        // A genuine change of hardware ends only this control session. Do
+        // not warp either pointer, save another layout or revoke sharing.
+        self.deactivate();
+        self.inner.sys.source.park(false);
+        *lock(&self.inner.activity.location) = Some(None);
+        *lock(&self.inner.activity.last_pair) = Some(self.peer);
+        Some(Answer::LocalMouse)
+    }
+
     fn on_move(&mut self, st: MoveState) -> Option<Answer> {
         self.guard.heard(Instant::now());
         if !self.active {
             return None;
         }
+        if let Some(answer) = self.take_local_mouse() {
+            return Some(answer);
+        }
         let (dx, dy) = self.applier.apply(st)?;
-        if self.blocked().is_some() {
-            return self.check_blocked();
+        if self.blocked().is_some()
+            && let Some(stop) = self.check_blocked()
+        {
+            return Some(stop);
         }
         let screens = self.sink().screens();
         let landing = self
@@ -3933,6 +4302,7 @@ impl Controlled {
             .fetch_add(1, Ordering::Relaxed);
         self.inner.sys.source.park(true);
         self.deactivate();
+        let _ = self.inner.cmd.send(Cmd::RefreshFocus);
         Some(Answer::Returned { fraction: f })
     }
 
@@ -3953,9 +4323,16 @@ impl Controlled {
         let now = Instant::now();
         self.guard.heard(now);
         self.adopt_native_press();
+        let desk = matches!(m, Ctl::EnterDesk { .. }) && !self.inner.host.over_internet(&self.peer);
         match m {
-            Ctl::Enter { side, fraction, at } => {
+            Ctl::Enter { side, fraction, at } | Ctl::EnterDesk { side, fraction, at } => {
                 self.website = None;
+                self.local_motion = desk.then(|| self.inner.sys.source.local_motion());
+                self.desktop_v2 = desk;
+                if !self.active && !self.guard.is_empty() {
+                    let r = self.guard.release_all();
+                    self.release(r);
+                }
                 if let Some(a) = self.check_blocked() {
                     return Some(a);
                 }
@@ -3970,6 +4347,10 @@ impl Controlled {
                     .crossings
                     .fetch_add(1, Ordering::Relaxed);
                 self.inner.sys.source.park(false);
+                *lock(&self.inner.activity.location) = Some(None);
+                if desk {
+                    *lock(&self.inner.activity.last_pair) = Some(self.peer);
+                }
                 let screens = self.sink().screens();
                 let edge_rules = self.edge.rules;
                 let pos = screens.entry_point(side, fraction, edge_rules.inset);
@@ -3984,8 +4365,11 @@ impl Controlled {
                 self.end_view();
                 self.active = true;
                 self.claim();
+                let _ = self.inner.cmd.send(Cmd::RefreshFocus);
                 info!("{} is controlling this computer.", self.name);
-                take_clipboard_from(&self.inner, self.peer);
+                if !self.pointer_only {
+                    take_clipboard_from(&self.inner, self.peer);
+                }
                 None
             }
             Ctl::DesktopV2 => {
@@ -3994,8 +4378,68 @@ impl Controlled {
                     && !self.inner.host.over_internet(&self.peer);
                 None
             }
+            Ctl::PointerHere => {
+                if !self.active
+                    && !self.inner.host.over_internet(&self.peer)
+                    && self.inner.host.check(&self.peer, Use::Control).is_ok()
+                    && *lock(&self.inner.activity.last_pair) == Some(self.peer)
+                    && self.inner.status.borrow().mode == Mode::Ready
+                    && self.sink().blocked_now().is_none()
+                    && self.sink().desk() == Desk::Normal
+                {
+                    *lock(&self.inner.activity.location) = Some(Some(self.peer));
+                    self.inner.sys.source.park(true);
+                    let _ = self.inner.cmd.send(Cmd::RefreshFocus);
+                }
+                None
+            }
+            Ctl::DeskHeld { keys } => {
+                if !self.active && !self.guard.is_empty() {
+                    let released = if self.accepts_keyboard() {
+                        self.guard.snapshot(&keys, 0)
+                    } else {
+                        self.guard.release_all()
+                    };
+                    self.release(released);
+                }
+                None
+            }
+            Ctl::DeskKey { key, down } => {
+                if self.active || key.is_local_only() {
+                    return None;
+                }
+                if !self.accepts_keyboard() {
+                    let old = self.guard.release_all();
+                    self.release(old);
+                    return Some(Answer::Stopped{reason:StopReason::Off,
+                        message:"The shared keyboard returned here. Check control and lock status on the other computer.".into()});
+                }
+                if down {
+                    if is_secure_attention(key, &self.held()) {
+                        return None;
+                    }
+                    if key == Key::V && self.paste_modifier_held() {
+                        self.paste_first().await;
+                        if !self.accepts_keyboard() {
+                            return None;
+                        }
+                    }
+                    self.guard.key(key, true);
+                    self.sink().key(key, true);
+                } else if self.guard.holds(key) {
+                    self.guard.key(key, false);
+                    self.sink().key(key, false);
+                }
+                None
+            }
             Ctl::Website { url } => {
-                if self.active && self.desktop_v2 && self.drag.is_none() && !self.no_return_edge {
+                if self.active
+                    && self.desktop_v2
+                    && self.drag.is_none()
+                    && !self.no_return_edge
+                    && !self.pointer_only
+                    && self.sink().blocked_now().is_none()
+                {
                     self.website = crate::website::Pending::new(&url, self.inner.sys.drag.as_ref());
                     if self.website.is_some() {
                         notice(
@@ -4029,6 +4473,9 @@ impl Controlled {
                     if let Some(a) = self.check_blocked() {
                         return Some(a);
                     }
+                    if self.pointer_only {
+                        return None;
+                    }
                     let held = self.held();
                     if is_secure_attention(key, &held) {
                         return None;
@@ -4057,6 +4504,12 @@ impl Controlled {
                     }
                     if key == Key::V && self.paste_modifier_held() {
                         self.paste_first().await;
+                        if let Some(stop) = self.check_blocked() {
+                            return Some(stop);
+                        }
+                        if self.pointer_only {
+                            return None;
+                        }
                     }
                     self.guard.key(key, true);
                     self.sink().key(key, true);
@@ -4117,7 +4570,10 @@ impl Controlled {
                 None
             }
             Ctl::Wheel { dx, dy } => {
-                if self.active && self.blocked().is_none() {
+                if self.active
+                    && (self.blocked().is_none()
+                        || self.pointer_only && self.blocked() == Some(Blocked::SecureInput))
+                {
                     self.sink().wheel(dx, dy);
                 }
                 None
@@ -4337,10 +4793,29 @@ impl Controlled {
         self.guard.heard(Instant::now());
     }
 
+    fn accepts_keyboard(&self) -> bool {
+        !self.active
+            && !self.inner.sys.source.parked()
+            && *lock(&self.inner.activity.location) == Some(None)
+            && self.inner.status.borrow().mode == Mode::Ready
+            && permitted_keyboard(&self.inner, self.peer)
+    }
+
     fn tick(&mut self, now: Instant) -> Option<Answer> {
         self.flush_unsent();
         if !self.active {
+            if !self.guard.is_empty() {
+                let released = if self.accepts_keyboard() {
+                    self.guard.check_silence(now)
+                } else {
+                    self.guard.release_all()
+                };
+                self.release(released);
+            }
             return None;
+        }
+        if let Some(answer) = self.take_local_mouse() {
+            return Some(answer);
         }
         if self.guard.silent_for(now) >= crate::motion::SILENCE_RELEASE {
             // A Mac preview holds no injected button. A late heartbeat must

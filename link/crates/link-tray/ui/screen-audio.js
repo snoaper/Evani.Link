@@ -3,6 +3,7 @@
 'use strict'
 const screenAudioStates = new Map()
 const audioLabels = {
+  quiet: 'Connected · Waiting for sound',
   connecting: 'Connecting…', reconnecting: 'Reconnecting…', playing: 'Playing on this computer',
   waiting: 'Waiting for the other computer to share sound', muted: 'Muted on this computer',
   unsupported: 'Update Evani.Link on the other computer for sound',
@@ -86,6 +87,28 @@ function rememberAudio(id,kind,on) {
   if (key) screenPreference(key,false,on)
 }
 
+// The PC shares its output and the Mac plays it alongside its own apps.
+// Never choose an arbitrary peer and never switch devices on pointer events.
+function deskSpeakerRole(id) {
+  const local=state.status?.device?.os
+  const other=state.peers?.find(p=>p.id===id)?.os
+  if(local==='windows' && other==='macos') return 'send'
+  if(local==='macos' && other==='windows') return 'listen'
+  return null
+}
+function fixedSpeakerRole(id) {
+  return rememberedAudio(id,'macSpeakers',true) ? deskSpeakerRole(id) : null
+}
+function wantsSpeaker(id) {
+  const role=fixedSpeakerRole(id)
+  const share=screens.share
+  const saved=share?.reconnect_to?.id===id
+  if(saved && role==='send' && share.reconnect_speaker) return false
+  // Existing named Home sessions that already opted into computer sound
+  // keep it on the Mac. An explicit Stop, Disconnect or mute always wins.
+  const enabled=saved && role==='listen' && !!(share.reconnect_sound || share.reconnect_speaker)
+  return rememberedAudio(id,'listen',enabled)
+}
 const restoringSpeakers = new Set()
 function speakerMuted(id) {
   return rememberedAudio(id,'speakerMuted',monitorMuted(id))
@@ -95,12 +118,12 @@ async function restoreSpeaker(id) {
   restoringSpeakers.add(id)
   try {
     await controlScreenAudio(id,'status')
-    if (!rememberedAudio(id,'listen') || speakerMuted(id) || state.status?.paused ||
+    if (!wantsSpeaker(id) || speakerMuted(id) || state.status?.paused ||
         !state.peers.some(p=>p.id===id && p.link==='ready') ||
         !kvm.input?.peers?.some(p=>p.id===id && p.place==='home') ||
         screenAudioStates.get(id)?.standalone) return
     await controlScreenAudio(id,'listen')
-    if (!rememberedAudio(id,'listen')) await controlScreenAudio(id,'stop')
+    if (!wantsSpeaker(id)) await controlScreenAudio(id,'stop')
   } finally { restoringSpeakers.delete(id) }
 }
 
@@ -110,13 +133,8 @@ function restoreHomeSound() {
   const live = key => !state.status.paused && !state.down &&
     state.peers?.some(p=>p.id===key && p.link==='ready') &&
     kvm.input?.peers?.some(p=>p.id===key && p.place==='home')
-  if (id && live(id) && screens.share?.screen_to?.id===id && screens.share?.sound &&
-      !screens.share.reconnect_speaker && rememberedAudio(id,'follow',true)) {
-    pointerAudio.peer=id
-  }
-  if (pointerAudio.peer) routePointerAudio(live(pointerAudio.peer) ? kvm.input : null)
   for (const p of state.peers || []) {
-    if ((!id || p.id===id) && live(p.id) && rememberedAudio(p.id,'listen') && !speakerMuted(p.id))
+    if ((!id || p.id===id) && live(p.id) && wantsSpeaker(p.id) && !speakerMuted(p.id))
       restoreSpeaker(p.id).catch(()=>{}) // A later peer event or refresh retries.
   }
   if (id && live(id) && rememberedAudio(id,'view') && typeof viewer!=='undefined' &&
@@ -126,53 +144,4 @@ function restoreHomeSound() {
     const peer=state.peers.find(p=>p.id===id)
     watch(id,homePeerName(peer,state.peers)).catch(e=>{home.error=e.message;renderHome()})
   }
-}
-
-// Keep independent players and explicit mutes intact and serialize fast crossings.
-const pointerAudio = { peer:null, mode:null, sending:null, playing:null, work:Promise.resolve() }
-function routePointerAudio(input) {
-  const a = pointerAudio
-  const id = a.peer
-  const target = id && input?.other?.id === id && !input.remote_view &&
-    input.peers?.some(p => p.id === id && p.place === 'home') &&
-    !state.status?.paused && screens.share?.screen_to?.id === id && screens.share?.sound && screens.share?.sharing
-  const mode = target ? input.mode : 'idle'
-  if (a.mode === mode && a.target === id) return a.work
-  a.mode = mode
-  a.target = id
-  a.work = a.work.then(async () => {
-    const current = () => a.mode === mode && a.peer === id
-    if (!current()) return
-    if (a.playing && (a.playing !== id || mode !== 'controlling')) {
-      const was = a.playing
-      a.playing = null
-      await controlScreenAudio(was,'stop')
-    }
-    if (a.sending && (a.sending !== id || mode !== 'controlled')) {
-      const was = a.sending
-      a.sending = null
-      if (screens.share?.sound_to?.id === was) await sendSpeaker(null,true)
-    }
-    if (!current() || !id || !screens.share?.sound || screens.share?.screen_to?.id !== id) return
-    if (mode === 'controlled' && !screens.share.sound_to) {
-      await sendSpeaker(id,true)
-      a.sending = id
-    } else if (mode === 'controlling' && !monitorMuted(id)) {
-      await controlScreenAudio(id,'status')
-      const audio = screenAudioStates.get(id)
-      if (!current() || audio?.viewing || audio?.standalone || monitorMuted(id)) return
-      await controlScreenAudio(id,'listen')
-      a.playing = id
-    }
-  }).catch(e => {
-    if (a.mode === mode && a.peer === id) a.mode=null
-    home.error = 'Computer sound — ' + (e.message || String(e))
-    renderHome()
-  })
-  return a.work
-}
-function stopFollowingSound(id) {
-  if (pointerAudio.peer !== id) return Promise.resolve()
-  pointerAudio.peer = null
-  return routePointerAudio(null)
 }

@@ -44,7 +44,12 @@ function fixture(local='macos', remote='windows') {
       if(path==='/v1/input'){
         if(body?.share){
           const {device,allowed}=body.share
-          if(device==='control')input.peers[0].allowed=allowed
+          if(device==='keyboard_mouse') {
+            input.peers[0].allowed=allowed
+            input.peers[0].sharing.keyboard=allowed
+            input.enabled=allowed
+          }
+          else if(device==='control')input.peers[0].allowed=allowed
           else input.peers[0].sharing[device]=allowed
         }
         return input
@@ -654,13 +659,13 @@ test('Simplified targets this pairing and never grants Codex or changes job appr
   assert.match(f.view(),/>Enable all<\/button>/)
   assert.match(f.ctx.simplifiedButton(true),/>Simplified<\/button>/)
   assert.deepEqual(f.calls(),[])
-  await f.ctx.simplified(f.peer.id)
+  await f.ctx.simplified(f.peer.id,true)
   assert.equal(f.model.error,'')
   const writes=f.calls()
   assert.deepEqual(writes.map(([path])=>path),[
-    '/v1/input','/v1/input','/v1/input','/v1/screen/share','/v1/peripherals/media','/v1/mic/setup','/v1/peripherals/media'
+    '/v1/input','/v1/input','/v1/screen/share','/v1/peripherals/media','/v1/mic/setup','/v1/peripherals/media'
   ])
-  assert.deepEqual(writes.slice(0,3).map(([,b])=>b.share.device),['keyboard','control','clipboard'])
+  assert.deepEqual(writes.slice(0,2).map(([,b])=>b.share.device),['keyboard_mouse','clipboard'])
   assert.ok(writes.every(([path,b])=>path==='/v1/mic/setup'||(b.share?.id || b.to || b.id)===f.peer.id))
   assert.match(f.view(),/aria-pressed="true" data-home="simplified"/)
 })
@@ -689,36 +694,90 @@ test('Simplified reports partial grants and does not replay a denial on redraw',
   assert.deepEqual(f.calls(),before)
 })
 
-test('Simplified routes sound to the active computer and hands it back on return',async()=>{
-  const f=fixture()
+test('The Mac plays both computers continuously with either mouse, without routing its audio back',async()=>{
+  for (const [local,remote] of [['windows','macos'],['macos','windows']]){
+    const f=fixture(local,remote)
+    f.view()
+    const id=f.peer.id
+    f.input.peers[0].place='home'
+    f.ctx.onScreenEvent=e=>{f.ctx.screens.share=e.share}
+    const actions=[]
+    let playing=false
+    f.ctx.TAURI.core.invoke=async (name,{action})=>{
+      if(name!=='screen_audio')return
+      actions.push(action)
+      if(action==='listen')playing=true
+      if(action==='stop')playing=false
+      return {id,status:playing?'playing':'off',standalone:playing,viewing:false,muted:false}
+    }
+    await f.ctx.simplified(id,true)
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(f.model.error,'')
+    assert.equal(f.model.micSetup.preferences.follow,false)
+    const pc=local==='windows'
+    assert.equal(!!f.ctx.screens.share.reconnect_speaker,pc)
+    assert.equal(playing,!pc)
+    const before=f.calls()
+    for(const mode of ['controlled','ready','controlling','ready','controlled']){
+      f.input.mode=mode
+      f.input.other=mode==='ready'?null:{id}
+      f.ctx.restoreHomeSound()
+      await new Promise(resolve=>setImmediate(resolve))
+    }
+    assert.deepEqual(f.calls(),before)
+    assert.deepEqual(actions,pc?[]:['status','listen'])
+    assert.equal(playing,!pc)
+    assert.match(f.view(),/Mac.*speakers|sound plays on the Mac/)
+    assert.doesNotMatch(f.view(),/Sound follows/)
+    assert.ok(!f.calls().some(([k,v])=>k==='/v1/screen/sound' && v.temporary))
+  }
+})
+
+test('Upgrading an approved Mac sound session resumes reception without a mouse move and respects Stop',async()=>{
+  const f=fixture('macos','windows')
+  const id=f.peer.id
   f.view()
+  f.input.peers[0].place='home'
+  Object.assign(f.ctx.screens.share,{reconnect_to:{id},reconnect_sound:true,reconnect_screen:true})
+  const actions=[]
+  let playing=false
+  f.ctx.TAURI.core.invoke=async(name,{action})=>{
+    if(name!=='screen_audio')return
+    actions.push(action)
+    if(action==='listen')playing=true
+    if(action==='stop')playing=false
+    return {id,status:playing?'playing':'off',standalone:playing,viewing:false,muted:false}
+  }
+  f.ctx.restoreHomeSound()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(actions,['status','listen'])
+  await f.click(null,'play-sound',true)
+  f.ctx.restoreHomeSound()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(actions,['status','listen','stop'])
+  assert.equal(playing,false)
+})
+
+test('One keyboard and mouse switch sets both directions and keeps the clipboard separate',async()=>{
+  const f=fixture('windows','macos')
   const id=f.peer.id
   f.input.peers[0].place='home'
   f.ctx.onScreenEvent=e=>{f.ctx.screens.share=e.share}
-  const api=f.ctx.api
-  f.ctx.api=async(method,path,body)=>{
-    if(path==='/v1/screen/sound'){
-      await api(method,path,body)
-      f.ctx.screens.share.sound_to=body.to?{id:body.to}:null
-      return f.ctx.screens.share
-    }
-    return api(method,path,body)
-  }
-  await f.ctx.simplified(id)
-  const mode=mode=>f.ctx.routePointerAudio({...f.input,mode,other:{id}})
-  await mode('controlling')
-  await mode('controlling')
-  await mode('ready')
-  await mode('controlled')
-  assert.equal(f.ctx.screens.share.sound_to.id,id)
-  await mode('ready')
-  assert.equal(f.ctx.screens.share.sound_to,null)
-  const actions=f.calls().filter(([key])=>key==='screen_audio').map(([,v])=>v.action)
-  assert.deepEqual(actions,['status','listen','stop'])
-  await f.ctx.stopFollowingSound(id)
-  const before=f.calls()
-  await mode('controlled')
-  assert.deepEqual(f.calls(),before)
+  f.view()
+  await f.click('advanced')
+  assert.match(f.view(),/aria-checked="true" data-toggle="keyboard_mouse"/)
+  await f.click(null,'keyboard_mouse',true)
+  assert.equal(f.input.peers[0].allowed,false)
+  assert.equal(f.input.peers[0].sharing.keyboard,false)
+  assert.equal(f.input.peers[0].sharing.clipboard,true)
+  assert.deepEqual(f.calls().filter(([path])=>path==='/v1/input'),[['/v1/input',{share:{id,device:'keyboard_mouse',allowed:false}}]])
+  await f.click('receive')
+  assert.match(f.view(),/aria-checked="false" data-toggle="keyboard_mouse"/)
+  await f.click(null,'keyboard_mouse')
+  assert.equal(f.input.peers[0].allowed,true)
+  assert.equal(f.input.peers[0].sharing.keyboard,true)
+  assert.equal(f.ctx.readChoices(id).control,true)
+  assert.equal(f.ctx.readChoices(id).keyboard,true)
 })
 
 test('Paired updates show the reported build and offer a request only to an eligible receiver', () => {

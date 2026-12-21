@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.17     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.18     •     Apple silicon     •     macOS 14+
 
 Connect once
 
@@ -69,7 +69,7 @@ Updating an existing Mac installation
 
 New installation or a second Mac
 
-1. Move Evani.Link.app to Applications and open it there. Use build 0.7.17
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.18
    on both computers for computer sound. The Codex plugin is optional.
 2. Connect to the same local network. Choose Add computer on both.
    Start on one computer and join from the other. Check the names and

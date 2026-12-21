@@ -112,7 +112,7 @@ pub struct ViewCaps {
 }
 
 /// The version of the view messages in [`ViewCaps`].
-pub const VIEW_VERSION: u16 = 2;
+pub const VIEW_VERSION: u16 = 3;
 
 /// Who wants to control, and how its keys are mapped.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -207,6 +207,11 @@ pub enum Answer {
         fraction: f32,
         carry: Carry,
     },
+    /// v3: a physical mouse is now moving on this desktop. The sender
+    /// releases its grab and keeps its cursor hidden without warping back.
+    LocalMouse,
+    /// An unlocked app has protected typing. The pointer remains usable.
+    PointerOnly(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -317,6 +322,23 @@ pub enum Ctl {
     },
     ReturnEnded {
         drag: u64,
+    },
+    /// v3: allow a change of physical mouse without a second crossing.
+    EnterDesk {
+        side: Side,
+        fraction: f32,
+        at: MoveState,
+    },
+    /// The local mouse started moving again on a previously parked desk.
+    PointerHere,
+    /// The other desktop is parked, with a separately connected keyboard.
+    /// Only accepted on a mutually authorised pair with the local pointer.
+    DeskKey {
+        key: Key,
+        down: bool,
+    },
+    DeskHeld {
+        keys: Vec<Key>,
     },
 }
 

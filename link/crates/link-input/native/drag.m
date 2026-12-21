@@ -52,9 +52,46 @@ bool el_button(uint32_t number) {
     return CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, number);
 }
 
+bool el_hardware_left(void) {
+    return CGEventSourceButtonState(kCGEventSourceStateHIDSystemState, kCGMouseButtonLeft);
+}
+
+// Secure Keyboard Entry can belong to a password field inside a normal
+// unlocked app. A login session or a system authentication screen is never
+// eligible. No UI contents or protected values are inspected.
+bool el_regular_app_on_console(void) {
+    @autoreleasepool {
+        NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+        if (![session[(__bridge NSString *)kCGSessionOnConsoleKey] boolValue] ||
+            ![session[(__bridge NSString *)kCGSessionLoginDoneKey] boolValue] ||
+            [session[@"CGSSessionScreenIsLocked"] boolValue]) return false;
+        NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+        NSString *name = app.bundleIdentifier;
+        return app && name.length && app.activationPolicy == NSApplicationActivationPolicyRegular &&
+            ![name isEqual:@"com.apple.loginwindow"] && ![name isEqual:@"com.apple.SecurityAgent"] &&
+            ![name isEqual:@"com.apple.systempreferences"] && ![name isEqual:@"com.apple.CoreServicesUIAgent"];
+    }
+}
+
 void el_cancel_local_drag(void) {
     escapeDrag();
     post(CGEventCreateMouseEvent(NULL,kCGEventLeftMouseUp,currentPoint(),kCGMouseButtonLeft));
+}
+
+// End the browser's own gesture at the session level. A fabricated HID
+// mouse-up can swallow the subsequent physical release while a tab is held.
+// The physical button table must keep reflecting the user's actual hand.
+void el_cancel_web_drag(void) {
+    escapeDrag();
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (!source) return;
+    CGEventRef up = CGEventCreateMouseEvent(source,kCGEventLeftMouseUp,currentPoint(),kCGMouseButtonLeft);
+    if (up) {
+        CGEventSetIntegerValueField(up,kCGEventSourceUserData,0x45764C6B);
+        CGEventPost(kCGSessionEventTap,up);
+        CFRelease(up);
+    }
+    CFRelease(source);
 }
 
 static NSPanel *panel(NSView *view, CGPoint p, CGFloat side) {
@@ -124,7 +161,8 @@ static id _Nullable el_read_drag(NSPasteboard *board) {
     if (item) {
         _payload = [NSJSONSerialization dataWithJSONObject:item options:NSJSONWritingFragmentsAllowed error:nil];
         if (_payload) {
-            el_cancel_local_drag();
+            if ([item isKindOfClass:NSString.class]) el_cancel_web_drag();
+            else el_cancel_local_drag();
             dispatch_semaphore_signal(_ready);
         }
     }

@@ -14,6 +14,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// What the test sees of a [`SyntheticSource`].
 #[derive(Debug, Default)]
 pub struct SourceLog {
+    pub desk_keyboard: bool,
+    pub local_motion: u32,
+    pub hardware_left: Option<bool>,
     pub accessibility: Option<bool>,
     pub permission_requests: usize,
     pub attempts: usize,
@@ -60,7 +63,7 @@ impl SyntheticSource {
     /// Feeds one event, as the hook would. False when capture isn't running.
     /// Keys go through the same switch filter as Windows' hook, and what the
     /// system would see of them goes into [`SourceLog::system`].
-    pub fn feed(&self, ev: Captured) -> bool {
+    pub fn feed(&self, mut ev: Captured) -> bool {
         if let Captured::Move { pos, .. } = ev {
             let mut l = lock(&self.log);
             if l.grab.is_none() {
@@ -79,7 +82,10 @@ impl SyntheticSource {
                 l.physical.retain(|k| *k != key);
             }
             use crate::hotkey::KeyVerdict;
-            let verdict = if l.grab.is_some() {
+            let verdict = if l.desk_keyboard && l.parked && l.grab.is_none() {
+                ev = Captured::DeskKey { key, down };
+                KeyVerdict::Swallow
+            } else if l.grab.is_some() {
                 match l.pass_up.iter().position(|k| *k == key) {
                     Some(i) if !down => {
                         l.pass_up.remove(i);
@@ -143,6 +149,15 @@ impl SyntheticSource {
 }
 
 impl InputSource for SyntheticSource {
+    fn desk_keyboard(&self, enabled: bool) {
+        lock(&self.log).desk_keyboard = enabled;
+    }
+    fn local_motion(&self) -> u32 {
+        lock(&self.log).local_motion
+    }
+    fn hardware_left(&self) -> Option<bool> {
+        lock(&self.log).hardware_left
+    }
     fn accessibility_trusted(&self) -> Option<bool> {
         lock(&self.log).accessibility
     }
@@ -163,6 +178,7 @@ impl InputSource for SyntheticSource {
     }
 
     fn stop(&self) {
+        self.desk_keyboard(false);
         *lock(&self.out) = None;
     }
 
@@ -277,7 +293,10 @@ impl RecordingSink {
     }
 
     fn push(&self, e: Injected) {
-        if lock(&self.blocked).is_some() {
+        let blocked = *lock(&self.blocked);
+        if blocked.is_some()
+            && (blocked != Some(Blocked::SecureInput) || matches!(e, Injected::Key(..)))
+        {
             lock(&self.dropped).push(e);
         } else {
             lock(&self.events).push(e);

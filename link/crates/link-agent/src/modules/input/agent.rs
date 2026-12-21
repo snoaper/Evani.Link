@@ -150,6 +150,19 @@ impl AgentHost {
 }
 
 impl Host for AgentHost {
+    fn shared_keyboard(&self, peer: &EndpointId) -> bool {
+        let Some(p) = self.product() else {
+            return false;
+        };
+        if p.saved_screen_target() != Some(*peer)
+            || p.paused.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return false;
+        }
+        let s = p.input_settings();
+        let settings = s.peer(&convert::device_id(peer));
+        s.enabled && settings.allowed && s.sharing_for(&settings).keyboard
+    }
     fn sharing_pointer(&self, peer: &EndpointId) -> bool {
         self.product().is_some_and(|p| {
             !p.paused.load(std::sync::atomic::Ordering::SeqCst)
@@ -931,7 +944,12 @@ impl Product {
                 .map(convert::device_id)
                 .collect();
             s.choose(&paired, change)?;
-            if change.allowed && change.device == api::InputDevice::Control {
+            if change.allowed
+                && matches!(
+                    change.device,
+                    api::InputDevice::Control | api::InputDevice::KeyboardMouse
+                )
+            {
                 placed.push(key);
             }
         }

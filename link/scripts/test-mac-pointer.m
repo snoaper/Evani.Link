@@ -10,6 +10,32 @@ static void pumpFor(double seconds) {
     do { el_pump(); } while (NSProcessInfo.processInfo.systemUptime<end);
 }
 
+// Read the actual system cursor image in the disposable test desktop.
+// An invisible, fully transparent cursor can still be counted as shown by
+// Quartz. An unavailable image is never considered a passing observation.
+static int opaquePixels(void) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    NSCursor *cursor = [NSCursor currentSystemCursor];
+#pragma clang diagnostic pop
+    if (!cursor || !cursor.image.isValid) return -1;
+    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:cursor.image.TIFFRepresentation];
+    if (!rep || !rep.hasAlpha || rep.pixelsWide<1 || rep.pixelsHigh<1) return -1;
+    int count = 0;
+    for (NSInteger y=0;y<rep.pixelsHigh;y++) for (NSInteger x=0;x<rep.pixelsWide;x++) {
+        if ([rep colorAtX:x y:y].alphaComponent>0) count++;
+    }
+    return count;
+}
+
+static void describe(const char *point) {
+    pthread_mutex_lock(&cursorLock);
+    BOOL own=ownsHide;
+    pthread_mutex_unlock(&cursorLock);
+    fprintf(stderr,"%s: active=%d visibility=%d owned=%d nontransparent=%d foreground=%d\n",
+        point,NSApp.active,el_cursor_visibility(),own,opaquePixels(),
+        NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==getpid());
+}
 int main(void) {
     @autoreleasepool {
         if (!getenv("GITHUB_ACTIONS") || !getenv("RUNNER_ENVIRONMENT") ||
@@ -22,6 +48,7 @@ int main(void) {
         CGPoint pin = CGPointMake(floor(CGRectGetMidX(screen)),floor(CGRectGetMidY(screen)));
         CGPoint back = CGPointMake(CGRectGetMaxX(screen)-17,pin.y);
         int start = el_cursor_visibility();
+        describe("Before");
         NSRunningApplication *prior = NSWorkspace.sharedWorkspace.frontmostApplication;
         el_cursor_hold(pin.x,pin.y);
         pumpFor(.35);
@@ -29,7 +56,14 @@ int main(void) {
             NSApp.active,el_cursor_visibility(),start,samePoint(pin,livePoint()));
         assert(samePoint(pin,livePoint()));
         assert(blankCursor().image.isValid);
-        assert(el_cursor_visibility()!=1);
+        describe("Held");
+        if(el_cursor_visibility()==1) {
+            [NSCursor hide];
+            pumpFor(.2);
+            describe("NSCursor hide");
+            [NSCursor unhide];
+        }
+        assert(el_cursor_visibility()==0 || opaquePixels()==0);
         uint64_t original = generation;
         for (int n=0;n<12;n++) {
             // Simulate a background app losing disassociation. The pointer
@@ -45,20 +79,23 @@ int main(void) {
         pthread_mutex_unlock(&cursorLock);
         fprintf(stderr,"Repaired %llu forced slips, visibility=%d\n",(unsigned long long)count,el_cursor_visibility());
         assert(count>=12);
-        assert(el_cursor_visibility()!=1);
+        describe("Moved");
+        assert(el_cursor_visibility()==0 || opaquePixels()==0);
         // A visibility reset while position stays fixed must be repaired too.
         if (start==1) {
             pthread_mutex_lock(&cursorLock);
             showOnce();
             pthread_mutex_unlock(&cursorLock);
             pumpFor(.2);
-            assert(el_cursor_visibility()==0);
+            describe("Reasserted");
+            assert(el_cursor_visibility()==0 || opaquePixels()==0);
         }
         el_cursor_return(true,back.x,back.y);
         repairCursor(original);
         pumpFor(.15);
         assert(samePoint(back,livePoint()));
         assert(!ownsHide && !guard && mode==ELLocal);
+        describe("Returned");
         assert(el_cursor_visibility()==start);
         if (prior && !prior.terminated) {
             pumpFor(.2);

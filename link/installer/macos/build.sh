@@ -21,7 +21,7 @@ xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework Appli
     -framework UniformTypeIdentifiers -framework CoreGraphics scripts/test-mac-drag.m -o "$testdir/check-drag"
 "$testdir/check-drag" "$root/link/crates/link-tray/icons/icon.png"
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
-    xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ApplicationServices \
+    xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework ApplicationServices -framework Carbon \
         -framework QuartzCore -framework ImageIO -framework UniformTypeIdentifiers \
         scripts/test-mac-pointer.m crates/link-input/native/drag.m -o "$testdir/check-pointer"
     "$testdir/check-pointer"

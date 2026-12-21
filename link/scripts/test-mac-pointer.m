@@ -57,24 +57,8 @@ int main(void) {
         assert(samePoint(pin,livePoint()));
         assert(blankCursor().image.isValid);
         describe("Held");
-        if(el_cursor_visibility()==1) {
-            [NSCursor hide];
-            pumpFor(.2);
-            describe("NSCursor hide");
-            [NSCursor unhide];
-        }
-        if(el_cursor_visibility()!=0 && opaquePixels()!=0) {
-            fprintf(stderr,"App policy=%ld running=%d keyWindow=%d frontmost=%s\n",
-                  (long)NSApp.activationPolicy,NSApp.running,NSApp.keyWindow!=nil,
-                  NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.UTF8String);
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            [NSApp activateIgnoringOtherApps:YES];
-#pragma clang diagnostic pop
-            pumpFor(.35);
-            describe("Explicit activation diagnostic");
-            assert(false && "background cursor remained visible");
-        }
+        assert(el_cursor_visibility()==0);
+        assert(opaquePixels()<=0);
         uint64_t original = generation;
         for (int n=0;n<12;n++) {
             // Simulate a background app losing disassociation. The pointer
@@ -91,7 +75,7 @@ int main(void) {
         fprintf(stderr,"Repaired %llu forced slips, visibility=%d\n",(unsigned long long)count,el_cursor_visibility());
         assert(count>=12);
         describe("Moved");
-        assert(el_cursor_visibility()==0 || opaquePixels()==0);
+        assert(el_cursor_visibility()==0);
         // A visibility reset while position stays fixed must be repaired too.
         if (start==1) {
             pthread_mutex_lock(&cursorLock);
@@ -99,7 +83,7 @@ int main(void) {
             pthread_mutex_unlock(&cursorLock);
             pumpFor(.2);
             describe("Reasserted");
-            assert(el_cursor_visibility()==0 || opaquePixels()==0);
+            assert(el_cursor_visibility()==0);
         }
         el_cursor_return(true,back.x,back.y);
         repairCursor(original);

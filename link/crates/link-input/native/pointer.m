@@ -3,7 +3,9 @@
 // moved the cursor. Keep checking the actual cursor after the tap returns.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <Carbon/Carbon.h>
 #include <dlfcn.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -103,25 +105,65 @@ static NSPanel *holdingPanel(CGPoint p) {
 // application. Hold focus with the accessory agent while the physical
 // pointer is on a different computer. Never activate the tray window.
 static NSRunningApplication *previousApp;
-static void takeCursorFocus(NSPanel *panel) {
-    if (NSApp.active) { [panel makeKeyAndOrderFront:nil]; return; }
+static void hideOnce(void);
+static void showOnce(void);
+static BOOL canTakeFocus(NSRunningApplication *app) {
+    return app && !app.terminated && !IsSecureEventInputEnabled() &&
+        ![app.bundleIdentifier isEqualToString:@"com.apple.loginwindow"];
+}
+
+static void refreshHold(uint64_t stamp) {
+    pthread_mutex_lock(&cursorLock);
+    if (mode == ELHolding && generation == stamp) {
+        CGAssociateMouseAndMouseCursorPosition(false);
+        CGWarpMouseCursorPosition(anchor);
+        if (el_cursor_visibility()==1) showOnce();
+        hideOnce();
+    }
+    pthread_mutex_unlock(&cursorLock);
+}
+
+static void takeCursorFocus(NSPanel *panel, uint64_t stamp) {
+    if (NSApp.active) {
+        [panel makeKeyAndOrderFront:nil];
+        refreshHold(stamp);
+        return;
+    }
     NSRunningApplication *active = NSWorkspace.sharedWorkspace.frontmostApplication;
-    if (active && active.processIdentifier != NSRunningApplication.currentApplication.processIdentifier)
-        previousApp = active;
+    if (!canTakeFocus(active)) return;
+    previousApp = active;
     [panel orderFrontRegardless];
     [NSApp activate];
     [panel makeKeyAndOrderFront:nil];
+    // On Sonoma and later the cooperative request can leave Finder
+    // frontmost, with a successful hide call but a visible system cursor.
+    // Ask explicitly only for this one user-initiated crossing, and only
+    // if the same app is still frontmost. Never repeatedly take focus.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,40*NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+        if (stamp != atomic_load(&latestUI)) return;
+        NSRunningApplication *now = NSWorkspace.sharedWorkspace.frontmostApplication;
+        if (!NSApp.active && canTakeFocus(now) &&
+            now.processIdentifier == active.processIdentifier &&
+            el_cursor_visibility() != 0) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+        }
+        if (stamp == atomic_load(&latestUI)) refreshHold(stamp);
+    });
 }
 
 static void restoreCursorFocus(void) {
     NSRunningApplication *prior = previousApp;
     previousApp = nil;
-    if (!prior || !NSApp.active) return;
+    if (!prior || prior.terminated) return;
+    NSRunningApplication *current = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (current.processIdentifier != getpid()) return;
     // Do not override a manual switch or reopen an app that has quit.
-    if (!prior.terminated) {
-        [NSApp yieldActivationToApplication:prior];
-        [prior activateWithOptions:0];
-    }
+    [NSApp yieldActivationToApplication:prior];
+    [prior activateWithOptions:0];
 }
 
 // AppKit only on the main queue. A late hide must not land after a return.
@@ -147,7 +189,7 @@ static void updateSurface(void) {
         // program temporarily resumes cursor association on a display change.
         if (state == ELHolding) {
             panel = holdingPanel(p);
-            if (stamp == atomic_load(&latestUI)) takeCursorFocus(panel);
+            if (stamp == atomic_load(&latestUI)) takeCursorFocus(panel,stamp);
         } else {
             panel = el_input_panel([ELHeldCursorView new],p,10);
         }

@@ -77,6 +77,8 @@ pub(super) struct Player {
     failed: Arc<AtomicBool>,
     #[cfg(windows)]
     _stream: cpal::Stream,
+    #[cfg(windows)]
+    default_output: Option<(cpal::DeviceId, std::time::Instant)>,
     #[cfg(target_os = "macos")]
     queue: mac::Queue,
 }
@@ -134,6 +136,11 @@ impl Player {
             frames,
             failed,
             _stream: stream,
+            default_output: if output.is_none() {
+                Some((dev.id().ok()?, std::time::Instant::now()))
+            } else {
+                None
+            },
         })
     }
 
@@ -143,6 +150,21 @@ impl Player {
     }
 
     pub(super) fn healthy(&mut self) -> bool {
+        #[cfg(windows)]
+        if let Some((id, checked)) = &mut self.default_output
+            && checked.elapsed() >= std::time::Duration::from_secs(2)
+        {
+            use cpal::traits::{DeviceTrait, HostTrait};
+            *checked = std::time::Instant::now();
+            if cpal::default_host()
+                .default_output_device()
+                .and_then(|d| d.id().ok())
+                .as_ref()
+                != Some(id)
+            {
+                return false;
+            }
+        }
         #[cfg(target_os = "macos")]
         if !self.queue.healthy() {
             return false;

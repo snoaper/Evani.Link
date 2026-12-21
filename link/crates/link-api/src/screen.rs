@@ -53,6 +53,15 @@ pub enum SoundStatus {
 /// `GET /v1/screen/share` and `PUT /v1/screen/share` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareState {
+    /// Simple Home selections, relative to this computer. Absence preserves
+    /// the independent Advanced controls on existing installations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_here: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub microphone_here: Option<bool>,
+    /// The live, saved peer has reported the complementary choices.
+    #[serde(default)]
+    pub audio_confirmed: bool,
     /// Named local-network connection explicitly remembered by this owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconnect_to: Option<ScreenPeer>,
@@ -104,6 +113,9 @@ impl ShareState {
             (true, many) => format!("{} computers are watching this screen.", many.len()),
         };
         ShareState {
+            output_here: None,
+            microphone_here: None,
+            audio_confirmed: false,
             sharing,
             reconnect_to: None,
             reconnect_screen: false,
@@ -159,11 +171,29 @@ pub struct ShareRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpeakerRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeAudioChoice>,
     pub to: Option<DeviceId>,
     /// A temporary route following the physical mouse never changes the
     /// owner's separate, remembered speaker selection.
     #[serde(default)]
     pub temporary: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeAudioChoice {
+    pub peer: DeviceId,
+    pub device: HomeAudioDevice,
+    /// true selects this computer, false selects the named peer.
+    pub here: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeAudioDevice {
+    Output,
+    Microphone,
 }
 
 /// One paired computer that shares its screen.

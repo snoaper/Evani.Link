@@ -12,6 +12,9 @@ use std::{
 
 const FILE: &str = "home-connection.json";
 
+#[path = "owners.rs"]
+mod owners;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Saved {
@@ -22,12 +25,17 @@ struct Saved {
     screen: bool,
     sound: bool,
     speaker: bool,
+    #[serde(default)]
+    audio: owners::Audio,
+    #[serde(default)]
+    accept_output: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct AutoShare {
     pub(super) serial: Mutex<()>,
     saved: Mutex<Option<Saved>>,
+    confirmed: Mutex<Option<(EndpointId, owners::Audio)>>,
 }
 
 impl AutoShare {
@@ -67,6 +75,9 @@ impl AutoShare {
         };
         let result = write();
         if result.is_ok() || value.is_none() {
+            if value.is_none() {
+                *self.confirmed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
             *self.saved.lock().unwrap_or_else(|e| e.into_inner()) = value;
         }
         result.map_err(|_| {
@@ -104,6 +115,14 @@ impl Product {
             state.reconnect_screen = s.screen;
             state.reconnect_sound = s.sound;
             state.reconnect_speaker = s.speaker;
+            state.output_here = s.audio.output.here;
+            state.microphone_here = s.audio.microphone.here;
+            state.audio_confirmed = *self
+                .auto_share
+                .confirmed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                == Some((key, s.audio));
         }
     }
 
@@ -155,6 +174,13 @@ impl Product {
                     screen,
                     sound,
                     speaker: self.screen_sound.destination() == Some(key),
+                    accept_output: previous
+                        .as_ref()
+                        .is_some_and(|s| self.same_pair(s) == Some(key) && s.accept_output),
+                    audio: previous
+                        .filter(|s| self.same_pair(s) == Some(key))
+                        .map(|s| s.audio)
+                        .unwrap_or_default(),
                 }),
             );
         }
@@ -168,7 +194,11 @@ impl Product {
             if requested == Some(false)
                 || (screen && (target.is_none() || self.same_pair(&s) != target))
             {
-                return self.auto_share.save(&self.dir, None);
+                let result = self.auto_share.save(&self.dir, None);
+                if s.audio.microphone.here.is_some() {
+                    self.mic_route.refresh();
+                }
+                return result;
             }
             s.screen = screen;
             s.sound = sound;
@@ -179,6 +209,8 @@ impl Product {
 
     pub(super) fn remember_speaker(&self, to: Option<EndpointId>) -> ApiResult<()> {
         if let Some(mut s) = self.auto_share.get() {
+            s.audio.output.manual();
+            s.accept_output = false;
             s.speaker = to.is_some() && self.same_pair(&s) == to;
             self.auto_share.save(&self.dir, Some(s))?;
         }
@@ -220,6 +252,11 @@ impl Product {
         let current = self.screen_sound.screen_target();
         let sending = self.screen_sound.destination();
         if !allowed {
+            *self
+                .auto_share
+                .confirmed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
             if current != Some(key) && sending != Some(key) {
                 return;
             }
@@ -261,6 +298,8 @@ mod tests {
             screen: true,
             sound: true,
             speaker: false,
+            audio: Default::default(),
+            accept_output: false,
         };
         let store = AutoShare::load(dir.path());
         assert_eq!(store.get(), None);

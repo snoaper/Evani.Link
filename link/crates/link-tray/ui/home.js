@@ -688,7 +688,8 @@ async function simplified(id, remember = false, choices = null) {
         homeUpdate('input', await api('PUT','/v1/input',{share:{id,device,allowed:true}}))
       })
     }
-    const role=fixedSpeakerRole(id)
+    const preselected = rememberedAudio(id,'simple.output',null)
+    const role=preselected===null?fixedSpeakerRole(id):preselected?'listen':'send'
     const screen = choices ? choices.screen : true
     const sound = choices ? choices.sound : role!=='listen'
     const speaker = choices ? choices.speaker || (choices.follow && choices.sound && role==='send') : role==='send'
@@ -696,7 +697,8 @@ async function simplified(id, remember = false, choices = null) {
     if (remember || !share.sharing || !share.sound) await step('Screen and sound', () =>
       shareChange({sharing:screen, to:id, sound:screen && sound, ...(remember ? {reconnect:true} : {})}))
     if (speaker && share.sound_to?.id!==id) await step('Computer sound',()=>sendSpeaker(id))
-    const borrowMic = choices ? choices.receiveMic :
+    const micChoice=rememberedAudio(id,'simple.microphone',null)
+    const borrowMic = micChoice!==null ? !micChoice && home.micSetup?.installed && mediaAvailable('mic',id) : choices ? choices.receiveMic :
       deskSpeakerRole(id)==='listen' && home.micSetup?.installed && mediaAvailable('mic',id) &&
       !home.micSetup?.preferences?.receive && !home.micSetup?.preferences?.follow
     if (borrowMic && home.micSetup?.preferences?.receive!==id) {
@@ -735,6 +737,14 @@ async function simplified(id, remember = false, choices = null) {
     if (remember && valid()) {
       rememberAudio(id,'disconnected',false)
       rememberAudio(id,'listen',!!listen)
+      for (const device of ['output','microphone']) {
+        const picked=rememberedAudio(id,'simple.'+device,null)
+        const manual=rememberedAudio(id,'manual.'+device)
+        if (!manual && (picked!==null || !choices && peer?.place==='home')) {
+          const here=picked??simpleAudioHere(id,device)
+          await step(device==='output'?'Sound':'Microphone',()=>applyAudioOwner(id,device,here))
+        }
+      }
       if (choices?.view) rememberAudio(id,'view',true)
       const current=currentChoices(id)
       if (current) saveChoices(id,current)
@@ -745,6 +755,86 @@ async function simplified(id, remember = false, choices = null) {
     if (state.screen !== 'home') toast('Sharing enabled for this computer.')
   })
   if (state.screen === 'settings') renderSettings()
+}
+
+function simpleAudioHere(id,device) {
+  const share=screens.share
+  const active=share?.reconnect_to?.id===id
+  const chosen=active ? share[device+'_here'] : undefined
+  if(typeof chosen==='boolean') return chosen
+  const remembered=rememberedAudio(id,'simple.'+device,null)
+  if(remembered!==null) return remembered
+  if(device==='microphone' && home.micSetup?.preferences?.receive===id) return false
+  if(device==='output' && active && share.reconnect_speaker) return false
+  const role=deskSpeakerRole(id)
+  if(role) return device==='output' ? role==='listen' : role==='send'
+  return String(state.status.device.id || '')<id
+}
+
+function simpleAudioPanel(peer,name,active,busy) {
+  const id=peer.id
+  const here=state.status.device.os==='macos'?'This Mac':'This PC'
+  const side=kvm.input?.peers?.find(x=>x.id===id)?.side
+  const order=side==='right'||side==='below'?[true,false]:[false,true]
+  const row=(device,label,icon)=>{
+    const selected=simpleAudioHere(id,device)
+    const buttons=order.map(local=>{
+      const checked=selected===local
+      const title=esc(local?here:name)
+      const disabled=busy || home.pending.has('audio-owner') || state.status.paused ||
+        (active && peer.link!=='ready')
+      return `<button type="button" class="owner-choice" id="owner-${device}-${local?'here':'there'}" data-home="audio-owner" data-target="${esc(id)}" data-device="${device}" data-here="${local}" title="${title}" aria-pressed="${checked}" ${disabled?'disabled':''}>
+        ${checked?'<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.4 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>':''}<span>${title}</span></button>`
+    }).join('')
+    return `<div class="owner-row"><span class="owner-label" id="label-${device}">${homeIcon(icon)}${label}</span>
+      <div class="owner-options" role="group" aria-labelledby="label-${device}">${buttons}</div></div>`
+  }
+  let help=''
+  if(active && screens.share.microphone_here===false && home.micSetup && !home.micSetup.installed)
+    help=`<div class="owner-note">Call apps on ${here==='This PC'?'this PC':'this Mac'} need Evani.Link Microphone. ${homeAction('owner-setup','Microphone setup')}</div>`
+  return `<section class="owner-panel" aria-label="Sound and microphone">${row('output','Play sound on','sound')}${row('microphone','Use microphone from','mic')}${help}</section>`
+}
+
+async function applyAudioOwner(id,device,here) {
+  if(selectedComputer()?.id!==id || screens.share?.reconnect_to?.id!==id ||
+      state.down || state.status?.paused || !state.peers.some(p=>p.id===id && p.link==='ready')) return
+  const next=await api('PUT','/v1/screen/sound',{home:{peer:id,device,here}})
+  if(next?.reconnect_to?.id!==id || next[device+'_here']!==here) throw new Error('Waiting for both computers to support this choice.')
+  if(screens.share?.reconnect_to?.id!==id) return
+  rememberAudio(id,'simple.'+device,here)
+  rememberAudio(id,'manual.'+device,false)
+  if(device==='output') {
+    rememberAudio(id,'listen',here)
+    rememberAudio(id,'speakerMuted',false)
+    rememberAudio(id,'manualStop',false)
+    screenPreference('muted.'+id,false,false)
+    if(here) speakerOutput(id,'')
+  }
+  onScreenEvent({type:'screen_share',share:next})
+  if(device==='microphone') await refreshMicSetup()
+  else if(TAURI && here && screenAudioStates.get(id)?.standalone)
+    await controlScreenAudio(id,'listen','')
+  restoreHomeSound()
+}
+
+function chooseAudioOwner(button,peer) {
+  const {target,device,here}=button.dataset
+  const id=peer.id
+  if(target!==id || !['output','microphone'].includes(device) || !['true','false'].includes(here) ||
+     home.pending.has('simplified') || home.pending.has('disconnect') || state.status.paused) return
+  if(screens.share?.reconnect_to?.id!==id) {
+    rememberAudio(id,'manual.'+device,false)
+    rememberAudio(id,'simple.'+device,here==='true')
+    renderHome()
+    return
+  }
+  return saveChoice('audio-owner',async()=>{
+    if(device==='microphone' && here==='true' && peer.link==='ready' &&
+        home.peripherals?.peers?.find(p=>p.id===id)?.media?.mic===false) {
+      homeUpdate('peripherals',await api('PUT','/v1/peripherals/media',{id,device:'mic',allowed:true}))
+    }
+    await applyAudioOwner(id,device,here==='true')
+  })
 }
 
 function connectionPanel(peer, name) {
@@ -767,6 +857,10 @@ function connectionPanel(peer, name) {
     ? state.status.paused ? 'Your settings are saved. Resume Link to reconnect.'
       : offline ? 'Link will reconnect automatically when both computers are available.'
       : recovering ? 'Link will keep trying. Your speaker choice is saved.'
+      : (typeof screens.share.output_here==='boolean' || typeof screens.share.microphone_here==='boolean') &&
+          screens.share.audio_confirmed===false ? 'Waiting for ' + name + ' to confirm the audio settings.'
+      : typeof screens.share.output_here==='boolean'
+        ? 'Link reconnects these devices automatically.'
       : fixedSpeakerRole(id)==='send' && screens.share.reconnect_speaker
         ? 'Auto-reconnect is on. Both computers use the Mac’s speakers.'
       : fixedSpeakerRole(id)==='listen' && wantsSpeaker(id) && !speakerMuted(id)
@@ -779,6 +873,7 @@ function connectionPanel(peer, name) {
   return `<section class="pair-action ${active?'is-saved':''}" aria-label="Full connection">
     <h1>${esc(message)}</h1>
     <p role="status">${esc(note)}</p>
+    ${simpleAudioPanel(peer,name,active,busy)}
     <button class="connect-button" type="button" data-home="${action}" data-target="${esc(id)}" ${busy || (!active && !available) ? 'disabled' : ''}>${esc(caption)}</button>
   </section>`
 }
@@ -901,6 +996,10 @@ async function saveChoice(key, action) {
   renderHome()
   try {
     await action()
+    if (home.advanced && owner && selectedComputer()?.id===owner) {
+      if(['play-sound','send-sound','home-speakers','home-mac-speakers'].includes(key)) rememberAudio(owner,'manual.output',true)
+      if(['save-mic','use-mic','mic','revoke-mic-'+owner].includes(key)) rememberAudio(owner,'manual.microphone',true)
+    }
     if (home.advanced && owner && selectedComputer()?.id===owner &&
         ['keyboard_mouse','keyboard','control','clipboard','share-screen','play-sound','send-sound','camera','mic','revoke-camera-'+owner,'revoke-mic-'+owner,'save-mic','use-mic','home-screen-default','home-mac-speakers'].includes(key)) {
       await keepAdvanced(owner)
@@ -965,6 +1064,13 @@ async function homeClick(button) {
   const peer = selectedComputer()
   if (!peer || peer.id !== home.peer || state.down) return
   const {id} = peer
+  if (action === 'audio-owner') return chooseAudioOwner(button,peer)
+  if (action === 'owner-setup') {
+    home.advanced=true
+    home.direction='receive'
+    home.panel='calls'
+    return saveChoice('calls', refreshMicSetup)
+  }
   if (action === 'advanced') {
     home.advanced = !home.advanced
     dismissMic()

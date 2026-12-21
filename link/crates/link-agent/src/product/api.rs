@@ -1006,6 +1006,11 @@ impl Core for ProductCore {
         let p = self.p();
         p.paused.store(req.paused, Ordering::SeqCst);
         self.0.restore_auto_share();
+        if !req.paused
+            && let Some(key) = self.0.saved_screen_target()
+        {
+            self.0.sync_home_audio(key);
+        }
         p.mic_route.refresh();
         if p.apply_peripherals().2 {
             self.0.announce_lending();

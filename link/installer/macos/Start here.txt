@@ -97,6 +97,11 @@ New installation or a second Mac
 
 Screen, sound and jobs
 
+Choose Play sound on and Use microphone from in simple view. The other
+Home screen follows both choices. Choose This Mac for a display connected
+to the Mac, then select that display in System Settings → Sound → Output.
+The following individual controls are in Advanced.
+
 1. On Home, pick the receiver. In Advanced, turn on Share from → Screen. The cog
    next to Screen sets picture quality and whether to send computer sound.
    On the receiver, turn on Use from → Screen. Mute affects Link speakers.

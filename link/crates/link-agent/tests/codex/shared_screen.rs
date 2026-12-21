@@ -231,6 +231,106 @@ mod audio {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "Two disposable agents with generated audio and no desktop access"]
+    async fn simple_home_owners_exchange_sound_and_microphone_in_both_directions() {
+        use link_api::{
+            HomeAudioDevice::{Microphone, Output},
+            MediaDevice, MediaRequest,
+        };
+        let env = [
+            ("EVANI_LINK_TEST_INPUT", "synthetic"),
+            ("EVANI_LINK_TEST_SCREEN", "pattern:640x360"),
+            ("EVANI_LINK_TEST_MIC", "tone:440"),
+            ("EVANI_LINK_TEST_NO_TRAY", "1"),
+            ("EVANI_LINK_TEST_EPHEMERAL_KEYS", "1"),
+        ];
+        let (mut va, mut vb) = (Folder::new("desk-a"), Folder::new("desk-b"));
+        va.ephemeral_keys = true;
+        vb.ephemeral_keys = true;
+        let a = Agent::start("PC", &va, &env).await;
+        let b = Agent::start("Mac", &vb, &env).await;
+        pair(&a, &b).await;
+        let (ia, ib) = both_ready(&a, &b).await;
+        assert!(a.c.choose_home_audio(&ib, Output, false).await.is_err());
+        for (c, peer) in [(&a.c, &ib), (&b.c, &ia)] {
+            c.remember_home_share(peer, true).await.unwrap();
+            c.set_media(&MediaRequest {
+                id: peer.clone(),
+                device: MediaDevice::Mic,
+                allowed: true,
+            })
+            .await
+            .unwrap();
+        }
+        a.c.choose_home_audio(&ib, Output, false).await.unwrap();
+        b.c.choose_home_audio(&ia, Output, true).await.unwrap();
+        a.c.choose_home_audio(&ib, Microphone, true).await.unwrap();
+        wait_until!(
+            TIMEOUT,
+            "Mac uses PC microphone",
+            b.c.mic_setup().await.unwrap().preferences.receive.as_ref() == Some(&ia)
+        );
+        wait_until!(
+            TIMEOUT,
+            "both sides confirmed the same audio owners",
+            a.c.screen_share().await.unwrap().audio_confirmed
+                && b.c.screen_share().await.unwrap().audio_confirmed
+        );
+        let mut feed = b.c.speaker_stream(&ia).await.unwrap();
+        state(&mut feed, "started").await;
+        blocks(&mut feed, 8).await;
+        drop(feed);
+        a.c.choose_home_audio(&ib, Output, true).await.unwrap();
+        wait_until!(
+            TIMEOUT,
+            "one click reverses the sound",
+            b.c.screen_share()
+                .await
+                .unwrap()
+                .sound_to
+                .as_ref()
+                .is_some_and(|p| p.id == ia)
+        );
+        assert!(a.c.screen_share().await.unwrap().sound_to.is_none());
+        assert_eq!(
+            b.c.mic_setup().await.unwrap().preferences.receive.as_ref(),
+            Some(&ia)
+        );
+        let mut feed = a.c.speaker_stream(&ib).await.unwrap();
+        state(&mut feed, "started").await;
+        blocks(&mut feed, 8).await;
+        drop(feed);
+        b.c.choose_home_audio(&ia, Microphone, true).await.unwrap();
+        wait_until!(
+            TIMEOUT,
+            "PC uses Mac microphone",
+            a.c.mic_setup().await.unwrap().preferences.receive.as_ref() == Some(&ib)
+        );
+        assert!(b.c.mic_setup().await.unwrap().preferences.receive.is_none());
+        b.c.set_paused(true).await.unwrap();
+        assert!(b.c.screen_share().await.unwrap().sound_to.is_none());
+        b.c.set_paused(false).await.unwrap();
+        wait_until!(
+            TIMEOUT,
+            "fixed speakers after resume",
+            b.c.screen_share()
+                .await
+                .unwrap()
+                .sound_to
+                .as_ref()
+                .is_some_and(|p| p.id == ia)
+        );
+        b.c.set_screen_speaker(None).await.unwrap();
+        a.c.choose_home_audio(&ib, Output, true).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        assert!(b.c.screen_share().await.unwrap().sound_to.is_none());
+        assert!(b.c.screen_share().await.unwrap().output_here.is_none());
+        println!(
+            "Home switched each owner independently. Both stereo directions, resume and manual Stop passed."
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "Two disposable agents with generated audio and no desktop access"]
     async fn home_connection_restores_only_the_chosen_pair_and_audio() {
         let mut env = vec![
             ("EVANI_LINK_TEST_INPUT", "synthetic"),

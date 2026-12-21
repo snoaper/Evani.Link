@@ -390,6 +390,7 @@ impl Product {
     /// Wiring done once at start: announcements in, watcher changes out.
     pub(crate) fn start_screen(self: &Arc<Self>) {
         sound_out::register(self);
+        self.start_home_audio();
         // Over the internet, the computer using this one with its mouse and
         // keyboard sees this screen while it does (sharing off or not).
         let weak = Arc::downgrade(self);
@@ -508,6 +509,9 @@ impl Product {
     /// it said when it left this network.
     pub(crate) fn screen_on_peer(self: &Arc<Self>, st: &PeerStatus) {
         self.restore_auto_share();
+        if st.state == LinkState::Ready && home_network(&st.path) {
+            self.sync_home_audio(st.key);
+        }
         if st.state == LinkState::Ready && direct_link(&st.path) {
             if self.screen.status_for(&st.key).sharing {
                 self.screen_announce_to(vec![st.key]);
@@ -655,9 +659,15 @@ impl Product {
 
     /// Sound-only grants are local, named and cleared on quit or unpair.
     pub(crate) fn api_set_screen_speaker(
-        &self,
+        self: &Arc<Self>,
         req: api::SpeakerRequest,
     ) -> ApiResult<api::ShareState> {
+        if let Some(choice) = req.home {
+            if req.to.is_some() || req.temporary {
+                return Err(ApiError::bad_request("Choose a single Home audio setting."));
+            }
+            return self.choose_home_audio(choice);
+        }
         let _guard = self
             .auto_share
             .serial

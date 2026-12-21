@@ -22,6 +22,8 @@ function screenPreference(key, fallback, value) {
 }
 function screenSoundDefault(id) { return screenPreference('include.' + (id || 'all'), true) }
 function speakerOutput(id, value) {
+  if(value===undefined && typeof screens!=='undefined' && screens.share?.reconnect_to?.id===id &&
+      screens.share?.output_here===true) return ''
   try {
     const key = 'evani.screen.output.' + id
     if (value !== undefined) localStorage.setItem(key, value)
@@ -97,12 +99,16 @@ function deskSpeakerRole(id) {
   return null
 }
 function fixedSpeakerRole(id) {
+  if(typeof screens!=='undefined' && screens.share?.reconnect_to?.id===id &&
+     typeof screens.share.output_here==='boolean') return screens.share.output_here?'listen':'send'
   return rememberedAudio(id,'macSpeakers',true) ? deskSpeakerRole(id) : null
 }
 function wantsSpeaker(id) {
   const role=fixedSpeakerRole(id)
   const share=screens.share
   const saved=share?.reconnect_to?.id===id
+  if(saved && typeof share.output_here==='boolean')
+    return share.output_here && !rememberedAudio(id,'manualStop') && !rememberedAudio(id,'disconnected')
   if(saved && role==='send' && share.reconnect_speaker) return false
   // Existing named Home sessions that already opted into computer sound
   // keep it on the Mac. An explicit Stop, Disconnect or mute always wins.
@@ -133,6 +139,24 @@ function restoreHomeSound() {
   const live = key => !state.status.paused && !state.down &&
     state.peers?.some(p=>p.id===key && p.link==='ready') &&
     kvm.input?.peers?.some(p=>p.id===key && p.place==='home')
+  if (id && !rememberedAudio(id,'disconnected')) {
+    for(const device of ['output','microphone']) {
+      const here=screens.share[device+'_here']
+      if(typeof here==='boolean' && rememberedAudio(id,'simple.'+device,null)!==here)
+        rememberAudio(id,'simple.'+device,here)
+    }
+  }
+  if(id && live(id) && wantsSpeaker(id) && screens.share.output_here===true &&
+      screenAudioStates.get(id)?.standalone && screenAudioStates.get(id).system_output===false &&
+      !restoringSpeakers.has(id)) {
+    restoringSpeakers.add(id)
+    controlScreenAudio(id,'output','').catch(()=>{}).finally(()=>restoringSpeakers.delete(id))
+  }
+  if(id && screens.share.output_here===false && screenAudioStates.get(id)?.standalone &&
+      !restoringSpeakers.has(id)) {
+    restoringSpeakers.add(id)
+    controlScreenAudio(id,'stop').catch(()=>{}).finally(()=>restoringSpeakers.delete(id))
+  }
   for (const p of state.peers || []) {
     if ((!id || p.id===id) && live(p.id) && wantsSpeaker(p.id) && !speakerMuted(p.id))
       restoreSpeaker(p.id).catch(()=>{}) // A later peer event or refresh retries.

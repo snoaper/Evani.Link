@@ -38,6 +38,7 @@ function quickRows(peer, name) {
   const include = target ? share.sound : screenSoundDefault(id)
   const audio = screenAudioStates.get(id)
   const fixed = share?.reconnect_to?.id===id ? fixedSpeakerRole(id) : null
+  const managed = share?.reconnect_to?.id===id && typeof share.output_here==='boolean'
   const playHere = fixed ? fixed==='listen' : receive
   const attached = target && share.sound
   const sending = share?.sound_to?.id === id
@@ -49,7 +50,8 @@ function quickRows(peer, name) {
     other ? 'Currently shared with ' + share.screen_to.name :
     target && !share.screen_to ? 'Shared with authorised paired computers' :
     (include ? 'Includes computer sound' : 'Picture only') + ' · ' + name
-  const soundNote = playHere ? (fixed && audio?.status==='playing' ? 'Both computers · This Mac’s speakers' :
+  const soundNote = managed ? (playHere ? audioText(id) || 'Play through the system default here' :
+    outgoingSoundNote(share,id,name,attached,sending,offline)) : playHere ? (fixed && audio?.status==='playing' ? 'Both computers · This Mac’s speakers' :
     audioText(id) || (fixed ? 'Play both computers on this Mac' : 'Use this computer as a speaker')) :
     fixed && sending && !share.sound_status?.[id] ? 'PC audio to Mac · Waiting for playback' :
     outgoingSoundNote(share, id, name, attached, sending, offline)
@@ -57,6 +59,7 @@ function quickRows(peer, name) {
     receive ? 'View the screen from ' + name : 'Share this screen with ' + name,
     !on && (offline || (!receive && (!share || other))))
   const soundToggle = homeSwitch(playHere ? 'play-sound' : 'send-sound', sound,
+    managed ? 'Play both computers on ' + (playHere?'this computer':name) :
     fixed ? 'Play both computers on the Mac speakers' :
     playHere ? 'Play computer sound from ' + name : 'Send computer sound to ' + name,
     !sound && (offline || (playHere ? !TAURI : !share || !!share.sound_to && !sending)))
@@ -117,7 +120,10 @@ function quickSettings(kind) {
         <p>Screen sharing is optional. Apps, games and alerts are included. The microphone stays separate.</p>
         ${screens.share?.sound_to ? homeAction('stop-speaker','Stop separate sound to ' + screens.share.sound_to.name) : homeAction('send-speaker','Send without a picture',peer.link !== 'ready')}`
     }
-    if (screens.share?.reconnect_to?.id===id && deskSpeakerRole(id)) {
+    if (screens.share?.reconnect_to?.id===id && typeof screens.share.output_here==='boolean') {
+      body = '<p>Both computers play through the default output on ' +
+        (screens.share.output_here ? 'this computer' : name) + '. Choose either computer in simple view.</p>' + body
+    } else if (screens.share?.reconnect_to?.id===id && deskSpeakerRole(id)) {
       body = `<label class="check"><input type="checkbox" id="home-mac-speakers" ${fixed?'checked':''}> Use Mac speakers for both computers</label>
         <p>Moving the pointer never changes playback. Turn this off to choose each direction separately.</p>` + body
     }
@@ -146,6 +152,7 @@ function quickToggle(kind, on, peer) {
   }
   return saveChoice(kind, async () => {
     if (kind==='play-sound') {
+      rememberAudio(id,'manualStop',!on)
       rememberAudio(id,'listen',on)
       if (on) rememberAudio(id,'speakerMuted',false)
     }
@@ -229,7 +236,14 @@ function quickDefault(control) {
         await controlScreenAudio(id,'listen')
       }
     } else if (control.id === 'home-speakers') {
-      if (!value || home.speakerOutputs?.some(d => d.id === value)) await controlScreenAudio(id,'output',value)
+      if (!value || home.speakerOutputs?.some(d => d.id === value)) {
+        if(value && share?.reconnect_to?.id===id && share.output_here===true) {
+          rememberAudio(id,'listen',true)
+          rememberAudio(id,'macSpeakers',false)
+          await sendSpeaker(null)
+        }
+        await controlScreenAudio(id,'output',value)
+      }
     } else if (control.id === 'home-monitor-default') {
       await controlScreenAudio(id,enabled ? 'unmute' : 'mute')
     } else if (control.id === 'home-screen-default') {

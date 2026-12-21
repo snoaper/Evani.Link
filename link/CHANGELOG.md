@@ -4,7 +4,9 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
-## Mac mouse buttons and monitor sound, build 0.7.19
+## Shared audio choices, Mac mouse buttons and updates, build 0.7.19
+
+- Choose **Play sound on** and **Use microphone from** on Home. Each selection is independent, updates the linked computer and survives reconnects. System default follows device changes on both Windows and Mac.
 
 - Mac updates keep one rollback ZIP outside Applications. After startup, Link checks and retires older signed backup apps created by its updater. Manually named copies and downloaded files are left alone.
 

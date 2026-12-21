@@ -207,6 +207,7 @@ pub(crate) struct Inner {
     next_id: AtomicU64,
     announce: RwLock<Option<AnnounceHook>>,
     sound: RwLock<Option<SoundHook>>,
+    home_audio: RwLock<Option<SoundHook>>,
     remote_view: RwLock<Option<RemoteViewHook>>,
     lend: RwLock<Option<LendHook>>,
     last_size: Mutex<Option<(u32, u32)>>,
@@ -255,6 +256,7 @@ impl ScreenShare {
                 next_id: AtomicU64::new(1),
                 announce: RwLock::new(None),
                 sound: RwLock::new(None),
+                home_audio: RwLock::new(None),
                 remote_view: RwLock::new(None),
                 lend: RwLock::new(None),
                 last_size: Mutex::new(None),
@@ -448,6 +450,14 @@ impl ScreenShare {
         *self.inner.sound.write().unwrap_or_else(|p| p.into_inner()) = Some(hook);
     }
 
+    pub fn on_home_audio(&self, hook: SoundHook) {
+        *self
+            .inner
+            .home_audio
+            .write()
+            .unwrap_or_else(|p| p.into_inner()) = Some(hook);
+    }
+
     /// Common pairing, connection and shutdown checks for both sound modes.
     pub fn sound_link_ok(&self, peer: &EndpointId) -> bool {
         self.inner.cfg.kind == ShareKind::Screen
@@ -585,6 +595,20 @@ impl ScreenShare {
             return Ok(());
         }
         match req {
+            ScreenRequest::HomeAudio => {
+                let hook = self
+                    .inner
+                    .home_audio
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone();
+                if let Some(hook) = hook
+                    && self.sound_link_ok(&peer)
+                {
+                    hook(peer, send, recv);
+                }
+                Ok(())
+            }
             ScreenRequest::Sound => {
                 let hook = self
                     .inner

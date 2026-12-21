@@ -115,6 +115,9 @@ pub enum ScreenRequest {
     Announce(ShareStatus),
     /// Optional computer playback alongside an existing screen watch. Added last.
     Sound,
+    /// Exchange two fixed audio choices for a mutually remembered Home pair.
+    /// Older peers close the unknown request.
+    HomeAudio,
 }
 
 /// Why the sharing side said no.

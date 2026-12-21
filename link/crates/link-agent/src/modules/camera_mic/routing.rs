@@ -162,10 +162,42 @@ fn destination(mode: Mode, mouse: Option<EndpointId>, target: Option<EndpointId>
 }
 
 impl Product {
+    pub(crate) fn may_use_home_mic(&self, peer: &api::DeviceId) -> bool {
+        self.mic_route
+            .prefs()
+            .receive
+            .as_ref()
+            .is_none_or(|id| id == peer)
+    }
+
+    pub(crate) fn may_sync_home_mic(&self, peer: &api::DeviceId) -> bool {
+        self.may_use_home_mic(peer) && !self.mic_route.prefs().follow
+    }
+
+    // The Home choice overrides routing only for this saved pair. It never
+    // grants hardware access or changes another computer's physical input.
+    fn active_mic_prefs(&self) -> MicPreferences {
+        let mut prefs = self.mic_route.prefs().clone();
+        if let Some((peer, here)) = self.home_microphone()
+            && prefs.receive.as_ref().is_none_or(|id| *id == peer)
+        {
+            prefs.receive = (!here).then_some(peer);
+            prefs.local = here;
+            prefs.follow = false;
+            prefs.mouse = None;
+        }
+        prefs
+    }
+
     // The test is made at the source. Muted audio is never sent over the wire.
     fn wants_sound(&self, target: Option<EndpointId>) -> bool {
         if self.paused.load(Ordering::SeqCst) || !self.mic.sharing() {
             return false;
+        }
+        if let Some((peer, here)) = self.home_microphone()
+            && (target.is_none() || target == convert::endpoint_id(&peer))
+        {
+            return here;
         }
         let mouse = {
             let prefs = self.mic_route.prefs();
@@ -195,7 +227,7 @@ impl Product {
             .await
             .map_err(|e| ApiError::unavailable(e.to_string()))?
             .map_err(ApiError::unavailable)?;
-        let preferences = self.mic_route.prefs().clone();
+        let preferences = self.active_mic_prefs();
         let (live, text) = self
             .mic_route
             .status
@@ -315,6 +347,7 @@ impl Product {
             self.mic_route.report(false, "");
             self.mic_route.refresh();
         }
+        self.manual_microphone()?;
         self.invalidate_mic_check();
         self.publish_mic();
         self.publish_peripherals(true);
@@ -335,7 +368,7 @@ async fn supervise(me: Weak<Product>, mut wake: watch::Receiver<bool>) {
             return;
         }
         let Some(p) = me.upgrade() else { return };
-        let prefs = p.mic_route.prefs().clone();
+        let prefs = p.active_mic_prefs();
         let wanted = prefs.receive.is_some() || (prefs.local && p.mic.sharing());
         let paused = p.paused.load(Ordering::SeqCst);
         let simulated = p.mic_route.simulated;

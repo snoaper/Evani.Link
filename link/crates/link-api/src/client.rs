@@ -896,7 +896,31 @@ impl Client {
             "PUT",
             "/v1/screen/sound",
             Some(&crate::SpeakerRequest {
+                home: None,
                 to: to.cloned(),
+                temporary: false,
+            }),
+        )
+        .await
+    }
+
+    /// Choose a default speaker or microphone on the one saved Home pair.
+    pub async fn choose_home_audio(
+        &self,
+        peer: &DeviceId,
+        device: crate::HomeAudioDevice,
+        here: bool,
+    ) -> Result<ShareState, ClientError> {
+        self.call(
+            "PUT",
+            "/v1/screen/sound",
+            Some(&crate::SpeakerRequest {
+                home: Some(crate::HomeAudioChoice {
+                    peer: peer.clone(),
+                    device,
+                    here,
+                }),
+                to: None,
                 temporary: false,
             }),
         )

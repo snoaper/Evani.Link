@@ -79,6 +79,7 @@ pub(crate) struct Snapshot {
     viewing: bool,
     standalone: bool,
     muted: bool,
+    system_output: bool,
     status: &'static str,
 }
 
@@ -89,6 +90,7 @@ impl Entry {
             viewing: self.views > 0,
             standalone: self.standalone,
             muted: self.muted,
+            system_output: self.output.is_none(),
             status: if self.status.is_empty() {
                 "off"
             } else {
@@ -199,6 +201,7 @@ fn change(
         let mut map = shared.monitors.0.lock().unwrap_or_else(|p| p.into_inner());
         let e = map.entry(id.to_string()).or_default();
         let before = e.mode();
+        let changing_output = action == "listen" && e.output != output;
         match action {
             "status" => return Ok(e.snapshot(id)),
             "attach" | "attach_muted" => {
@@ -226,7 +229,12 @@ fn change(
             "retry" => {}
             _ => return Err("Unknown computer sound action.".into()),
         }
-        e.refresh(app, id, before, matches!(action, "retry" | "output"));
+        e.refresh(
+            app,
+            id,
+            before,
+            changing_output || matches!(action, "retry" | "output"),
+        );
         e.snapshot(id)
     };
     let _ = app.emit("screen-audio", result.clone());

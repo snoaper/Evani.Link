@@ -277,10 +277,10 @@
 
 /* Home is a single action. Advanced retains the per-device controls. */
 #screen-home:has(.simple-mode) {
-  padding-block: clamp(24px, 8vh, 80px) 25px;
+  padding-block: clamp(17px, 6vh, 61px) 18px;
   --computer: clamp(100px, min(18.5vw, 23vh), 180px);
 }
-#screen-home .simple-mode .diagram { margin-bottom: clamp(24px, 5vh, 46px); }
+#screen-home .simple-mode .diagram { margin-bottom: clamp(18px, 4vh, 36px); }
 #screen-home .simple-mode .computer-label { font-size: clamp(15px, 2.2vw, 20px); margin-top: 12px; }
 .simple-mode .connection { white-space: nowrap; font-size: clamp(12px, 1.5vw, 16px); }
 .pair-action { display: grid; justify-items: center; text-align: center; gap: 12px; }
@@ -336,4 +336,53 @@
   .advanced-mode .home-row { font-size: 17px; }
   #screen-home .advanced-mode .advanced-link { margin: 0 auto; padding-block: 4px; }
   #screen-home .advanced-mode .arrange-link { margin-top: 8px; }
+}
+
+/* One choice per row, in the same left-to-right order as the computers. */
+.owner-panel {
+  width: min(100%, 532px); box-sizing: border-box;
+  background: var(--card); border: 1px solid var(--hairline); border-radius: 16px;
+  padding: 2px 18px; margin: 8px 0 0; font-size: 15px; text-align: left;
+}
+.owner-row {
+  display: grid; grid-template-columns: minmax(0, .78fr) minmax(0, 1fr);
+  align-items: center; gap: 12px; padding: 12px 0;
+}
+.owner-row + .owner-row, .owner-note { border-top: 1px solid var(--hairline); }
+.owner-label, .owner-choice { display: flex; align-items: center; }
+.owner-label { gap: 10px; font-weight: 580; letter-spacing: -.012em; }
+.owner-label .home-icon { width: 21px; height: 21px; color: var(--draw-ink); }
+.owner-options {
+  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px;
+  border-radius: 10px; padding: 3px; background: var(--segment);
+}
+.owner-choice {
+  appearance: none; background: transparent; border: 0; box-shadow: none;
+  min-width: 0; min-height: 34px; border-radius: 8px; font-size: 14px; font-weight: 560;
+  padding: 5px 8px; gap: 5px; justify-content: center; cursor: pointer; color: var(--home-ink);
+}
+.owner-choice:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.owner-choice span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.owner-choice svg { width: 16px; height: 16px; flex: none; }
+.owner-choice[aria-pressed=true] {
+  background: var(--card); color: var(--primary); font-weight: 650;
+  box-shadow: 0 1px 3px rgb(19 34 56 / 16%);
+}
+.owner-choice:hover:not(:disabled) { color: var(--primary); }
+.owner-choice:disabled { opacity: .63; cursor: default; }
+.owner-note { font-size: 13px; line-height: 1.4; padding: 10px 0; color: var(--muted); }
+.owner-note button { color: var(--primary); font-weight: 600; }
+@media (max-height: 700px) {
+  #screen-home:has(.simple-mode) { padding-block: 14px 10px; --computer: clamp(72px,16vh,106px); }
+  #screen-home .simple-mode .diagram { margin-bottom: 14px; }
+  .simple-mode .pair-action { gap: 7px; }
+  .simple-mode .owner-row { padding-block: 6px; }
+  .simple-mode .owner-panel { margin-top: 4px; }
+  .simple-mode .connect-button { margin-top: 4px; min-height: 38px; padding-block: 8px; }
+  .simple-mode .advanced-link { margin-top: 6px; }
+}
+@media (max-width: 525px) {
+  .owner-panel { padding-inline: 12px; }
+  .owner-row { grid-template-columns: minmax(0,1fr); gap: 7px; }
+  .owner-label { font-size: 14px; gap: 7px; }
 }

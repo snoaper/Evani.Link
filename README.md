@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.19** keeps Mac mouse presses and releases together when controlling Windows. A held click or tab drag keeps its mouse until release. The Mac now plays through its shared audio mixer and retries a slow or disconnected speaker independently of the network stream. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
+Build **0.7.19** adds independent sound and microphone choices on Home, fixes Mac mouse clicks on Windows and keeps one Mac rollback ZIP. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
 Choose **Connect to Mac** or **Connect to PC** on Home. Link remembers your Advanced choices for that pairing and reconnects automatically, including computer sound. Two Windows PCs, two Macs or a Mac and a PC can send and receive.
 
@@ -35,9 +35,11 @@ On Home, pick a paired computer and choose **Connect**. The first connection off
 
 Link restores a remembered screen and sound connection only to the same trusted pairing on your home network. Pause suspends it. Unpairing removes the connection. For a separate speaker, enable **Computer sound** in the appropriate direction. Link waits for the selected output and retries after a dropout, even if it takes more than 30 seconds. Stopping or muting the player takes priority.
 
-With a Windows PC and Mac, a new full connection uses the Mac’s speakers for both computers. The PC shares its output and the Mac plays that beside its own apps. Moving the pointer never changes playback. In **Advanced → Computer sound**, the cog opens **Use Mac speakers for both computers**. Clear it to select each direction separately. Existing Stop and mute choices take priority. This changes Link’s playback routing and leaves the operating system output selections alone.
+On Home, pick **Play sound on** and **Use microphone from**. Either computer can supply either device. Make a choice on one computer and the linked Home screen reflects it. For example, choose **Mac** for a monitor connected to the Mac and **This PC** for a USB microphone on Windows. The system plays the received sound alongside the selected computer’s own apps. Moving the pointer never changes either choice.
 
-To use monitor speakers, select them in **System Settings → Sound → Output** on the Mac and keep **Play through** on **System default** in Link. Link then follows the Mac’s selected output, including when you change it after connecting. Selecting a specific output in Link holds playback for that device if you unplug it. It resumes when the device is available again.
+Link uses the selected computer’s default output. In macOS choose **System Settings → Sound → Output**. In Windows choose **Settings → System → Sound → Output**. Switching the default to a monitor, headphones or speakers redirects Link playback automatically. To reserve a particular device for Link, use **Advanced → Computer sound → Play through**. Explicit stops and mutes take priority.
+
+These choices require a saved Home connection on both computers and the relevant sharing permissions. Call apps on the borrowing computer need the Evani.Link Microphone input described below. An app using its own physical microphone bypasses this setting. Both systems retain control of their own hardware permissions and volume.
 
 ## Use one keyboard and mouse
 

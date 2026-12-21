@@ -753,6 +753,8 @@ A named session grants the selected computer this screen independently of older 
 
 With the full local token, send `{"to":"<DeviceId>"}` to allow a selected paired computer on a direct link to play this computer’s output without a picture. Send `{"to":null}` to stop this independent grant. The response is the updated `ShareState`. This request changes neither microphone access nor screen sharing. A screen that includes sound can still supply sound to a viewer while it is watching. Ordinary session grants clear when the agent exits. A named Home connection remembers its independent speaker selection. Use `temporary:true` for a pointer-following route that must leave the saved speaker choice unchanged.
 
+The same authenticated route accepts `{"home":{"peer":"<DeviceId>","device":"output","here":true}}` for the one saved Home connection. Choose `output` or `microphone`. Set `here` to true for this computer and false for the peer. Send only this operation, without a destination or temporary route. Each choice has a separate revision. The response and `screen_share` events expose `output_here`, `microphone_here` and `audio_confirmed`. Confirmation means the other paired agent reported matching choices. The sender's `sound_status` indicates audio activity separately. The exchange is limited to the direct Home pair and cannot grant microphone access, enable a stopped device or install a driver.
+
 ### `GET /v1/screen/sources`
 
 Asks every linked computer on this network, now, whether it shares its screen ("Look again"); answers within about 3 s even when one doesn't answer. No body.

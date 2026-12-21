@@ -65,6 +65,17 @@ function fixture(local='macos', remote='windows') {
       }
       if(path==='/v1/screen/sound'){
         const s=ctx.screens.share
+        if(body.home) {
+          const {device,here}=body.home
+          s[device+'_here']=here
+          s.audio_confirmed=true
+          if(device==='output') {
+            s.reconnect_speaker=!here
+            s.sound_to=here?null:{id:peer.id}
+            s.sound=!here && s.sharing
+          } else rows.micSetup.preferences.receive=here?null:peer.id
+          return s
+        }
         s.sound_to=body.to?{id:body.to}:null
         if(!body.temporary)s.reconnect_speaker=!!body.to
         return s
@@ -727,7 +738,10 @@ test('The Mac plays both computers continuously with either mouse, without routi
     assert.deepEqual(f.calls(),before)
     assert.deepEqual(actions,pc?[]:['status','listen'])
     assert.equal(playing,!pc)
-    assert.match(f.view(),/Mac.*speakers|sound plays on the Mac/)
+    assert.equal(f.ctx.screens.share.output_here,!pc)
+    f.model.advanced=false
+    const selected=pc?'there':'here'
+    assert.match(f.view(),new RegExp('id="owner-output-'+selected+'"[^>]*aria-pressed="true"'))
     assert.doesNotMatch(f.view(),/Sound follows/)
     assert.ok(!f.calls().some(([k,v])=>k==='/v1/screen/sound' && v.temporary))
   }
@@ -887,4 +901,37 @@ test('Dropped speaker connections restore once and remain muted or stopped by ch
   f.input.peers[0].place='internet'
   f.ctx.restoreHomeSound()
   assert.equal(playing,false)
+})
+
+test('Simple Home keeps two independent audio choices on the selected pair',async()=>{
+  for(const [local,remote] of [['windows','macos'],['macos','windows'],['windows','windows'],['macos','macos']]){
+    const f=fixture(local,remote)
+    f.input.peers[0].place='home'
+    const id=f.peer.id
+    f.ctx.onScreenEvent=e=>{f.ctx.screens.share=e.share}
+    f.model.advanced=false
+    f.view()
+    const select=(device,here,target=id)=>f.ctx.homeClick({dataset:{home:'audio-owner',device,here:String(here),target}})
+    assert.match(f.view(),/Play sound on/)
+    assert.match(f.view(),/Use microphone from/)
+    assert.equal(f.view().match(/class="owner-choice"/g).length,4)
+    await select('output',false)
+    await select('microphone',true)
+    assert.deepEqual(f.calls(),[])
+    await f.ctx.simplified(id,true)
+    assert.equal(f.model.error,'')
+    assert.equal(f.ctx.screens.share.output_here,false)
+    assert.equal(f.ctx.screens.share.microphone_here,true)
+    await select('output',true)
+    assert.equal(f.ctx.screens.share.microphone_here,true)
+    assert.equal(f.ctx.screens.share.output_here,true)
+    assert.equal(f.ctx.speakerOutput(id),'')
+    await select('microphone',false)
+    assert.equal(f.ctx.screens.share.microphone_here,false)
+    assert.equal(f.ctx.screens.share.output_here,true)
+    const n=f.calls().length
+    await select('output',false,'stale')
+    assert.equal(f.calls().length,n)
+    assert.equal(f.ctx.screens.share.output_here,true)
+  }
 })

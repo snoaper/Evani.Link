@@ -2006,19 +2006,42 @@ impl Core for FakeCore {
     async fn set_screen_speaker(&self, req: crate::SpeakerRequest) -> ApiResult<ShareState> {
         let state = {
             let mut s = self.lock();
-            s.screen.sound_to = if let Some(id) = req.to {
-                let p = s
-                    .peers
-                    .iter()
-                    .find(|p| p.id == id)
-                    .ok_or_else(ApiError::unknown_peer)?;
-                Some(ScreenPeer {
-                    id,
-                    name: p.name.clone(),
-                })
+            if let Some(choice) = req.home {
+                if req.to.is_some()
+                    || req.temporary
+                    || s.screen.reconnect_to.as_ref().map(|p| &p.id) != Some(&choice.peer)
+                {
+                    return Err(ApiError::bad_request("Select the connected Home computer."));
+                }
+                match choice.device {
+                    crate::HomeAudioDevice::Output => {
+                        s.screen.output_here = Some(choice.here);
+                        s.screen.reconnect_speaker = !choice.here;
+                        s.screen.sound_to = if choice.here {
+                            None
+                        } else {
+                            s.screen.reconnect_to.clone()
+                        };
+                    }
+                    crate::HomeAudioDevice::Microphone => {
+                        s.screen.microphone_here = Some(choice.here)
+                    }
+                }
             } else {
-                None
-            };
+                s.screen.sound_to = if let Some(id) = req.to {
+                    let p = s
+                        .peers
+                        .iter()
+                        .find(|p| p.id == id)
+                        .ok_or_else(ApiError::unknown_peer)?;
+                    Some(ScreenPeer {
+                        id,
+                        name: p.name.clone(),
+                    })
+                } else {
+                    None
+                };
+            }
             s.screen.clone()
         };
         self.changed();

@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.12** adds desktop file and web handoffs, stronger edge resistance, cursor hiding, a **Simplified** sharing button and an optional signed updater. Install this build on both computers. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
+Build **0.7.13** fixes file drags from Windows to Mac. Update the Mac receiver first. Windows 0.7.12 can already send files to this build. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
 Home puts each sharing switch next to a settings cog. Pair two Windows PCs, two Macs, or a Mac and a PC. Either computer can send and receive.
 
@@ -43,7 +43,9 @@ Hitting the wall stops the pointer. Continue pushing outward for approximately 3
 
 ### Drag files and websites
 
-- **Files.** Hold the left mouse button on a file or folder in Finder or Explorer, push through the shared edge and wait for its thumbnail or file icon. Release over the destination desktop or a folder. A file picked up on the other computer can travel back with the same mouse. Link copies the items. The originals stay on the source. Press Esc or return across the edge before dropping to cancel. A Windows drop on a surface that accepts nothing can go to Downloads.
+- **From Windows to Mac.** Hold the left mouse button on a file or folder in Explorer or on the Windows desktop. Push through the shared edge and wait for the thumbnail or icon. Release over the Mac desktop, in an ordinary Finder folder with an available folder address, or on **Copy to Desktop** at the top of the display. This target appears during the drag, even over a full-screen app. If macOS asks, allow Evani Link to save files to Desktop. Check **Privacy & Security → Files and Folders** if you previously denied it. If Finder cannot identify a folder, use the Desktop target. An unsupported drop is cancelled. Link never types into an application to work out where you dropped.
+- **From Mac to Windows.** Drag from Finder to the Windows desktop or an Explorer folder. A Windows drop on a surface that accepts nothing can go to Downloads.
+- **Either mouse position.** You can pick up files on the far computer and return with the same mouse. Link copies the files and leaves the originals in place. A Mac adds a number if a destination name is taken. Press Esc or push back through the edge before releasing to cancel.
 - **Websites.** Drag a normal HTTP or HTTPS link through the edge and release. A Mac opens Safari. Windows uses the default browser. Link also recognizes Edge and Chrome tabs when Windows exposes the actual tab and its full address. If the browser only exposes a moving window, drag the link from the address bar. The new browser loads the address, including its query and fragment. The original browser keeps its own history, sign-ins and unsaved form data.
 - **Saved logins.** For Safari and Edge, use [Apple’s iCloud Passwords setup for Windows](https://support.apple.com/guide/icloud-windows/icw2babf5e03/icloud). For Edge on both computers, use [Microsoft’s profile sync settings](https://support.microsoft.com/en-us/edge/change-and-customize-sync-settings-in-microsoft-edge). Link does not copy password databases, cookies or browser profiles. Clipboard sharing can still carry sensitive text you copy yourself. Turn it off before copying secrets.
 - **Availability.** File and website drags require a local connection with keyboard and mouse access for the selected pair. No drive is mounted. Some application-specific drag formats and protected windows cannot be transferred.

@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Incoming Mac file drags, build 0.7.13
+
+- The Mac draws a thumbnail and a temporary Copy to Desktop target. It receives the actual release point from the linked mouse or the local mouse on a return drag. The previous synthetic press could time out before a preview appeared.
+- A supported release starts the copy. Pressing Escape, returning through the edge, a lost session or a blocked desktop cancels the preview. Incoming files are staged privately and existing items keep their names.
+- Update the Mac first. A 0.7.12 Windows sender works with this receiver. Mac-to-Windows still uses Finder and the Windows shell.
+
 ## Desktop handoffs, build 0.7.12
 
 - Require continued pressure after initial contact in both directions. Park the old cursor, clear resize borders on entry, keep ordinary drags local and restore the cursor on stop.

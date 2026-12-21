@@ -3039,7 +3039,7 @@ async fn start_drop(
         (tok.clone(), None)
     });
     let weak = Arc::downgrade(&inner);
-    let thumbnail = list.icon_png.is_some();
+    let thumbnail = list.icon_png.is_some() || inner.sys.drag.pointer_drop();
     let start = DropStart {
         list,
         token,

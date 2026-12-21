@@ -39,6 +39,9 @@ bin="$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
 cargo test "${args[@]}" --bin evani-link-codex
 cargo test --locked --release --target aarch64-apple-darwin -p link-updater -p link-input --lib --bins
 cargo test --locked --release --target aarch64-apple-darwin -p link-input --test loopback mac_preview_
+if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+    cargo run --locked --release --target aarch64-apple-darwin -p link-input --example check_mac_drop
+fi
 EVANI_BRIDGE_TEST_EXE="$bin/evani-link-codex" cargo test "${args[@]}" \
     --features link-agent/isolated-desktop-test --test product_loopback codex_desktop -- --ignored --nocapture
 # cargo test also builds binary targets. Restore the shipping feature set.

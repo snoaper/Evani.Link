@@ -71,7 +71,7 @@ The Windows native driver requires validation on Windows. The queue checks and a
 
 ## Publish a paired update
 
-Use a fresh stable app build number in link/APP_VERSION, the Mac and Windows packaging scripts, About and the setup text. Keep the protocol version independent. Build and verify both targets from the same commit. The Mac build now checks a private AppKit pasteboard, Finder file promise and image preview. Run the Windows real-input suite with node link/scripts/sandbox-input-test.mjs --release on a machine with Windows Sandbox.
+Use a fresh stable app build number in link/APP_VERSION, the Mac and Windows packaging scripts, About and the setup text. Keep the protocol version independent. Build and verify both targets from the same commit. The Mac build checks a private AppKit pasteboard, image preview and paired release handling. On a disposable GitHub-hosted Mac it also tests the overlay and verifies an actual file written by the shipping receiver to the runner’s Desktop. Run the Windows real-input suite with node link/scripts/sandbox-input-test.mjs --release on a machine with Windows Sandbox.
 
 The official Windows signing account stores its Ed25519 signing key outside the checkout under LocalAppData in EvaniBuilds/Private/evani-link-releases-v1.dpapi. It is protected for that Windows user. Back up the signing identity securely. Never put the private key in a package, source control or CI log. The public verification key ships in link/crates/link-updater/release-key.hex. A different publisher must use their own key and update origin.
 

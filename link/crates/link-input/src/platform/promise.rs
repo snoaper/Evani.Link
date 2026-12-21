@@ -8,22 +8,27 @@ use std::{
 };
 
 fn write_error(e: io::Error) -> String {
-    match e.kind(){
-        io::ErrorKind::PermissionDenied=>"The Mac denied access to the drop folder. Check Files and Folders for Evani Link in Privacy & Security.".into(),
-        io::ErrorKind::StorageFull=>"The drop folder is out of disk space.".into(),
-        io::ErrorKind::AlreadyExists=>"Another item was created with the same name. Try the drop again.".into(),
-        _=>format!("The Mac could not save the drop ({e})."),
+    match e.kind() {
+        io::ErrorKind::PermissionDenied => {
+            "The Mac denied access. Check Privacy & Security → Files and Folders for Evani Link."
+                .into()
+        }
+        io::ErrorKind::StorageFull => "The drop folder is out of disk space.".into(),
+        io::ErrorKind::AlreadyExists => {
+            "Another item was created with the same name. Try the drop again.".into()
+        }
+        _ => format!("The Mac could not save the drop ({e})."),
     }
 }
 
 pub(super) fn copy_items(s: &DropStart, parent: &Path) -> Result<(), String> {
     let list = &s.list;
     drag::check_list(list)?;
-    if !parent.is_absolute() || !parent.is_dir() {
-        return Err("Choose an existing folder on the Mac.".into());
-    }
     if s.token.cancelled() || !s.token.dropped() {
         return Err("The drop was cancelled.".into());
+    }
+    if !parent.is_absolute() || !fs::metadata(parent).map_err(write_error)?.is_dir() {
+        return Err("Choose an existing folder on the Mac.".into());
     }
     let tmp = parent.join(format!(".evani-{:032x}", {
         let mut b = [0; 16];

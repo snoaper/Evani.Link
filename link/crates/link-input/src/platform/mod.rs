@@ -206,6 +206,12 @@ pub trait InputSink: Send + Sync {
     fn key(&self, key: Key, down: bool);
     fn button(&self, button: Button, down: bool);
     fn move_by(&self, dx: i32, dy: i32);
+    /// During an edge handoff the destination is already known in pixels.
+    /// A platform that accelerates relative motion can place this point
+    /// directly without changing the speed of the physical mouse.
+    fn move_on_entry(&self, delta: (i32, i32), _point: (i32, i32), _bounds: crate::layout::Rect) {
+        self.move_by(delta.0, delta.1);
+    }
     fn wheel(&self, dx: i32, dy: i32);
     fn warp(&self, x: i32, y: i32);
     /// Where the pointer is now, when the system says.

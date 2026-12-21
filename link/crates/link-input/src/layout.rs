@@ -355,6 +355,73 @@ impl Default for EdgeRules {
     }
 }
 
+/// The first few reports can straddle the warp of the sending mouse to
+/// its hidden centre. Keep the receiver's position in screen units during
+/// that transition, then go back to normal motion for the rest of the trip.
+pub(crate) struct Arrival {
+    until: Instant,
+    at: (i32, i32),
+    side: Side,
+    monitor: Rect,
+}
+
+impl Arrival {
+    pub fn new(now: Instant, at: (i32, i32), side: Side, screens: &Screens) -> Option<Self> {
+        let monitor = screens.nearest(at.0, at.1)?.rect;
+        Some(Self {
+            until: now + Duration::from_millis(65),
+            at,
+            side,
+            monitor,
+        })
+    }
+
+    pub fn motion(
+        &self,
+        now: Instant,
+        current: (i32, i32),
+        delta: (i32, i32),
+    ) -> Option<(i32, i32)> {
+        if now >= self.until
+            || current
+                .0
+                .abs_diff(self.at.0)
+                .max(current.1.abs_diff(self.at.1))
+                > 128
+        {
+            return None;
+        }
+        let (normal, along, span, extent) = if self.side.horizontal() {
+            (delta.0, delta.1, self.monitor.h, self.monitor.w)
+        } else {
+            (delta.1, delta.0, self.monitor.w, self.monitor.h)
+        };
+        // A centre warp fed back as mouse input points OUT of the screen
+        // by nearly half a display. Consume its sequence but never replay it.
+        let backwards = if matches!(self.side, Side::Left | Side::Above) {
+            normal < 0
+        } else {
+            normal > 0
+        };
+        if backwards && normal.unsigned_abs() > (extent.max(1) as u32 / 4).max(128) {
+            return Some((0, 0));
+        }
+        // A single large sideways discontinuity immediately after entry can
+        // send the pointer to a corner. Preserve the inward component. Ordinary
+        // diagonal motion and all movement outside this small entry area pass.
+        if along.unsigned_abs() > (span.max(1) as u32 / 6).max(96)
+            && along.unsigned_abs() > normal.unsigned_abs().saturating_mul(2)
+        {
+            return Some(if self.side.horizontal() {
+                (normal, 0)
+            } else {
+                (0, normal)
+            });
+        }
+        Some(delta)
+    }
+}
+
 /// Watches one edge for a push-through.
 #[derive(Debug, Clone)]
 pub struct Edge {
@@ -644,6 +711,26 @@ mod tests {
         // Above and below map along the width.
         let (x, y) = laptop.entry_point(Side::Above, 1.0, 0.0);
         assert_eq!((x, y), (1919, 0));
+    }
+
+    #[test]
+    fn mac_entry_does_not_jump_from_row_1030_to_the_top() {
+        let screen = Screens::single(3440, 1440);
+        let now = Instant::now();
+        let at = (16, 1030);
+        let first = Arrival::new(now, at, Side::Left, &screen).unwrap();
+        assert_eq!(first.motion(now, at, (50, -1030)), Some((50, 0)));
+        assert_eq!(first.motion(now, at, (-1719, -310)), Some((0, 0)));
+        assert_eq!(first.motion(now, at, (30, -7)), Some((30, -7)));
+        assert_eq!(first.motion(now, at, (350, -300)), Some((350, -300)));
+        assert_eq!(first.motion(now, (180, 1030), (12, -520)), None);
+        assert_eq!(
+            first.motion(now + Duration::from_millis(80), at, (0, -1030)),
+            None
+        );
+        let top = Arrival::new(now, (1200, 16), Side::Above, &screen).unwrap();
+        assert_eq!(top.motion(now, (1200, 16), (-1200, 35)), Some((0, 35)));
+        assert_eq!(top.motion(now, (1200, 16), (40, -719)), Some((0, 0)));
     }
 
     #[test]

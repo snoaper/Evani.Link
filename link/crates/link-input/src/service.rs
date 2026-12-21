@@ -3329,6 +3329,7 @@ async fn controlled(
         source_os: hello.os,
         print_screen_down: false,
         edge: Edge::new(Side::Left, cfg.edge),
+        arrival: None,
         no_return_edge: false,
         view: None,
         model: (0, 0),
@@ -3442,6 +3443,7 @@ struct Controlled {
     /// Over the internet, or in a full-screen view, the edge gives nothing
     /// back: the other computer's switch hotkey does (0.5.0, 0.5.3).
     no_return_edge: bool,
+    arrival: Option<crate::layout::Arrival>,
     /// In a full-screen view ([`Ctl::View`]): the monitor shown, which the
     /// pointer stays on.
     view: Option<crate::layout::Rect>,
@@ -3750,6 +3752,7 @@ impl Controlled {
     }
 
     fn deactivate(&mut self) {
+        self.arrival = None;
         self.print_screen_down = false;
         self.cancel_drag();
         let r = self.guard.release_all();
@@ -3846,12 +3849,24 @@ impl Controlled {
         if self.blocked().is_some() {
             return self.check_blocked();
         }
-        self.sink().move_by(dx, dy);
         let screens = self.sink().screens();
+        let landing = self
+            .arrival
+            .as_ref()
+            .filter(|_| self.view.is_none() && !self.no_return_edge)
+            .and_then(|a| a.motion(Instant::now(), self.model, (dx, dy)));
+        let (dx, dy) = landing.unwrap_or((dx, dy));
         self.model = screens.clamp(
             self.model.0.saturating_add(dx),
             self.model.1.saturating_add(dy),
         );
+        if landing.is_some() {
+            self.sink()
+                .move_on_entry((dx, dy), self.model, screens.bounds());
+        } else {
+            self.arrival = None;
+            self.sink().move_by(dx, dy);
+        }
         let mut pos = self.sink().cursor().unwrap_or(self.model);
         if let Some(r) = self.view
             && !r.contains(pos.0, pos.1)
@@ -3936,6 +3951,7 @@ impl Controlled {
                 let pos = screens.entry_point(side, fraction, edge_rules.inset);
                 self.sink().warp(pos.0, pos.1);
                 self.model = pos;
+                self.arrival = crate::layout::Arrival::new(Instant::now(), pos, side, &screens);
                 self.pending = None;
                 self.applier.restart(at);
                 self.edge = Edge::new(side, edge_rules);

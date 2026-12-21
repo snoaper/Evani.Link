@@ -1233,6 +1233,24 @@ impl InputSink for SendInputSink {
         send_inputs(&[mouse(dx, dy, 0, MOUSEEVENTF_MOVE)]);
     }
 
+    fn move_on_entry(&self, _delta: (i32, i32), point: (i32, i32), bounds: crate::layout::Rect) {
+        use ::windows::Win32::UI::Input::KeyboardAndMouse::{
+            MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_VIRTUALDESK,
+        };
+        let axis = |p: i32, start: i32, span: i32| {
+            // Aim at the centre of the pixel's 16-bit bucket, including
+            // negative coordinates on monitors left or above the primary.
+            (((i64::from(p) - i64::from(start)) * 65536 + 32768) / i64::from(span.max(1)))
+                .clamp(0, 65535) as i32
+        };
+        send_inputs(&[mouse(
+            axis(point.0, bounds.x, bounds.w),
+            axis(point.1, bounds.y, bounds.h),
+            0,
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+        )]);
+    }
+
     fn wheel(&self, dx: i32, dy: i32) {
         let mut v = Vec::new();
         if dy != 0 {
@@ -1312,6 +1330,115 @@ pub fn clipboard_sequence() -> u64 {
 #[cfg(test)]
 mod watchdog_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "real cursor and temporary speed profile, Windows Sandbox only"]
+    fn sandbox_mac_entry_at_high_speed_preserves_pixels_at_the_wall() {
+        use crate::layout::{Arrival, Side};
+        use ::windows::Win32::UI::WindowsAndMessaging::{
+            SPI_GETMOUSE, SPI_GETMOUSESPEED, SPI_SETMOUSE, SPI_SETMOUSESPEED,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        };
+        if !crate::platform::windows_drag::real::in_sandbox() {
+            return;
+        }
+        struct GuestSpeed {
+            speed: u32,
+            mouse: [i32; 3],
+        }
+        impl Drop for GuestSpeed {
+            fn drop(&mut self) {
+                // SAFETY: restore only these two values on the isolated test desktop.
+                unsafe {
+                    let _ = SystemParametersInfoW(
+                        SPI_SETMOUSESPEED,
+                        0,
+                        Some(self.speed as usize as *mut _),
+                        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+                    );
+                    let _ = SystemParametersInfoW(
+                        SPI_SETMOUSE,
+                        0,
+                        Some(self.mouse.as_mut_ptr().cast()),
+                        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+                    );
+                }
+            }
+        }
+        let mut speed = 0u32;
+        let mut mouse = [0i32; 3];
+        // SAFETY: sized out pointers, exclusively in the disposable guest.
+        unsafe {
+            SystemParametersInfoW(
+                SPI_GETMOUSESPEED,
+                0,
+                Some((&mut speed as *mut u32).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .unwrap();
+            SystemParametersInfoW(
+                SPI_GETMOUSE,
+                0,
+                Some(mouse.as_mut_ptr().cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .unwrap();
+        }
+        let _restore = GuestSpeed { speed, mouse };
+        let mut enhanced = [6i32, 10, 1];
+        // SAFETY: SPI_SETMOUSESPEED takes an integer and SPI_SETMOUSE takes three
+        // integers. Neither change is persisted or broadcast.
+        unsafe {
+            SystemParametersInfoW(
+                SPI_SETMOUSESPEED,
+                0,
+                Some(19usize as *mut _),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .unwrap();
+            SystemParametersInfoW(
+                SPI_SETMOUSE,
+                0,
+                Some(enhanced.as_mut_ptr().cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .unwrap();
+        }
+        let sink = SendInputSink::new();
+        let screen = sink.screens();
+        let start = screen.entry_point(Side::Left, 1030. / 1439., 16.);
+        sink.warp(start.0, start.1);
+        std::thread::sleep(Duration::from_millis(90));
+        sink.move_by(50, -28);
+        std::thread::sleep(Duration::from_millis(90));
+        println!(
+            "Accelerated relative sample from {start:?}: {:?}",
+            sink.cursor()
+        );
+        for side in [Side::Left, Side::Right] {
+            let dx = if side == Side::Left { 50 } else { -50 };
+            for f in [0.09, 0.28, 0.50, 1030. / 1439., 0.88] {
+                for dy in [-28, 0, 23, -1030, 1040] {
+                    let entry = screen.entry_point(side, f, 16.);
+                    sink.warp(entry.0, entry.1);
+                    let now = Instant::now();
+                    let rule = Arrival::new(now, entry, side, &screen).unwrap();
+                    let delta = rule.motion(now, entry, (dx, dy)).unwrap();
+                    let target = screen.clamp(entry.0 + delta.0, entry.1 + delta.1);
+                    sink.move_on_entry(delta, target, screen.bounds());
+                    std::thread::sleep(Duration::from_millis(22));
+                    let expected =
+                        screen.clamp(entry.0 + dx, entry.1 + if dy.abs() > 1000 { 0 } else { dy });
+                    assert_eq!(
+                        sink.live_cursor(),
+                        Some(expected),
+                        "entry {entry:?}, raw ({dx},{dy})"
+                    );
+                }
+            }
+        }
+        println!("50 high-speed Windows entries matched the intended point exactly.");
+    }
 
     #[test]
     #[ignore = "real cursor, Windows Sandbox only"]

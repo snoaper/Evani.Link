@@ -202,24 +202,6 @@ static NSURL * _Nullable desktopFolder(void) {
         inDomains:NSUserDomainMask].firstObject;
 }
 
-// Inspect geometry, not window titles or screen pixels. A background desktop
-// window is a valid target only when there is no app covering this point.
-static BOOL onDesktop(CGPoint p) {
-    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-        kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
-    for (NSDictionary *win in windows) {
-        if ([win[(__bridge NSString *)kCGWindowOwnerPID] intValue] == getpid() ||
-            [win[(__bridge NSString *)kCGWindowAlpha] doubleValue] == 0) continue;
-        CGRect frame;
-        NSDictionary *bounds = win[(__bridge NSString *)kCGWindowBounds];
-        if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds,&frame)
-            || !CGRectContainsPoint(frame,p)) continue;
-        NSNumber *layer = win[(__bridge NSString *)kCGWindowLayer];
-        return layer && layer.intValue <= CGWindowLevelForKey(kCGDesktopIconWindowLevelKey);
-    }
-    return NO;
-}
-
 static id _Nullable attr(AXUIElementRef element, CFStringRef attribute) {
     CFTypeRef value = NULL;
     if (AXUIElementCopyAttributeValue(element,attribute,&value) != kAXErrorSuccess) return nil;
@@ -328,7 +310,7 @@ static NSTextField *label(NSString *text, NSRect r, CGFloat size, NSFontWeight w
         _target.contentView.layer.backgroundColor = (hover ?
             [NSColor colorWithRed:.03 green:.34 blue:.84 alpha:.98] :
             [NSColor colorWithWhite:.12 alpha:.94]).CGColor;
-        _hint.stringValue = hover ? @"Release to copy" : @"Drop here or in Finder";
+        _hint.stringValue = hover ? @"Release to copy" : @"Release anywhere • Esc cancels";
     }
     NSSize size = _badge.frame.size;
     CGFloat bx = p.x + 14;
@@ -348,14 +330,14 @@ static NSTextField *label(NSString *text, NSRect r, CGFloat size, NSFontWeight w
     _thumbnail.image = image;
     [body addSubview:_thumbnail];
     [body addSubview:label(title,NSMakeRect(6,5,132,16),11,NSFontWeightMedium)];
-    _target = floatingPanel(NSMakeSize(206,62));
+    _target = floatingPanel(NSMakeSize(242,62));
     body = _target.contentView;
     body.wantsLayer = YES;
     body.layer.cornerRadius = 16;
     body.layer.masksToBounds = YES;
     body.layer.backgroundColor = [NSColor colorWithWhite:.12 alpha:.94].CGColor;
-    [body addSubview:label(@"Copy to Desktop",NSMakeRect(8,30,190,20),15,NSFontWeightSemibold)];
-    _hint = label(@"Drop here or in Finder",NSMakeRect(8,10,190,17),12,NSFontWeightRegular);
+    [body addSubview:label(@"Copy to Desktop",NSMakeRect(8,30,226,20),15,NSFontWeightSemibold)];
+    _hint = label(@"Release anywhere • Esc cancels",NSMakeRect(8,10,226,17),12,NSFontWeightRegular);
     [body addSubview:_hint];
     [self moveTo:NSEvent.mouseLocation];
     [_target orderFrontRegardless];
@@ -407,26 +389,42 @@ void * _Nullable el_preview(const uint8_t *png, size_t len, const char *name,
     }
 }
 
-// 0 = cancelled or unsupported target, 1 = folder, -1 = system error.
+// 0 = cancelled or off-display, 1 = folder, -1 = system error.
 int el_finish_preview(void *opaque, bool commit, int32_t x, int32_t y, char *out, size_t cap) {
     @autoreleasepool {
         __block BOOL desktop = NO;
+        __block BOOL onDisplay = NO;
         __block BOOL failed = NO;
         CGPoint point = CGPointMake(x,y);
         dispatch_sync(dispatch_get_main_queue(), ^{
             ELDragPreview *preview = (__bridge_transfer ELDragPreview *)opaque;
             @try {
-                desktop = commit && NSPointInRect(cocoaPoint(point),preview.destination);
+                if (commit) {
+                    NSPoint release = cocoaPoint(point);
+                    desktop = NSPointInRect(release,preview.destination);
+                    for (NSScreen *s in NSScreen.screens) {
+                        // Quartz points include the top edge and exclude the bottom.
+                        NSRect frame = s.frame;
+                        if (release.x >= NSMinX(frame) && release.x < NSMaxX(frame) &&
+                            release.y > NSMinY(frame) && release.y <= NSMaxY(frame)) {
+                            onDisplay = YES;
+                            break;
+                        }
+                    }
+                }
                 [preview hide];
             } @catch (NSException *exception) {
                 failed = YES;
             }
         });
         if (failed) return -1;
-        if (!commit) return 0;
-        NSURL *url = desktop ? desktopFolder() : finderFolder(point);
-        if (!url && onDesktop(point)) url = desktopFolder();
-        if (!url) return 0;
+        if (!commit || !onDisplay) return 0;
+        // The real button-up is the user's drop. Window layers are unreliable
+        // for Finder's desktop, widgets and Stage Manager. A recognised local
+        // Finder folder wins. Every other on-screen release copies to Desktop.
+        NSURL *url = desktop ? nil : finderFolder(point);
+        if (!url) url = desktopFolder();
+        if (!url) return -1;
         const char *path = url.fileSystemRepresentation;
         if (!path || strlen(path)>=cap) return -1;
         memcpy(out,path,strlen(path)+1);

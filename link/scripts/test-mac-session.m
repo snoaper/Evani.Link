@@ -35,6 +35,21 @@ static void checkSession(const char *sample) {
     char path[4096] = {};
     assert(el_finish_preview(handle,true,release.x,release.y,path,sizeof(path))==1);
     assert(strcmp(path,desktopFolder().fileSystemRepresentation)==0);
+    __block NSPoint clear;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSRect screen = NSScreen.screens.firstObject.frame;
+        clear = NSMakePoint(NSMaxX(screen)*.28,NSMaxY(screen)*.65);
+    });
+    void *bare = el_preview(bytes,n,"Bare.png",1,false);
+    assert(bare != NULL);
+    path[0] = 0;
+    assert(el_finish_preview(bare,true,clear.x,clear.y,path,sizeof(path))==1);
+    assert(strcmp(path,desktopFolder().fileSystemRepresentation)==0);
+    void *outside = el_preview(bytes,n,"Outside.png",1,false);
+    assert(outside != NULL);
+    path[0] = 0;
+    assert(el_finish_preview(outside,true,-1000000,-1000000,path,sizeof(path))==0);
+    assert(path[0]==0);
     void *cancel = el_preview((const uint8_t *)"",0,"Two",2,true);
     assert(cancel != NULL);
     path[0] = 0;

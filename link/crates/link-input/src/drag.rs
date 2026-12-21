@@ -432,6 +432,7 @@ type Nudge = Box<dyn Fn() + Send + Sync>;
 /// loop, every open file stream and the service.
 pub struct DragToken {
     cancelled: AtomicBool,
+    preview_visible: AtomicBool,
     phase: AtomicU8,
     pipes: Mutex<Vec<Weak<Pipe>>>,
     nudge: Mutex<Option<Nudge>>,
@@ -454,6 +455,7 @@ impl Default for DragToken {
     fn default() -> Self {
         DragToken {
             cancelled: AtomicBool::new(false),
+            preview_visible: AtomicBool::new(false),
             phase: AtomicU8::new(PHASE_STARTING),
             pipes: Mutex::new(Vec::new()),
             nudge: Mutex::new(None),
@@ -474,6 +476,15 @@ impl DragToken {
 
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// The native drag code actually presented a preview.
+    pub fn set_preview_visible(&self, shown: bool) {
+        self.preview_visible.store(shown, Ordering::Release);
+    }
+
+    pub fn preview_visible(&self) -> bool {
+        self.preview_visible.load(Ordering::Acquire)
     }
 
     /// The drag loop runs (the button is held on this computer).
@@ -527,18 +538,29 @@ impl DragToken {
 
     /// One release, on the receiver's desktop, after its preview is visible.
     pub fn release_at(&self, point: (i32, i32)) -> bool {
+        self.record_release(point, false)
+    }
+
+    /// An identified file has crossed. Its genuine button-up may race
+    /// AppKit drawing the first frame. Keep that point for the worker. A
+    /// cancellation, timeout or repeated release can never commit it.
+    pub(crate) fn release_identified_file(&self, point: (i32, i32)) -> bool {
+        self.record_release(point, true)
+    }
+
+    fn record_release(&self, point: (i32, i32), allow_starting: bool) -> bool {
         let mut pending = lock(&self.release);
-        if self.cancelled()
-            || self
-                .phase
-                .compare_exchange(
-                    PHASE_DRAGGING,
-                    PHASE_DROPPED,
-                    Ordering::SeqCst,
-                    Ordering::SeqCst,
-                )
-                .is_err()
-        {
+        if self.cancelled() {
+            return false;
+        }
+        let accept = |from| {
+            self.phase
+                .compare_exchange(from, PHASE_DROPPED, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        };
+        // Check the earlier phase first in case the preview starts during
+        // this call. No phase can move back to Starting.
+        if !(allow_starting && accept(PHASE_STARTING) || accept(PHASE_DRAGGING)) {
             return false;
         }
         *pending = Some(point);
@@ -1292,6 +1314,23 @@ mod tests {
         expired.set_dragging();
         assert!(expired.wait_release(Duration::ZERO).is_none());
         assert!(!expired.release_at((0, 0)));
+    }
+
+    #[test]
+    fn a_quick_release_of_an_identified_file_survives_preview_start() {
+        let token = DragToken::new();
+        assert!(token.release_identified_file((160, 980)));
+        token.set_dragging();
+        assert!(token.dropped());
+        assert!(!token.release_identified_file((88, 54)));
+        assert_eq!(token.wait_release(Duration::ZERO), Some((160, 980)));
+        let cancelled = DragToken::new();
+        cancelled.cancel_drag();
+        assert!(!cancelled.release_identified_file((10, 20)));
+        let lost = DragToken::new();
+        assert!(lost.release_identified_file((120, 420)));
+        lost.cancel_all();
+        assert!(lost.wait_release(Duration::ZERO).is_none());
     }
 
     #[test]

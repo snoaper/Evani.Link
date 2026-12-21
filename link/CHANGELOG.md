@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Edge alignment and desktop drops, build 0.7.16
+
+- Keep the height at first contact during small sideways movements while pressing through the edge. A deliberate slide changes the crossing point. Distinguish the hidden pointer's anchor from the edge the pointer left.
+- On the Mac, release directly over the desktop or a recognised Finder folder. Other on-screen releases copy to Desktop. Preserve a genuine button release while the preview starts, including when returning from Windows with a Mac-connected mouse.
+- Windows displays a click-through thumbnail or icon beside the pointer during the drop. The preview counter records when Link displays the image.
+
 ## Paired signed updates, build 0.7.15
 
 - Check the running build on another paired home computer and request that it update from the official signed release. The Codex tool is `link_update`. Both ends need this receiver.

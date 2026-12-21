@@ -1315,6 +1315,54 @@ mod watchdog_tests {
 
     #[test]
     #[ignore = "real cursor, Windows Sandbox only"]
+    fn sandbox_repeated_handoffs_keep_the_exact_row_on_both_edges() {
+        use crate::layout::Side;
+        if !crate::platform::windows_drag::real::in_sandbox() {
+            return;
+        }
+        let hook = HookSource::new();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        hook.start(tx).unwrap();
+        let screens = hook.screens();
+        let pin = screens.center();
+        let sink = SendInputSink::new();
+        for side in [Side::Left, Side::Right] {
+            for f in [0.05, 0.3, 0.49, 0.73, 0.95] {
+                let expected = screens.entry_point(side, f, 16.);
+                hook.set_grab(Some(Grab {
+                    pin,
+                    pass_up: Vec::new(),
+                }));
+                std::thread::sleep(Duration::from_millis(55));
+                assert_eq!(cursor_pos(), Some(pin));
+                hook.finish_grab(expected);
+                std::thread::sleep(Duration::from_millis(75));
+                assert_eq!(
+                    cursor_pos(),
+                    Some(expected),
+                    "wrong handback at {side:?} {f}"
+                );
+                sink.warp(pin.0, pin.1);
+                sink.warp(expected.0, expected.1);
+                std::thread::sleep(Duration::from_millis(50));
+                assert_eq!(
+                    sink.live_cursor(),
+                    Some(expected),
+                    "wrong entry at {side:?} {f}"
+                );
+                let dx = if side == Side::Left { 80 } else { -80 };
+                for step in [dx, dx, -dx] {
+                    sink.move_by(step, 0);
+                }
+                std::thread::sleep(Duration::from_millis(55));
+                assert_eq!(sink.live_cursor().unwrap().1, expected.1);
+            }
+        }
+        hook.stop();
+    }
+
+    #[test]
+    #[ignore = "real cursor, Windows Sandbox only"]
     fn sandbox_push_beyond_a_clamped_wall_but_never_skate_along_it() {
         use crate::layout::{Edge, EdgeRules, Side};
         if !crate::platform::windows_drag::real::in_sandbox() {

@@ -362,6 +362,9 @@ pub struct Edge {
     pub rules: EdgeRules,
     pushed: f32,
     contact: Option<(Instant, Rect, i32)>,
+    // Height (or column) at the start of the current outward push. A hand
+    // rarely travels perfectly straight while pushing past the boundary.
+    anchor: i32,
     quiet_until: Option<Instant>,
 }
 
@@ -372,6 +375,7 @@ impl Edge {
             rules,
             pushed: 0.0,
             contact: None,
+            anchor: 0,
             quiet_until: None,
         }
     }
@@ -426,6 +430,7 @@ impl Edge {
         let Some((_, _, last_at)) = previous.filter(|(t, rect, _)| {
             r == *rect && now.saturating_duration_since(*t) <= Duration::from_millis(280)
         }) else {
+            self.anchor = at;
             self.pushed = 0.0;
             return None;
         };
@@ -445,16 +450,27 @@ impl Edge {
         };
         if outward <= 0.0 {
             self.pushed = 0.0;
+            self.anchor = at;
             if outward < 0.0 {
                 self.contact = None;
             }
             return None;
         }
+        // A deliberate diagonal or slide can choose a different row. Only
+        // absorb drift within the landing inset, in this display's units.
+        if at.abs_diff(self.anchor) as f32 > self.rules.inset * scale {
+            self.anchor = at;
+        }
         // Even a very fast impact needs two further outward reports.
         self.pushed += outward.min(self.rules.push / 2.0);
         if self.pushed >= self.rules.push {
             self.reset();
-            Some(screens.fraction(pos.0, pos.1, self.side))
+            let (x, y) = if self.side.horizontal() {
+                (pos.0, self.anchor)
+            } else {
+                (self.anchor, pos.1)
+            };
+            Some(screens.fraction(x, y, self.side))
         } else {
             None
         }
@@ -628,6 +644,60 @@ mod tests {
         // Above and below map along the width.
         let (x, y) = laptop.entry_point(Side::Above, 1.0, 0.0);
         assert_eq!((x, y), (1919, 0));
+    }
+
+    #[test]
+    fn matching_dining_room_screens_keep_the_contact_row_under_pressure() {
+        let screen = Screens::single(3440, 1440);
+        let now = Instant::now();
+        for side in [Side::Left, Side::Right, Side::Above, Side::Below] {
+            let mut gate = Edge::new(side, EdgeRules::default());
+            let sign = if matches!(side, Side::Left | Side::Above) {
+                -1
+            } else {
+                1
+            };
+            let edge = |at| screen.entry_point(side, at, 0.);
+            let max = if side.horizontal() { 1439 } else { 3439 };
+            for value in 12..=max - 12 {
+                let pt = edge(value as f32 / max as f32);
+                let mut hit = None;
+                for (offset, force) in [(0, 80), (2, 15), (3, 10), (6, 13)] {
+                    let at = if side.horizontal() {
+                        (pt.0, pt.1 + offset)
+                    } else {
+                        (pt.0 + offset, pt.1)
+                    };
+                    let d = if side.horizontal() {
+                        (force * sign, 2)
+                    } else {
+                        (2, force * sign)
+                    };
+                    hit = gate.on_move(now, &screen, at, Some(d));
+                }
+                let landing = screen.entry_point(side.opposite(), hit.unwrap(), 16.);
+                assert_eq!(
+                    if side.horizontal() {
+                        landing.1
+                    } else {
+                        landing.0
+                    },
+                    value
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sliding_selects_a_new_crossing_height() {
+        let s = Screens::single(3440, 1440);
+        let mut gate = Edge::new(Side::Right, EdgeRules::default());
+        let now = Instant::now();
+        for (y, dx, dy) in [(300, 90, 0), (302, 8, 2), (750, 0, 448), (751, 19, 1)] {
+            assert!(gate.on_move(now, &s, (3439, y), Some((dx, dy))).is_none());
+        }
+        let f = gate.on_move(now, &s, (3439, 752), Some((19, 1))).unwrap();
+        assert_eq!(s.entry_point(Side::Left, f, 16.), (16, 750));
     }
 
     #[test]

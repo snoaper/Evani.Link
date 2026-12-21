@@ -1295,7 +1295,10 @@ enum Where {
     /// then.
     Remote {
         out: Outgoing,
+        /// Position actually used by the mouse grab.
         pin: (i32, i32),
+        /// Where the hand left the screen, for a release without a return point.
+        departure: (i32, i32),
         side: Side,
         /// A full-screen view (a switch hotkey or the API, home network or
         /// internet): it comes back with a hotkey, and the pointer goes back where
@@ -1854,8 +1857,22 @@ impl Brain {
                         }
                     }
                 }
-                Where::Remote { out, pin, .. } => {
-                    let (dx, dy) = delta.unwrap_or((pos.0 - pin.0, pos.1 - pin.1));
+                Where::Remote {
+                    out,
+                    pin,
+                    departure,
+                    ..
+                } => {
+                    // A clamped move queued before the grab can carry only the
+                    // old edge point. It is not a jump from the new centre pin.
+                    let (dx, dy) = delta.unwrap_or_else(|| {
+                        let near = |p: (i32, i32)| pos.0.abs_diff(p.0).max(pos.1.abs_diff(p.1));
+                        if near(*departure) < near(*pin) {
+                            (0, 0)
+                        } else {
+                            (pos.0.saturating_sub(pin.0), pos.1.saturating_sub(pin.1))
+                        }
+                    });
                     if let Some(st) = self.merger.add(dx, dy, now) {
                         out.send_move(st);
                     }
@@ -1870,12 +1887,12 @@ impl Brain {
                         open_site(inner, peer, url);
                     }
                     if let Some((peer, token)) = self.returned_files.take() {
-                        if !token.dragging() {
-                            token.cancel_drag();
-                        } else if inner.sys.drag.pointer_drop() {
+                        if inner.sys.drag.pointer_drop() {
                             // The physical mouse belongs here. The last injected
                             // coordinate may be from an earlier visit.
                             commit_preview(inner, peer, &token, inner.sys.sink.live_cursor());
+                        } else if !token.dragging() {
+                            token.cancel_drag();
                         }
                     }
                 }
@@ -2311,7 +2328,8 @@ impl Brain {
         });
         self.at = Where::Remote {
             out,
-            pin,
+            pin: hold,
+            departure: pin,
             side,
             by_hotkey,
         };
@@ -2322,9 +2340,10 @@ impl Brain {
     fn back(&mut self, inner: &Arc<Inner>, fraction: Option<f32>, tell: bool) {
         let Where::Remote {
             out,
-            pin,
+            departure: pin,
             side,
             by_hotkey,
+            ..
         } = std::mem::replace(&mut self.at, Where::Local)
         else {
             return;
@@ -2931,7 +2950,7 @@ fn commit_preview(inner: &Inner, peer: EndpointId, token: &DragToken, pos: Optio
         || inner.sys.sink.blocked_now().is_some()
         || inner.sys.sink.desk() != Desk::Normal
         || !inner.cfg.read().unwrap_or_else(|p| p.into_inner()).enabled
-        || !pos.is_some_and(|point| token.release_at(point))
+        || !pos.is_some_and(|point| token.release_identified_file(point))
     {
         token.cancel_drag();
     }
@@ -3037,7 +3056,8 @@ async fn start_drop(
         (tok.clone(), None)
     });
     let weak = Arc::downgrade(&inner);
-    let thumbnail = list.icon_png.is_some() || inner.sys.drag.pointer_drop();
+    let preview_token = token.clone();
+    let thumbnail = inner.sys.drag.pointer_drop();
     let start = DropStart {
         list,
         token,
@@ -3045,7 +3065,7 @@ async fn start_drop(
         events: Arc::new(move |e| {
             if let Some(i) = weak.upgrade() {
                 match &e {
-                    DropEvent::Pressed if thumbnail => {
+                    DropEvent::Pressed if thumbnail || preview_token.preview_visible() => {
                         i.activity.previews.fetch_add(1, Ordering::Relaxed);
                     }
                     DropEvent::Ended(
@@ -4029,7 +4049,7 @@ impl Controlled {
                     && let Some((_, token)) = &self.drag
                     && !token.dropped()
                 {
-                    if !down && self.active && self.drag_pressed {
+                    if !down && self.active {
                         // catch_up above places every final move before the drop.
                         commit_preview(&self.inner, self.peer, token, Some(self.model));
                     } else {

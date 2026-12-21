@@ -17,9 +17,8 @@
 //!   the link on demand. Copy only. A thread timer and a posted message keep the
 //!   drag loop asking [`crate::drag::query_continue`]. After the drop it keeps
 //!   serving the copying program until it says it is done (or goes quiet).
-//! - **Drag image**: the first item's own picture (from the shell, sent with the
-//!   list) or a stock file or folder picture, centred under the pointer, with the
-//!   shell's drop description text allowed. This look follows the owner's own file
+//! - **Drag image**: a click-through layer near the cursor shows the first
+//!   picture or file icon. The shell's drag image remains a fallback. This follows the owner's file
 //!   drag in his Deskflow fork (his commits 799b368e1 and 14bafcf23, files
 //!   `DestSide.cpp` and `SourceSide.cpp` that he wrote), redone here in Rust; none of
 //!   Deskflow's upstream (GPL) code is used.
@@ -99,7 +98,7 @@ use ::windows::Win32::{
             IDataObjectAsyncCapability_Impl, IDragSourceHelper, IDragSourceHelper2, IShellItem,
             IShellItemImageFactory, SHCreateItemFromParsingName, SHCreateStdEnumFmtEtc,
             SHDRAGIMAGE, SHGSI_ICON, SHGSI_LARGEICON, SHGetStockIconInfo, SHSTOCKICONINFO,
-            SIID_DOCNOASSOC, SIID_FOLDER, SIIGBF_BIGGERSIZEOK, SIIGBF_RESIZETOFIT,
+            SIID_DOCNOASSOC, SIID_FOLDER, SIIGBF_RESIZETOFIT,
         },
         WindowsAndMessaging::{
             CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DI_NORMAL, DefWindowProcW, DestroyIcon,
@@ -119,6 +118,7 @@ use crate::drag::{
     self, Catch, Continue, DragToken, DropEvent, DropStart, FileDrag, OpenFile, Pipe,
 };
 use crate::proto::{DragList, DragOutcome};
+mod preview;
 
 /// Side of the catcher window, in physical pixels.
 const CATCHER_SIDE: i32 = 48;
@@ -767,10 +767,7 @@ fn shell_icon(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
             let f: IShellItemImageFactory =
                 SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
             let bmp = f
-                .GetImage(
-                    SIZE { cx: 96, cy: 96 },
-                    SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK,
-                )
+                .GetImage(SIZE { cx: 96, cy: 96 }, SIIGBF_RESIZETOFIT)
                 .ok()?;
             let r = bitmap_rgba(bmp);
             let _ = DeleteObject(HGDIOBJ(bmp.0));
@@ -899,7 +896,10 @@ fn drag_bitmap(list: &DragList) -> Option<(HBITMAP, i32, i32)> {
         })?;
         return Some((bmp, w, h));
     }
-    let folder = list.items.first().is_some_and(|i| i.folder);
+    stock_bitmap(list.items.first().is_some_and(|i| i.folder))
+}
+
+fn stock_bitmap(folder: bool) -> Option<(HBITMAP, i32, i32)> {
     let side = 64;
     // SAFETY: plain shell and GDI calls; the icon and the DC are freed.
     unsafe {
@@ -1688,6 +1688,7 @@ impl IStream_Impl for FileStream_Impl {
 #[implement(IDropSource)]
 struct Source {
     token: Arc<DragToken>,
+    preview: Option<HWND>,
 }
 
 impl IDropSource_Impl for Source_Impl {
@@ -1702,6 +1703,9 @@ impl IDropSource_Impl for Source_Impl {
     }
 
     fn GiveFeedback(&self, _effect: DROPEFFECT) -> HRESULT {
+        if let Some(window) = self.preview {
+            preview::Preview::follow(window);
+        }
         DRAGDROP_S_USEDEFAULTCURSORS
     }
 }
@@ -1824,6 +1828,8 @@ fn run_drop(start: DropStart) -> DragOutcome {
             };
         };
         token.set_dragging();
+        let preview = preview::Preview::show(&s.list);
+        token.set_preview_visible(preview.is_some());
         events(DropEvent::Pressed);
         if token.cancelled() {
             return DragOutcome::Cancelled;
@@ -1831,14 +1837,18 @@ fn run_drop(start: DropStart) -> DragOutcome {
         let data: IDataObject = DragData { s: s.clone() }.into();
         let source: IDropSource = Source {
             token: token.clone(),
+            preview: preview.as_ref().map(|v| v.0),
         }
         .into();
-        set_drag_image(&data, &s.list);
+        if preview.is_none() {
+            set_drag_image(&data, &s.list);
+        }
         // SAFETY: a thread timer so the drag loop wakes and asks again.
         let timer = unsafe { SetTimer(None, 0, LOOP_TICK_MS, None) };
         let mut effect = DROPEFFECT_NONE;
         // SAFETY: OLE's drag loop on this thread with our objects.
         let hr = unsafe { DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect) };
+        drop(preview);
         // SAFETY: the timer made above.
         let _ = unsafe { KillTimer(None, timer) };
         // The button is up: the window the press landed on has done its work.
@@ -2532,7 +2542,10 @@ pub(crate) mod real {
         }
         per_monitor_aware();
         let desktop = PathBuf::from(std::env::var("USERPROFILE").unwrap()).join("Desktop");
-        let (list, data) = sample();
+        let (mut list, data) = sample();
+        list.icon_png = Some(
+            crate::platform::encode_png(96, 96, &[26, 176, 238, 255].repeat(96 * 96)).unwrap(),
+        );
         let want = expected(&list, &data);
         let (cx, cy) = screen_centre();
         set_cursor(cx + 100, cy - 200);
@@ -2550,10 +2563,17 @@ pub(crate) mod real {
             }
         }
         moving.join().unwrap();
+        let before = preview::check_test_image();
         drag_about(20, 4, 3);
         std::thread::sleep(Duration::from_millis(300));
+        let after = preview::check_test_image();
+        assert_ne!(
+            before, after,
+            "The actual Windows drag thumbnail stayed behind."
+        );
         send(&[mouse_input(0, 0, MOUSEEVENTF_LEFTUP)]);
         let outcome = outcome_of(&rx, Duration::from_secs(60));
+        preview::check_test_gone();
         println!("outcome: {outcome:?}");
         assert!(
             matches!(outcome, DragOutcome::Copied { files: 4, .. }),
@@ -2707,6 +2727,7 @@ pub(crate) mod real {
                 let data: IDataObject = item.BindToHandler(None, &BHID_DataObject).unwrap();
                 let source: IDropSource = Source {
                     token: DragToken::new(),
+                    preview: None,
                 }
                 .into();
                 let end = Instant::now() + Duration::from_secs(20);

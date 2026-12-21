@@ -1,6 +1,6 @@
 //! Run only on a disposable hosted Mac. Exercise the shipping AppKit bridge,
-//! wait past the old one-second timeout, release onto the Desktop target and
-//! verify the resulting file. This fixture sends no mouse events.
+//! release on the desktop itself and on the target, then verify every byte.
+//! This fixture sends no mouse events.
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -29,64 +29,77 @@ fn main() {
     assert!(desktop.is_dir());
     let displays = macos::screens();
     let main = displays.monitors[displays.main_index()].rect;
-    let target = (main.x + main.w / 2, main.y + 64);
     let task = thread::spawn(move || {
-        let temp = tempfile::tempdir().unwrap();
-        let unique = temp.path().file_name().unwrap().to_string_lossy();
-        let name = format!("evani-receiver-{unique}.bin");
-        let file = temp.path().join(&name);
-        let dest = desktop.join(&name);
-        assert!(!dest.try_exists().unwrap());
-        let bytes: Vec<u8> = (0..38646).map(|v| (v % 251) as u8).collect();
-        fs::write(&file, &bytes).unwrap();
-        let (mut list, _) = drag::build_list(1, &[file]).unwrap();
-        list.icon_png =
-            Some(link_input::platform::encode_png(96, 96, &vec![215; 96 * 96 * 4]).unwrap());
-        let token = DragToken::new();
-        let (tx, rx) = mpsc::channel();
-        let copy = bytes.clone();
-        let release = token.clone();
-        mac_drag::MacDrag
-            .start(DropStart {
-                list,
-                token: token.clone(),
-                events: Arc::new(move |event| tx.send(event).unwrap()),
-                downloads: None,
-                open: Arc::new(move |index, offset| {
-                    assert!(release.dropped());
-                    assert_eq!((index, offset), (0, 0));
-                    let pipe = Pipe::new(copy.len() as u64, drag::READ_AHEAD);
-                    let rt = tokio::runtime::Builder::new_current_thread()
-                        .build()
-                        .unwrap();
-                    rt.block_on(pipe.push(&copy)).unwrap();
-                    pipe.finish(Ok(()));
-                    pipe
-                }),
-            })
-            .unwrap();
-        let next = || {
-            rx.recv_timeout(Duration::from_secs(8))
-                .expect("native receiver did not respond")
-        };
-        assert_eq!(next(), DropEvent::Pressed);
-        thread::sleep(Duration::from_millis(1400));
-        assert!(token.dragging() && !token.cancelled() && !token.dropped());
-        assert!(!dest.exists());
-        assert!(token.release_at(target));
-        assert_eq!(next(), DropEvent::Dropped);
-        assert_eq!(
-            next(),
-            DropEvent::Ended(DragOutcome::Copied {
-                files: 1,
-                bytes: 38646
-            })
-        );
-        assert_eq!(fs::read(&dest).unwrap(), bytes);
-        fs::remove_file(dest).unwrap();
-        println!(
-            "Mac receiver copied 38646 bytes to the runner Desktop after a 1.4 second hold. All bytes match."
-        );
+        for (label, target, pause) in [
+            (
+                "bare desktop",
+                (main.x + main.w / 3, main.y + main.h / 2),
+                1400,
+            ),
+            (
+                "opposite side",
+                (main.x + main.w - 96, main.y + main.h * 2 / 3),
+                15,
+            ),
+            ("Desktop target", (main.x + main.w / 2, main.y + 64), 100),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let unique = temp.path().file_name().unwrap().to_string_lossy();
+            let name = format!("evani-receiver-{unique}.bin");
+            let file = temp.path().join(&name);
+            let dest = desktop.join(&name);
+            assert!(!dest.try_exists().unwrap());
+            let bytes: Vec<u8> = (0..38646).map(|v| (v % 251) as u8).collect();
+            fs::write(&file, &bytes).unwrap();
+            let (mut list, _) = drag::build_list(1, &[file]).unwrap();
+            list.icon_png =
+                Some(link_input::platform::encode_png(96, 96, &vec![215; 96 * 96 * 4]).unwrap());
+            let token = DragToken::new();
+            let (tx, rx) = mpsc::channel();
+            let copy = bytes.clone();
+            let release = token.clone();
+            mac_drag::MacDrag
+                .start(DropStart {
+                    list,
+                    token: token.clone(),
+                    events: Arc::new(move |event| tx.send(event).unwrap()),
+                    downloads: None,
+                    open: Arc::new(move |index, offset| {
+                        assert!(release.dropped());
+                        assert_eq!((index, offset), (0, 0));
+                        let pipe = Pipe::new(copy.len() as u64, drag::READ_AHEAD);
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .unwrap();
+                        rt.block_on(pipe.push(&copy)).unwrap();
+                        pipe.finish(Ok(()));
+                        pipe
+                    }),
+                })
+                .unwrap();
+            let next = || {
+                rx.recv_timeout(Duration::from_secs(8))
+                    .expect("native receiver did not respond")
+            };
+            assert_eq!(next(), DropEvent::Pressed);
+            thread::sleep(Duration::from_millis(pause));
+            assert!(token.dragging() && !token.cancelled() && !token.dropped());
+            assert!(!dest.exists());
+            assert!(token.release_at(target));
+            assert_eq!(next(), DropEvent::Dropped);
+            assert_eq!(
+                next(),
+                DropEvent::Ended(DragOutcome::Copied {
+                    files: 1,
+                    bytes: 38646
+                })
+            );
+            assert_eq!(fs::read(&dest).unwrap(), bytes);
+            fs::remove_file(dest).unwrap();
+            println!(
+                "Mac receiver copied 38646 bytes at {label} after {pause} ms. All bytes match."
+            );
+        }
     });
     let until = Instant::now() + Duration::from_secs(32);
     while !task.is_finished() {

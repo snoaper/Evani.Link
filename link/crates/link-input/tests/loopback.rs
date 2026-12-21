@@ -1267,6 +1267,75 @@ async fn press_back(p: &Pair) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mac_and_pc_repeat_the_same_edge_row_with_either_mouse() {
+    use link_input::Os;
+    for (side, src, dst) in [
+        (Side::Right, Os::Mac, Os::Windows),
+        (Side::Left, Os::Windows, Os::Mac),
+    ] {
+        let screens = Screens::single(3440, 1440);
+        let p = pair_on(screens.clone(), screens).await;
+        let mut b = p.b.svc.config();
+        b.os = dst;
+        b.enabled = true;
+        p.b.svc.set_config(b);
+        let mut a = p.a.svc.config();
+        a.enabled = true;
+        a.os = src;
+        a.layout = vec![(p.a.host.peer, side)];
+        p.a.svc.set_config(a);
+        until("home connection", 5000, || {
+            peer_state(&p.a.svc) == Some(PeerState::Ready)
+        })
+        .await;
+        let (edge, inset, other, sign) = if side == Side::Right {
+            (3439, 3423, 16, 1)
+        } else {
+            (0, 16, 3423, -1)
+        };
+        for y in [55, 300, 720, 1101, 1390] {
+            tokio::time::sleep(Duration::from_millis(170)).await;
+            for (dx, dy) in [(120, 0), (19, 3), (19, 7)] {
+                p.a.source.feed(Captured::Move {
+                    pos: (edge, y + dy),
+                    delta: Some((dx * sign, dy)),
+                });
+            }
+            until("remote entry", 2000, || {
+                matches!(p.b.svc.status().mode, Mode::Controlled(_))
+            })
+            .await;
+            assert_eq!(p.b.sink.pointer(), (other, y));
+            // An unnumbered edge report was already queued before the grab.
+            p.a.source.feed(Captured::Move {
+                pos: (edge, y + 7),
+                delta: None,
+            });
+            p.a.source.feed(Captured::Move {
+                pos: (1720 + 300 * sign, 720),
+                delta: None,
+            });
+            until("a relative move from the actual pin", 2000, || {
+                p.b.sink.pointer() == (other + 300 * sign, y)
+            })
+            .await;
+            tokio::time::sleep(Duration::from_millis(180)).await;
+            p.a.source.move_by(-400 * sign, 0);
+            until("return impact", 2000, || {
+                p.b.sink.pointer() == (3439 - edge, y)
+            })
+            .await;
+            for drift in [3, 2] {
+                p.a.source.move_by(-20 * sign, drift);
+                tokio::time::sleep(Duration::from_millis(28)).await;
+            }
+            until("control returned", 2000, || !p.a.source.grabbed()).await;
+            assert_eq!(p.a.source.pointer(), (inset, y));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mac_origin_reversal_stays_on_pc_until_continued_pressure() {
     use link_input::{InputSource, Os};
     let p = pair().await;
@@ -3445,6 +3514,83 @@ async fn mac_preview_awaits_remote_release_and_delivers_the_full_file() {
         },
     ));
     assert_eq!(p.b.svc.pointer().unwrap().completed_drops, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn mac_file_release_during_preview_setup_copies_once_from_either_mouse() {
+    use link_input::{
+        drag::DropEvent,
+        proto::{Button, DragOutcome},
+    };
+    for physical_on_mac in [false, true] {
+        let p = ready_pair().await;
+        let src = tempfile::tempdir().unwrap();
+        let file = src.path().join("Thumbnail.png");
+        let bytes: Vec<_> = (0..142875).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&file, &bytes).unwrap();
+        let mac = if physical_on_mac { &p.a } else { &p.b };
+        mac.drag.direct.store(true, Ordering::SeqCst);
+        let button = Button::Left;
+        if physical_on_mac {
+            cross(&p).await;
+            *p.b.drag.next_catch.lock().unwrap() = Some(vec![file]);
+            tokio::time::sleep(Duration::from_millis(220)).await;
+            p.a.source.feed(Captured::Button { button, down: true });
+            until("remote down", 2000, || {
+                p.b.sink.events().contains(&Injected::Button(button, true))
+            })
+            .await;
+            press_back(&p).await;
+        } else {
+            *p.a.drag.next_catch.lock().unwrap() = Some(vec![file]);
+            p.a.drag.left.store(true, Ordering::SeqCst);
+            cross(&p).await;
+        }
+        until("file recognised", 3000, || mac.drag.pending().is_some()).await;
+        let preview = mac.drag.take_drop().unwrap();
+        let landing = if physical_on_mac {
+            link_input::InputSink::warp(&mac.sink, 1255, 901);
+            (1255, 901)
+        } else {
+            let (x, y) = mac.sink.pointer();
+            p.a.source.move_by(176, 65);
+            (x + 176, y + 65)
+        };
+        p.a.source.feed(Captured::Button {
+            button,
+            down: false,
+        });
+        // The worker has the offer, but its first image has not appeared.
+        until("real button-up is retained", 2000, || {
+            preview.token.dropped()
+        })
+        .await;
+        assert!(!preview.token.cancelled());
+        preview.token.set_dragging();
+        (preview.events)(DropEvent::Pressed);
+        assert_eq!(preview.token.wait_release(Duration::ZERO), Some(landing));
+        (preview.events)(DropEvent::Dropped);
+        let pipe = (preview.open)(0, 0);
+        let len = bytes.len();
+        let received = tokio::task::spawn_blocking(move || {
+            let mut out = vec![0; len];
+            assert_eq!(
+                pipe.read_full(&mut out, Duration::from_secs(3), Duration::from_secs(6))
+                    .unwrap(),
+                len
+            );
+            out
+        })
+        .await
+        .unwrap();
+        assert_eq!(received, bytes);
+        preview.token.set_done();
+        (preview.events)(DropEvent::Ended(DragOutcome::Copied {
+            files: 1,
+            bytes: len as u64,
+        }));
+        assert_eq!(mac.svc.pointer().unwrap().completed_drops, 1);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

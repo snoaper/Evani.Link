@@ -111,6 +111,23 @@ int main(void) {
             el_cursor_hold(pin.x,pin.y);
             el_cursor_return(false,0,0);
         }
+        // Exercise both physical sides, including differing heights and
+        // re-crossings faster than the delayed foreground retry.
+        for (int n=0;n<10;n++) {
+            CGPoint at = CGPointMake(n%2 ? CGRectGetMinX(screen)+16 :
+                CGRectGetMaxX(screen)-17, floor(CGRectGetHeight(screen)*(1+(n/2)*4)/20));
+            el_cursor_hold(pin.x,pin.y);
+            pumpFor(.07);
+            el_cursor_return(true,at.x,at.y);
+            pumpFor(.16);
+            assert(samePoint(at,livePoint()));
+            assert(!ownsHide && !guard && mode==ELLocal);
+            el_pointer_warp(pin.x,pin.y);
+            el_pointer_warp(at.x,at.y);
+            pumpFor(.03);
+            assert(samePoint(at,livePoint()));
+        }
+        puts("Both Mac edges preserved all ten landing and handback rows.");
         el_park(true);
         assert(!guard && mode==ELIdle);
         el_park(false);

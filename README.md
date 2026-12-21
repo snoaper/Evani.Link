@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.13** fixes file drags from Windows to Mac. Update the Mac receiver first. Windows 0.7.12 can already send files to this build. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
+Build **0.7.14** fixes the Mac cursor moving while a Mac-connected mouse controls Windows. Update the Mac first. A PC running 0.7.12 or 0.7.13 is compatible. This build includes the 0.7.13 PC-to-Mac file drag fix. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
 Home puts each sharing switch next to a settings cog. Pair two Windows PCs, two Macs, or a Mac and a PC. Either computer can send and receive.
 
@@ -38,6 +38,8 @@ On the computer with the physical keyboard, enable **Keyboard & mouse** under **
 Choose **Arrange displays** and put the screens where they sit on your desk. Push the pointer through the facing edge. The default shortcut to return is Ctrl+Alt+Esc (Control+Option+Esc on a Mac). Allow up to 15 seconds for the other computer to retry. Clipboard sharing has its own switch. Use **Copy here** on the receiver, then paste.
 
 ### Cross the edge
+
+When your mouse is connected to the Mac, Link temporarily takes focus on the Mac while you control the other computer. This lets macOS hide and detach its cursor. Link returns focus to your previous app unless you switched apps yourself. A background guard corrects drift until the other desktop hands the mouse back. The normal release shortcut also stops the guard.
 
 Hitting the wall stops the pointer. Continue pushing outward for approximately 38 logical pixels after contact, about 1 cm at 96 dpi. Mouse speed affects the physical distance. Sliding along the edge, touching a corner or moving a window does not switch computers. The old cursor hides and the new one appears 16 logical pixels inside the other display. Local physical input wakes an idle cursor. A dropped connection or the release shortcut ends control.
 

@@ -675,6 +675,12 @@ impl InputSource for TapSource {
                                 emit(&shared, Captured::Lost(LostReason::PermissionRevoked));
                                 return;
                             }
+                            if shared.grabbing.load(Ordering::Acquire) && screen_locked() {
+                                // Clear the native hold independently of network tasks.
+                                // A late return must not warp the lock screen.
+                                release_hold(&shared, None);
+                                emit(&shared, Captured::Desktop(Desk::Locked));
+                            }
                         }
                     })
                 };

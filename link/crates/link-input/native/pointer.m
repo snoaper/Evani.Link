@@ -25,7 +25,7 @@ static uint64_t repairs;
 static unsigned int visibilityTick;
 
 int el_cursor_visibility(void) {
-    typedef bool (*Visible)(void);
+    typedef boolean_t (*Visible)(void);
     static Visible query;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -124,6 +124,7 @@ static void refreshHold(uint64_t stamp) {
 }
 
 static void takeCursorFocus(NSPanel *panel, uint64_t stamp) {
+    if (IsSecureEventInputEnabled()) return;
     if (NSApp.active) {
         [panel makeKeyAndOrderFront:nil];
         refreshHold(stamp);
@@ -153,6 +154,13 @@ static void takeCursorFocus(NSPanel *panel, uint64_t stamp) {
         }
         if (stamp == atomic_load(&latestUI)) refreshHold(stamp);
     });
+    // Activation is asynchronous. Once AppKit has finished, detach again
+    // under the same ownership check, even when macOS reports a hidden
+    // cursor but had declined the first association request.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+        if (NSApp.active && stamp == atomic_load(&latestUI)) refreshHold(stamp);
+    });
 }
 
 static void restoreCursorFocus(void) {
@@ -160,7 +168,7 @@ static void restoreCursorFocus(void) {
     previousApp = nil;
     if (!prior || prior.terminated) return;
     NSRunningApplication *current = NSWorkspace.sharedWorkspace.frontmostApplication;
-    if (current.processIdentifier != getpid()) return;
+    if (current.processIdentifier != getpid() || IsSecureEventInputEnabled()) return;
     // Do not override a manual switch or reopen an app that has quit.
     [NSApp yieldActivationToApplication:prior];
     [prior activateWithOptions:0];
@@ -221,7 +229,7 @@ static void repairCursor(uint64_t stamp) {
         // An app, a display switch or WindowServer may restore the arrow
         // independently of the position. Reassert only a missing hide, and
         // never increase our reference count beyond one.
-        if (++visibilityTick >= 12 || !ownsHide) {
+        if (++visibilityTick >= 12) {
             visibilityTick = 0;
             if (el_cursor_visibility() == 1) {
                 showOnce();

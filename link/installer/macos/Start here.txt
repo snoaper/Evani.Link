@@ -1,4 +1,11 @@
-Evani Link 0.7.0     •     Mac build 0.7.13     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.14     •     Apple silicon     •     macOS 14+
+
+Sharing a Mac mouse with Windows
+While you control Windows, Link temporarily takes focus on the Mac to
+keep its cursor still and hidden. Push through the shared edge to return
+or use Control+Option+Esc. Your previous app regains focus unless you
+selected another app. A Windows sender or receiver on 0.7.12 or later
+can stay connected to this build.
 
 Receiving files from Windows
 Hold the file across the edge until the preview appears. Release over the
@@ -35,7 +42,7 @@ Updating an existing Mac installation
 
 New installation or a second Mac
 
-1. Move Evani.Link.app to Applications and open it there. Use build 0.7.13
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.14
    on both computers for computer sound. The Codex plugin is optional.
 2. Connect to the same local network. Choose Add computer on both.
    Start on one computer and join from the other. Check the names and

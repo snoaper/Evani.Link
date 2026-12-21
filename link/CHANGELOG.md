@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Mac cursor ownership, build 0.7.14
+
+- A Mac sending mouse movement keeps its own cursor hidden and stationary, even while the mouse moves left across the PC. Control still returns through the existing edge and pressure rules.
+- The Mac agent temporarily takes focus for the handoff and yields it back on return. A stale correction cannot pull the pointer away from its landing point. A lock, lost permission, disconnect or release shortcut ends capture.
+- Codex pointer reports use the current OS cursor location. Verification covers forced drift, visibility changes, rapid handbacks, same-mouse file returns and clicks in the middle of the PC.
+
 ## Incoming Mac file drags, build 0.7.13
 
 - The Mac draws a thumbnail and a temporary Copy to Desktop target. It receives the actual release point from the linked mouse or the local mouse on a return drag. The previous synthetic press could time out before a preview appeared.

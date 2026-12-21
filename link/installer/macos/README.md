@@ -1,6 +1,6 @@
 # Apple silicon preview
 
-For app build 0.7.13 and Link protocol 0.7.0, use [Start here](Start%20here.txt). The portable app launches the agent while open, with no login item installation. It contains the Codex marketplace and six arm64 programs. Build with `bash link/installer/macos/build.sh`. The preview uses macOS 14 or later. See [the build guide](../../../BUILD.md) for signing options.
+For app build 0.7.14 and Link protocol 0.7.0, use [Start here](Start%20here.txt). The portable app launches the agent while open, with no login item installation. It contains the Codex marketplace and six arm64 programs. Build with `bash link/installer/macos/build.sh`. The preview uses macOS 14 or later. See [the build guide](../../../BUILD.md) for signing options.
 
 ## Verifying setup on a Mac
 

@@ -97,6 +97,15 @@ int main(void) {
             fprintf(stderr,"Restored previous app: %d\n",prior.active);
             assert(prior.active);
         }
+        // The user returned before a queued activation/association retry.
+        // Old callbacks must not reactivate Link, re-hide or re-pin.
+        el_cursor_hold(pin.x,pin.y);
+        pumpFor(.01);
+        el_cursor_return(true,back.x,back.y);
+        pumpFor(.32);
+        assert(samePoint(back,livePoint()));
+        assert(el_cursor_visibility()==start);
+        if (prior && !prior.terminated) assert(prior.active);
         for (int n=0;n<8;n++) {
             el_cursor_hold(pin.x,pin.y);
             el_cursor_hold(pin.x,pin.y);

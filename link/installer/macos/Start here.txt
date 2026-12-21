@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.19     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.20     •     Apple silicon     •     macOS 14+
 
 Connect once
 
@@ -6,14 +6,14 @@ Choose Connect on Home. Advanced keeps your individual device choices.
 You can choose only the devices you want before connecting. Disconnect
 stops the session and keeps that selection. Link reconnects on your home
 network and resumes the sound you chose. A deliberate Stop or mute is
-respected. Enable all replaces your custom selection.
+respected.
 
 One keyboard and one set of speakers
 Keyboard & mouse in Advanced enables both directions for the selected
 computer. If you change your mouse’s hardware switch, move it on the
 new computer. With both sides connected, typing follows the pointer.
 Both computers can play through this Mac. The Computer sound cog lets
-you choose the output. The shared microphone defaults to Both computers.
+you choose the output. Choose the microphone on Home.
 If you share the PC’s microphone, select Evani.Link Microphone in Mac
 apps or choose it as the Mac input under Use from → Microphone.
 
@@ -45,7 +45,7 @@ asks, allow Desktop access to save there.
 
 Signed updates from this Mac or your paired computer
 
-In More → Settings, signed downloads can install and reopen Link when
+In More → Settings → Updates, signed downloads can install and reopen Link when
 idle. Update and reopen installs one release. With 0.7.15 or later on
 both computers, Check paired computers shows the running build. A paired
 controller allowed to use this Mac's keyboard and mouse on the home
@@ -72,8 +72,8 @@ Updating an existing Mac installation
    Settings. This removes only Evani.Link’s old Accessibility entry. Enable
    Evani.Link in macOS. If missing, use + to add it from Applications.
    Link checks for a working listener. Other features remain available.
-5. Once your paired computers appear, choose Use one Keychain item on
-   Home or in More → Settings if you want a single read at next startup.
+5. In More → Settings, choose Use one Keychain item if offered and you
+   want a single read at the next startup.
    Link adds both connection keys to one new Keychain item and leaves
    the originals in place. Apple controls the password prompts.
 6. In More → Settings → Connections, check for Same network only on
@@ -87,7 +87,7 @@ and your downloads stay where you put them.
 
 New installation or a second Mac
 
-1. Move Evani.Link.app to Applications and open it there. Use build 0.7.19
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.20
    on both computers for computer sound. The Codex plugin is optional.
 2. Connect to the same local network. Choose Add computer on both.
    Start on one computer and join from the other. Check the names and
@@ -103,25 +103,23 @@ to the Mac, then select that display in System Settings → Sound → Output.
 The following individual controls are in Advanced.
 
 1. On Home, pick the receiver. In Advanced, turn on Share from → Screen. The cog
-   next to Screen sets picture quality and whether to send computer sound.
+   next to Screen sets picture quality.
    On the receiver, turn on Use from → Screen. Mute affects Link speakers.
    Evani Live has its own desktop audio control.
-2. For sound alone, with Screen off, turn on Share from → Computer sound.
-   On the other computer, turn on Use from → Computer sound. Use the
-   Computer sound cog to choose speakers for Link under Play through.
-   This sends apps, games and alerts. Microphone sharing stays separate.
+2. Choose Play sound on in simple view. Computer sound in Advanced
+   controls app and system audio separately from picture sharing. On
+   the receiver, use the sound cog to choose an output for Link only.
 3. Approve screen or system audio capture on the sender if macOS asks.
    Saved Home choices resume when your paired computer reconnects.
    Check Screens for current permissions and watchers.
-4. Share resources allows approved jobs from paired computers. Its cog
-   opens Settings. Switching it off and on keeps the saved job limits.
+4. More → Settings → Background jobs controls job access, approval,
+   power and resource limits for this computer.
 
 Keyboard and mouse
 
-1. On the computer with the keyboard, use Share from → Keyboard & mouse.
-   On the receiving computer, enable Use from → Keyboard & mouse for it.
-   Approve macOS Accessibility when asked. Check the listener under
-   More → Keyboard & mouse. Repeat in reverse for two-way control.
+1. Enable Keyboard & mouse in Advanced on both computers. It stays
+   above the direction tabs. Approve macOS Accessibility when asked.
+   Check the listener under More → Keyboard & mouse.
 2. Choose Arrange displays. Move through the facing edge. Give the
    connection up to 15 seconds to retry. Control+Option+Esc on Mac or
    Ctrl+Alt+Esc on Windows returns the pointer by default.
@@ -135,8 +133,8 @@ Keyboard and mouse
 Microphone and camera
 
 1. On the computer with the mic, turn on Microphone under Share from.
-   Select your physical mic and press Share microphone. Both computers
-   keeps calls connected as you move the pointer between screens.
+   Select your physical mic and press Share microphone. On Home, choose
+   which computer supplies the microphone.
 2. On the receiver, turn on Microphone under Use from. On a Mac, choose
    Set up microphone and approve the built-in installer if prompted.
    Finish calls first. Setup briefly reloads audio. Choose Check again.
@@ -145,14 +143,13 @@ Microphone and camera
    computer you can use the physical mic as usual. Link remembers your
    selected computer and reconnects only to it. Listen is a temporary
    headphone preview. Your speaker output stays unchanged.
-   For Codex dictation or apps without a microphone picker, use Mac input
-   and choose Use Evani.Link as Mac default input. Those apps hear silence
+   For Codex dictation, open Camera and microphone setup and choose
+   Use Evani.Link as Mac default input. Those apps hear silence
    if the other computer goes offline. Switch back restores the previous
    connected input during this session. You can also choose any input
    in System Settings → Sound → Input.
-4. For Follow mouse, select Evani.Link Microphone in both call apps.
-   Choose Change beside the shared mic and select the computer with
-   the physical mouse. Apps using the hardware directly stay live.
+4. If your saved microphone follows the mouse, the microphone cog offers
+   Stop following the mouse. Save to apply the change.
 5. On Windows, the call input requires a build that includes the signed
    Evani.Link driver. A Windows mic can still supply Mac call apps.
 6. Turn on Camera separately. On the receiver, choose Open camera.
@@ -161,7 +158,7 @@ Microphone and camera
    revokes permission for that computer. Link saves no audio or video.
 
 Use More for Screens, Codex, Jobs and Settings. For attended Codex control,
-allow the controller under Use from → Keyboard & mouse, share the screen,
+allow the controller under Advanced → Keyboard & mouse, share the screen,
 then allow a 15-minute session under More → Codex on the computer it uses.
 Screen snapshots sent to Codex may be processed by the model provider.
 

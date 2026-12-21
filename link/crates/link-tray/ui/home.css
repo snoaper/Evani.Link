@@ -142,7 +142,9 @@
 .home-link { display: flex; gap: .65em; color: var(--primary); font-weight: 600; letter-spacing: -.018em; }
 .home-link:hover { text-decoration: underline; }
 .arrange-link { margin: clamp(15px, 3vh, 28px) auto 0; font-size: .94em; }
-.call-link { margin: 10px auto 16px; font-size: 15px; }
+.advanced-actions { display: flex; flex-wrap: wrap; align-items:center; justify-content: center; gap: 5px 28px; margin: 12px auto 0; }
+.advanced-actions .home-link { margin: 0; font-size: 15px; gap: 6px; padding: 3px; }
+.advanced-actions .arrange-link svg { width: 21px; height: 21px; }
 .call-link svg { width: 1.1em; height: 1.1em; }
 .device-action { color: var(--primary); font-size: clamp(14px,.78em,17px); font-weight: 550; padding: .36em .84em; }
 .device-action:disabled { color: var(--muted); }
@@ -212,8 +214,6 @@
 .mic-actions { display: flex; align-items: center; gap: .65em; flex-wrap: wrap; }
 .home-row .mic-actions { justify-content: flex-end; }
 .mic-picker label { font-weight: 600; }
-.mic-picker .direction { margin: 14px 0 10px; }
-.mic-picker .direction button { font-size: 15px; }
 .mic-picker .output-picker { align-items: center; flex-wrap: wrap; }
 .mic-picker .output-picker select { padding: .62em .7em; max-width: 100%; color: inherit; }
 .mic-footer { justify-content: flex-end; }
@@ -234,12 +234,12 @@
 }
 .diagram { margin-bottom: clamp(12px, 2.1vh, 20px); }
 .share-card { padding-top: clamp(10px, 1.6vh, 16px); }
-.home-row { grid-template-columns: 1.65em minmax(0,1fr) auto 2.15em; column-gap: .9em; padding-inline: 3%; }
+.home-row { grid-template-columns: 1.65em minmax(0,1fr) auto auto; column-gap: .9em; padding-inline: 3%; }
 .home-row .home-icon { width: 1.45em; height: 1.45em; }
-.row-control { display: flex; justify-content: end; align-items: center; gap: .55em; }
+.row-control { grid-column: 4; display: flex; justify-content: end; align-items: center; gap: .55em; }
 .home-gear { display:grid;place-items:center;justify-self:end;width:2em;height:2em;cursor:pointer;background:none;color:var(--muted);border:0;border-radius:9px;padding:0; }
 .home-gear .home-icon { width:1.13em; height:1.13em; }
-.home-gear:hover, .home-gear:focus-visible { color:var(--primary); background:var(--segment); }
+.home-gear:hover, .home-gear:focus-visible, .home-gear[aria-expanded=true] { color:var(--primary); background:var(--segment); }
 .quick-settings { font-size: max(.8em,14px); margin:0 3% 12px; }
 .quick-settings p { margin: 6px 0; line-height:1.45; }
 .quick-settings .quality-field { display:flex;align-items:center;gap:12px; }
@@ -255,27 +255,45 @@
   .home-row .device-action { font-size:13px; padding:6px; }
 }
 
-.simple-share { display:flex; align-items:center; gap:14px; padding:10px 0; line-height:1.35; }
-.simple-share.card { padding:16px; }
-.simple-share .btn { flex:none; color:var(--primary); font-weight:600; }
-.simple-share [aria-pressed="true"] { background:var(--primary); color:var(--home-bg); }
-.simple-share [aria-pressed="true"]::before { content:"✓ "; }
-.simple-share span { overflow-wrap:anywhere; }
-
-/* Keep both the pair and its settings on screen at the default window size. */
-#screen-home:has(.simple-share) { padding-block: 10px 14px; }
-#screen-home:has(.simple-share) .diagram { margin-bottom: 4px; }
-#screen-home:has(.simple-share) .computer-label { margin-top: 5px; }
-#screen-home:has(.simple-share) .arrange-link { margin-top: 14px; }
-#screen-home .simple-share { font-size: 15px; padding: 8px 2px 12px; }
-#screen-home .simple-share .btn { border-radius: 9px; padding: 8px 15px; }
-#screen-home .simple-share span { font-size: 13px; }
+.shared-devices { padding: 2px 0; margin-bottom: 14px; }
+.saved-choice { margin: 0 0 10px; text-align:center; font-size:14px; color:var(--muted); }
+#screen-home:has(.advanced-mode) { padding-block: 10px 14px; }
+.advanced-mode .diagram { margin-bottom: 4px; }
+.advanced-mode .computer-label { margin-top: 5px; }
+.advanced-mode .home-row { font-size:clamp(16px,2.4vh,19px); }
+.advanced-mode .home-icon { flex-shrink: 0; }
+.advanced-mode .device-label, .advanced-mode .row-control { min-width: 0; }
+.advanced-mode .quick-settings select { max-width: 100%; }
+.advanced-mode .quick-settings .quality-field { flex-wrap: wrap; }
 @media (max-height: 800px) {
-  #screen-home:has(.simple-share) { --computer: clamp(80px, 14vh, 108px); --row-size: clamp(46px,6.45vh,52px); }
+  #screen-home:has(.advanced-mode) { --computer: clamp(80px, 14vh, 108px); --row-size: clamp(46px,6.45vh,52px); }
+}
+@media (max-height: 580px) {
+  #screen-home:has(.advanced-mode) { --computer: 58px; --row-size: 37px; padding-block: 4px 8px; }
+  .advanced-mode .home-row { padding-block:3px; font-size:15px; }
+  .advanced-mode .diagram { margin-bottom: 0; }
+  .advanced-mode .advanced-link { margin: 1px auto 4px; padding-block:2px; }
+  .advanced-mode .share-card { padding-top: 6px; }
+  .advanced-mode .shared-devices { padding-block:1px; margin-bottom:8px; }
+  .advanced-actions { margin-top: 4px; }
+  .advanced-actions .home-link { font-size: 14px; padding-block: 1px; }
+  .advanced-mode .device-label strong { line-height:1.2; }
+  .advanced-mode .device-label small { line-height:1.18; }
+  .advanced-mode .home-row { padding-block:2px; }
+  .advanced-mode .home-gear { width:28px; height:28px; }
+  .advanced-mode .home-row .device-action { padding-block:4px; }
+  .advanced-mode .direction { margin-bottom: 2px; }
+  .advanced-mode .direction button { height:32px; }
+}
+@media (max-width: 480px) {
+  .advanced-mode .home-row { grid-template-columns: 1.4em minmax(0,1fr) auto auto; column-gap: .35em; }
+  .advanced-mode .mic-actions { gap: .45em; }
+  .advanced-mode .direction button { padding: .3em; font-size:14px; height:auto; min-height:40px; }
+  .advanced-mode .output-picker { flex-wrap:wrap; }
+  .advanced-mode .output-picker select { flex-basis:100%; }
 }
 
-
-/* Home is a single action. Advanced retains the per-device controls. */
+/* Simple Home shows the paired computers and their device selections. */
 #screen-home:has(.simple-mode) {
   padding-block: clamp(17px, 6vh, 61px) 18px;
   --computer: clamp(100px, min(18.5vw, 23vh), 180px);
@@ -335,7 +353,7 @@
   }
   .advanced-mode .home-row { font-size: 17px; }
   #screen-home .advanced-mode .advanced-link { margin: 0 auto; padding-block: 4px; }
-  #screen-home .advanced-mode .arrange-link { margin-top: 8px; }
+  .advanced-actions { margin-top: 8px; }
 }
 
 /* One choice per row, in the same left-to-right order as the computers. */

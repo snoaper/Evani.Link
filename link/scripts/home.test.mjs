@@ -109,8 +109,10 @@ for (const local of ['windows','macos']) for (const remote of ['windows','macos'
     const html=f.view()
     assert.match(html,local==='macos'?/Share from this Mac/:/Share from this PC/)
     assert.match(html,remote==='macos'?/Use from Mac/:/Use from Windows PC/)
-    assert.equal(html.match(/role="switch"/g).length,7)
-    assert.equal(html.match(/class="home-gear"/g).length,7)
+    assert.equal(html.match(/role="switch"/g).length,6)
+    assert.equal(html.match(/class="home-gear"/g).length,3)
+    assert.doesNotMatch(html,/data-toggle="resources"|data-home="prefs-(?:keyboard|clipboard|camera|resources)"|data-home="simplified"/)
+    assert.match(html,/data-home="input">.*Arrange displays/)
     assert.equal(html.match(/aria-checked="true"/g).length,2)
     assert.match(html,/Connected/)
     await f.click('receive')
@@ -231,13 +233,14 @@ test('the first screen is Home and the camera window can only pull images or rep
 test('Mac Keychain consolidation needs an explicit choice and is offered only once',async()=>{
   const f=fixture()
   f.model.keychain='separate'
-  assert.match(f.view(),/Use one Keychain item/)
+  assert.doesNotMatch(f.view(),/Use one Keychain item/)
+  assert.match(f.ctx.keychainCard(),/Use one Keychain item/)
   assert.deepEqual(f.calls(),[])
   await f.ctx.keychainAction('combine')
   await f.ctx.keychainAction('combine')
   assert.deepEqual(f.calls(),[['/v1/setup/keychain',{action:'combine'}]])
   assert.doesNotMatch(f.view(),/Use one Keychain item/)
-  assert.match(f.ctx.keychainCard(true),/one Keychain item/)
+  assert.equal(f.ctx.keychainCard(),'')
   const windows=fixture('windows')
   windows.model.keychain='separate'
   await windows.ctx.keychainAction('combine')
@@ -341,11 +344,14 @@ for (const platform of ['macos','windows']) {
     assert.match(f.view(),/data-home="save-mic" disabled/)
     assert.doesNotMatch(f.view(),/<script>/)
     await f.click('save-mic')
+    assert.doesNotMatch(f.view(),/Follow mouse|data-home="both-mic"|Mouse connected to/)
     await f.click('dismiss-mic')
     assert.deepEqual(f.calls(),[])
+    // A previous Follow mouse choice is retained until explicitly changed.
+    f.model.micSetup.preferences.follow=true
     await f.click(null,'mic')
     f.model.micDraft.input='usb'
-    await f.click('follow-mic')
+    assert.match(f.view(),/Stop following the mouse/)
     assert.match(f.view(),/Mouse connected to/)
     assert.match(f.view(),/data-home="setup-mic"/)
     await f.click('setup-mic')
@@ -437,9 +443,10 @@ test('Windows without the signed driver offers sharing and preview but never lau
   assert.doesNotMatch(f.view(), /data-home="setup-mic"|https?:/)
   await f.click('setup-mic')
   await f.click('send')
+  f.model.micSetup.preferences.follow=true
   await f.click(null, 'mic')
   f.model.micDraft.input = 'usb'
-  await f.click('follow-mic')
+  assert.match(f.view(), /Stop following the mouse/)
   assert.match(f.view(), /data-home="save-mic" disabled/)
   assert.deepEqual(f.calls(), [])
   await f.click('both-mic')
@@ -549,11 +556,15 @@ test('Settings exposes the active network policy before advanced connection choi
   vm.runInContext(esc + app.slice(app.indexOf('function connectionScope('),app.indexOf('let licences = null')),ctx)
   ctx.renderSettings()
   assert.match(panel.innerHTML,/Over the internet is on/)
+  assert.match(panel.innerHTML,/id="s-direct" checked/)
   assert.match(panel.innerHTML,/id="o-ask" checked/)
   await $('#s-local-only').onclick()
   assert.match(panel.innerHTML,/Same network only/)
   assert.equal($('#s-local-only'), null)
-  assert.match(panel.innerHTML,/id="s-direct" checked/)
+  assert.doesNotMatch(panel.innerHTML,/id="s-(?:direct|relay|intro|servers)"|Simplified|Use the same saved logins/)
+  assert.equal(state.settings.direct_only,true)
+  assert.equal(panel.innerHTML.match(/class="settings-group"/g).length,4)
+  assert.match(panel.innerHTML,/Background jobs/)
   assert.match(panel.innerHTML,/id="o-ask" checked/)
   assert.doesNotMatch(panel.innerHTML,/<details open/)
 })
@@ -588,14 +599,11 @@ test('Home settings save without sharing, then toggles reuse the saved choices',
   await f.click(null,'share-screen')
   await f.click(null,'share-screen',true)
   await f.click(null,'share-screen')
-  await f.click(null,'resources')
-  await f.click(null,'resources',true)
+  assert.doesNotMatch(f.view(),/data-toggle="resources"|data-home="prefs-resources"/)
   const start=['/v1/screen/share',{sharing:true,to:f.peer.id,sound:false}]
-  assert.deepEqual(changes,[start,['/v1/screen/share',{sharing:false}],start,
-    ['/v1/open',{open:true}],['/v1/open',{open:false}]])
+  assert.deepEqual(changes,[start,['/v1/screen/share',{sharing:false}],start])
   assert.equal(f.state.status.open.conditions,limits)
-  await f.click('prefs-resources')
-  assert.equal(f.state.screen,'settings')
+  assert.equal(f.state.status.open.open,false)
 })
 
 test('Idle native audio status respects saved mute, and a speaker session cannot overwrite it',async()=>{
@@ -667,8 +675,8 @@ test('Simplified targets this pairing and never grants Codex or changes job appr
   const i=f.input.peers[0]
   i.allowed=false
   i.sharing={keyboard:false,clipboard:false}
-  assert.match(f.view(),/>Enable all<\/button>/)
-  assert.match(f.ctx.simplifiedButton(true),/>Simplified<\/button>/)
+  assert.match(f.view(),/data-home="connect"/)
+  assert.doesNotMatch(f.view(),/Enable all|data-home="simplified"/)
   assert.deepEqual(f.calls(),[])
   await f.ctx.simplified(f.peer.id,true)
   assert.equal(f.model.error,'')
@@ -678,7 +686,8 @@ test('Simplified targets this pairing and never grants Codex or changes job appr
   ])
   assert.deepEqual(writes.slice(0,2).map(([,b])=>b.share.device),['keyboard_mouse','clipboard'])
   assert.ok(writes.every(([path,b])=>path==='/v1/mic/setup'||(b.share?.id || b.to || b.id)===f.peer.id))
-  assert.match(f.view(),/aria-pressed="true" data-home="simplified"/)
+  assert.doesNotMatch(f.view(),/Enable all|data-home="simplified"/)
+  assert.equal(f.ctx.screens.share.reconnect_to.id,f.peer.id)
 })
 
 test('Simplified leaves other viewers alone and does not apply to a stale selection',async()=>{
@@ -803,7 +812,7 @@ test('Paired updates show the reported build and offer a request only to an elig
   assert.match(ready, /Office &lt;Mac&gt; · 0\.7\.15/)
   assert.match(ready, /data-update-peer="a{64}"/)
   assert.doesNotMatch(ready, /<Mac>/)
-  for(const update of ['requested','checking','waiting','installing','local_only','approval_required',undefined]){
+  for(const update of ['current','requested','checking','waiting','installing','local_only','approval_required',undefined]){
     const html = rows([{peer,update,version:'0.7.0',text:'Check <settings>'}])
     assert.doesNotMatch(html, /data-update-peer|<settings>/)
     if(!update) assert.doesNotMatch(html,/0\.7\.0/)
@@ -934,4 +943,99 @@ test('Simple Home keeps two independent audio choices on the selected pair',asyn
     assert.equal(f.calls().length,n)
     assert.equal(f.ctx.screens.share.output_here,true)
   }
+})
+
+test('Advanced shows the shared switches once and preserves the Home choices when browsing',async()=>{
+  for(const local of ['windows','macos']) {
+    const f=fixture(local,local==='windows'?'macos':'windows')
+    const here=local==='macos'
+    const id=f.peer.id
+    f.input.peers[0].place='home'
+    Object.assign(f.ctx.screens.share,{reconnect_to:{id},sharing:true,screen_to:{id},
+      sound:!here,sound_to:here?null:{id},output_here:here,microphone_here:!here,audio_confirmed:true})
+    const before=JSON.stringify(f.ctx.screens.share)
+    f.view()
+    await f.click('advanced')
+    for(const direction of ['send','receive']) {
+      await f.click(direction)
+      const html=f.view()
+      assert.equal(html.match(/data-toggle="keyboard_mouse"/g).length,1)
+      assert.equal(html.match(/data-toggle="(?:send|play)-sound"/g).length,1)
+      assert.ok(html.indexOf('data-toggle="keyboard_mouse"') < html.indexOf('aria-label="Sharing direction"'))
+      assert.ok(html.indexOf('Computer sound') < html.indexOf('aria-label="Sharing direction"'))
+      assert.doesNotMatch(html,/Enable all|home-mac-speakers|data-toggle="resources"|prefs-camera|prefs-clipboard/)
+      await f.click('prefs-screen')
+      assert.doesNotMatch(f.view(),/home-screen-default|home-monitor-default/)
+      assert.match(f.view(),direction==='send'?/home-quality/:/Open Screens/)
+      await f.click('prefs-screen')
+    }
+    await f.click('advanced')
+    assert.match(f.view(),/Play sound on/)
+    assert.equal(JSON.stringify(f.ctx.screens.share),before)
+    assert.deepEqual(f.calls(),[])
+  }
+})
+
+test('Unmanaged screen sound and independent speaker controls remain available',async()=>{
+  const f=fixture('windows','macos')
+  f.view()
+  await f.click('advanced')
+  await f.click('prefs-screen')
+  assert.match(f.view(),/home-screen-default/)
+  await f.click('prefs-sound')
+  assert.match(f.view(),/data-home="send-speaker"/)
+  await f.click('receive')
+  await f.click('prefs-screen')
+  assert.match(f.view(),/home-monitor-default/)
+  await f.click('prefs-sound')
+  assert.match(f.view(),/home-speakers/)
+  assert.deepEqual(f.calls(),[])
+})
+
+test('Saving background settings only writes changes from the requested group',async()=>{
+  const fields=new Map()
+  const $=id=>{
+    if(!fields.has(id))fields.set(id,{value:'',defaultValue:'',checked:false,defaultChecked:false})
+    return fields.get(id)
+  }
+  const main=$('#screen-settings')
+  main.querySelector=()=>null
+  main.querySelectorAll=sel=>sel.startsWith('input')?[...fields].filter(([key])=>key.startsWith('#o-')).map(([,v])=>v):[]
+  const state={status:{open:{open:false,conditions:{ask_each_job:true,max_disk_bytes:2222222222}}},
+    settings:{link_scope:'local',keep_awake_for_jobs:true,ask_before_peer_update:true,retention_days:7,cache_cap_bytes:2345600000,speed_limit_bytes_per_sec:3000000}}
+  const writes=[]
+  const ctx=vm.createContext({$,state,keychainCard:()=>'',act:fn=>fn(),toast(){},render(){},
+    api:async(method,path,patch)=>{
+      writes.push([method,path,JSON.parse(JSON.stringify(patch))])
+      return path==='/v1/open'?patch:{...state.settings,...patch}
+    }})
+  vm.runInContext(esc+app.slice(app.indexOf('function connectionScope('),app.indexOf('let licences = null')),ctx)
+  ctx.renderSettings()
+  for (const id of ['s-awake','o-ask','s-ask-update']) Object.assign($('#'+id),{type:'checkbox',defaultChecked:true,checked:true})
+  $('#o-open').type='checkbox'
+  Object.assign($('#s-cache'),{value:'2',defaultValue:'2'})
+  Object.assign($('#s-speed'),{value:'3',defaultValue:'3'})
+  Object.assign($('#s-keep'),{value:'7',defaultValue:'7'})
+  Object.assign($('#o-disk'),{value:'2',defaultValue:'2'})
+  await $('#save-open').onclick()
+  await $('#save-more').onclick()
+  assert.deepEqual(writes,[])
+  $('#s-keep').value='14'
+  $('#s-ask-update').checked=false
+  $('#s-ask-update').onchange()
+  await $('#save-more').onclick()
+  assert.deepEqual(writes,[['PUT','/v1/settings',{retention_days:14}]])
+  assert.equal(state.settings.ask_before_peer_update,true)
+  assert.equal(state.settings.cache_cap_bytes,2345600000)
+  $('#s-awake').checked=false
+  await $('#save-open').onclick()
+  assert.deepEqual(writes[1],['PUT','/v1/settings',{keep_awake_for_jobs:false}])
+  await $('#save-update-policy').onclick()
+  assert.deepEqual(writes[2],['PUT','/v1/settings',{ask_before_peer_update:false}])
+  $('#o-open').checked=true
+  await $('#save-open').onclick()
+  assert.equal(writes[3][1],'/v1/open')
+  assert.equal(writes[3][2].conditions.max_disk_bytes,2222222222)
+  assert.equal(writes[3][2].conditions.ask_each_job,true)
+  assert.equal(writes.length,4)
 })

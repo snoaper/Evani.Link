@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Simpler Advanced and Settings views, build 0.7.20
+
+- Home remains the place to connect and choose the speakers and microphone. Advanced shows keyboard and mouse once, alongside fixed playback. The two tabs contain controls that depend on the direction of sharing.
+- More → Settings groups connections, updates, background jobs and storage. Internet options appear only when relevant. Mac Keychain setup appears only when there is a choice to make.
+- Existing permissions, device selections and automatic reconnection remain in effect. A saved microphone that follows the mouse can still be changed. This release changes the interface only.
+
 ## Shared audio choices, Mac mouse buttons and updates, build 0.7.19
 
 - Choose **Play sound on** and **Use microphone from** on Home. Each selection is independent, updates the linked computer and survives reconnects. System default follows device changes on both Windows and Mac.

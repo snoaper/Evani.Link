@@ -866,18 +866,38 @@ async function restrictToLocalNetwork() {
   const r = await act(() => api('PUT', '/v1/settings', { link_scope: 'local' }))
   if (!r) return
   state.settings = r
-  render()
+  if (state.screen==='settings') renderSettings()
+  else render()
   toast(r.link_scope === 'local' ? 'Same network only. Link is reconnecting.' : 'Check the network setting again.')
 }
 
 function pairedReleaseRows(peers) {
   return peers.map(({peer, version, text, update}) => {
     const build = update && version ? ' · ' + esc(version) : ''
-    const allowed = ['ready', 'current', 'failed'].includes(update)
+    const allowed = ['ready', 'failed'].includes(update)
     return `<div class="row"><div><strong>${esc(peer.name)}${build}</strong>
       <div class="hint" role="status">${esc(text)}</div></div>
       ${allowed ? `<button class="btn" data-update-peer="${esc(peer.id)}">Update ${esc(peer.name)}</button>` : ''}</div>`
   }).join('') || '<span class="hint">No paired computers.</span>'
+}
+
+function settingsIcon(key) {
+  const paths = {
+    connections: '<path d="M9 15l6-6m-2 -3 2-2a4.25 4.25 0 0 1 6 6l-4 4a4.3 4.3 0 0 1-6 0m2-4a4.3 4.3 0 0 0-6 0l-4 4a4.25 4.25 0 0 0 6 6l2-2"/>',
+    updates: '<path d="M3 10a9 9 0 0 1 15-5l2 2m.5-5v5h-5M21 14a9 9 0 0 1-15 5l-2-2m-.5 5v-5h5"/>',
+    jobs: '<rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>',
+    storage: '<path d="M3 14l2-9h14l2 9"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.2M11 16.5h.2"/>',
+  }
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[key]}</svg>`
+}
+
+function jobSummary(open) {
+  return !open.open ? 'Off' : open.conditions?.ask_each_job ? 'Ask for each job' : 'On'
+}
+
+function storageSummary(settings) {
+  const cap = settings.cache_cap_bytes
+  return cap ? Math.round(cap / 1e9) + ' GB cache limit' : 'Cache and speed limits'
 }
 
 function renderSettings() {
@@ -891,85 +911,95 @@ function renderSettings() {
   const c = st.open.conditions || {}
   const hours = c.hours || null
   const servers = (s.introductions && s.introductions.servers) || []
+  const expanded = new Set([...(el.querySelectorAll?.('details[open]') || [])].map(item => item.id))
+  const section = (key, title, status, content) => `
+    <details class="settings-group" id="settings-${key}" ${expanded.has('settings-'+key)?'open':''}>
+      <summary>
+        <span class="settings-icon">${settingsIcon(key)}</span>
+        <span class="settings-title">${title}</span>
+        <span class="settings-status" id="${key}-summary">${esc(status)}</span>
+        <svg class="settings-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </summary>
+      <div class="settings-body">${content}</div>
+    </details>`
+
+  const scope = s.link_scope==='local' ? 'Same network only' : s.link_scope==='internet' ? 'Internet enabled' : 'Unavailable'
+  const internet = s.link_scope==='internet'
+  const connect = `
+    ${connectionScope(s)}
+    <div class="field"><label for="s-adapter">Network adapter</label>
+      <select id="s-adapter">${adapterOptions(s.bind_adapter)}</select>
+      <span class="hint">Only change this if a VPN or virtual network interferes. Restart Link to apply.</span></div>
+    <div class="row"><button class="btn" id="save-adapter">Save adapter</button></div>
+    ${internet ? `<details id="settings-internet" ${expanded.has('settings-internet')?'open':''}>
+      <summary>Relays and discovery</summary>
+      <label class="check"><input type="checkbox" id="s-direct" ${s.direct_only ? 'checked' : ''}><span>Direct connections only
+        <span class="hint">Keep files and jobs off relays. A direct connection can still cross the internet.</span></span></label>
+      <div class="field" id="relay-field" ${s.direct_only ? 'hidden' : ''}><label for="s-relay">Your own relay</label>
+        <input type="url" id="s-relay" value="${esc(s.own_relay_url || '')}" placeholder="https://relay.example.net"></div>
+      <label class="check"><input type="checkbox" id="s-never" ${s.never_use_signalling ? 'checked' : ''}><span>Never use the signalling service
+        <span class="hint">Find computers on the local network or at a known address.</span></span></label>
+      <div class="field"><label for="s-intro">Introductions server</label>
+        <select id="s-intro"><option value="built_in" ${s.introductions?.choice === 'built_in' ? 'selected' : ''}>Built in (recommended)</option>
+          <option value="own" ${s.introductions?.choice === 'own' ? 'selected' : ''}>My own servers</option></select>
+        <textarea class="input ticket" id="s-servers" ${s.introductions?.choice === 'own' ? '' : 'hidden'} placeholder="One server URL per line">${esc(servers.join('\n'))}</textarea></div>
+      <div class="row"><button class="btn primary" id="save-conn">Save connections</button></div>
+    </details>` : ''}`
+
+  const updates = `
+    <label class="check"><input type="checkbox" id="s-auto-release" disabled><span>Download signed updates automatically
+      <span class="hint">Downloads install when you quit Link. Approved computers on the home network can also request an update.</span></span></label>
+    <label class="check"><input type="checkbox" id="s-restart-release" disabled><span>Install and reopen Link when idle
+      <span class="hint">Your pairings and saved settings stay in place.${st.device?.os==='macos'?' macOS may ask for permission again.':''}</span></span></label>
+    <div class="row"><button class="btn" id="s-check-release">Check for updates</button>
+      <button class="btn" id="s-install-release">Update and reopen</button></div>
+    <p id="s-release-note" class="hint" role="status"></p>
+    <h3>Paired computers</h3>
+    <label class="check"><input type="checkbox" id="s-ask-update" ${s.ask_before_peer_update ? 'checked' : ''}><span>Ask before another computer updates this one</span></label>
+    <div class="row"><button class="btn" id="s-check-peers">Check paired computers</button>
+      <button class="btn primary" id="save-update-policy" hidden>Save preference</button></div>
+    <div id="s-peer-releases" aria-live="polite"></div>`
+
+  const jobs = `
+    <label class="check"><input type="checkbox" id="o-open" ${st.open.open ? 'checked' : ''}><span>Let paired computers run jobs here</span></label>
+    <label class="check"><input type="checkbox" id="o-ask" ${c.ask_each_job ? 'checked' : ''}><span>Ask me before each job</span></label>
+    <label class="check"><input type="checkbox" id="o-mains" ${c.mains_only ? 'checked' : ''}><span>Only when plugged in</span></label>
+    <label class="check"><input type="checkbox" id="s-awake" ${s.keep_awake_for_jobs ? 'checked' : ''}><span>Stay awake during jobs when plugged in</span></label>
+    <details id="settings-limits" ${expanded.has('settings-limits')?'open':''}>
+      <summary>Schedule and resource limits</summary>
+      <div class="inline field"><label for="o-idle">Wait until idle for</label>
+        <input type="number" id="o-idle" min="0" max="1440" value="${c.idle_minutes ?? ''}" placeholder="Any"> minutes</div>
+      <div class="inline field"><label for="o-start">Run between</label>
+        <input type="number" id="o-start" min="0" max="23" value="${hours ? hours.start : ''}" placeholder="Any" aria-label="From hour"> and
+        <input type="number" id="o-end" min="0" max="23" value="${hours ? hours.end : ''}" placeholder="Any" aria-label="To hour"> <span class="hint">24-hour clock</span></div>
+      <div class="settings-limits">
+        <label>Processor (%)<input type="number" id="o-cpu" min="1" max="100" value="${c.max_cpu_percent ?? ''}"></label>
+        <label>Graphics (%)<input type="number" id="o-gpu" min="1" max="100" value="${c.max_gpu_percent ?? ''}"></label>
+        <label>Memory (%)<input type="number" id="o-ram" min="1" max="100" value="${c.max_ram_percent ?? ''}"></label>
+        <label>Disk (GB)<input type="number" id="o-disk" min="0" value="${c.max_disk_bytes ? Math.round(c.max_disk_bytes / 1e9) : ''}" placeholder="Any"></label>
+      </div>
+    </details>
+    <div class="row"><button class="btn primary" id="save-open">Save job settings</button></div>`
+
+  const storage = `
+    <div class="inline field"><label for="s-keep">Keep uncollected results for</label>
+      <input type="number" id="s-keep" min="1" max="365" value="${s.retention_days}"> days</div>
+    <div class="inline field"><label for="s-cache">Cache limit</label>
+      <input type="number" id="s-cache" min="0" value="${Math.round(s.cache_cap_bytes / 1e9)}"> GB
+      <button class="btn" id="clear-cache">Clear cache</button></div>
+    <div class="inline field"><label for="s-speed">Transfer speed limit</label>
+      <input type="number" id="s-speed" min="0" value="${s.speed_limit_bytes_per_sec ? Math.round(s.speed_limit_bytes_per_sec / 1e6) : ''}" placeholder="None"> MB/s</div>
+    <div class="row"><button class="btn primary" id="save-more">Save limits</button></div>`
+
   el.innerHTML = `
     <h1>Settings</h1>
-    ${typeof simplifiedButton === 'function' ? simplifiedButton(true) : ''}
-    ${keychainCard(true)}
-    <div class="card">
-      <h3>Open to jobs</h3>
-      <p class="muted small">When this is on, your other computers can run jobs here, within these limits.</p>
-      <label class="check"><input type="checkbox" id="o-open" ${st.open.open ? 'checked' : ''}><span>Open to jobs</span></label>
-      <label class="check"><input type="checkbox" id="o-mains" ${c.mains_only ? 'checked' : ''}><span>Only when plugged in</span></label>
-      <label class="check"><input type="checkbox" id="o-ask" ${c.ask_each_job ? 'checked' : ''}><span>Ask me before each job</span></label>
-      <div class="inline field"><label for="o-idle">Only after I've been away for</label>
-        <input type="number" id="o-idle" min="0" max="1440" value="${c.idle_minutes ?? ''}" placeholder="any"> minutes</div>
-      <div class="inline field"><label for="o-hours">Only between</label>
-        <input type="number" id="o-start" min="0" max="23" value="${hours ? hours.start : ''}" placeholder="any" aria-label="From hour"> and
-        <input type="number" id="o-end" min="0" max="23" value="${hours ? hours.end : ''}" placeholder="any" aria-label="To hour"> o'clock</div>
-      <div class="inline field"><label>At most</label>
-        <input type="number" id="o-cpu" min="1" max="100" value="${c.max_cpu_percent ?? ''}" aria-label="Processor percent"> % processor,
-        <input type="number" id="o-gpu" min="1" max="100" value="${c.max_gpu_percent ?? ''}" aria-label="Graphics percent"> % graphics,
-        <input type="number" id="o-ram" min="1" max="100" value="${c.max_ram_percent ?? ''}" aria-label="Memory percent"> % memory</div>
-      <div class="inline field"><label for="o-disk">Disk space for jobs, at most</label>
-        <input type="number" id="o-disk" min="0" value="${c.max_disk_bytes ? Math.round(c.max_disk_bytes / 1e9) : ''}" placeholder="any"> GB</div>
-      <div class="row"><button class="btn primary" id="save-open">Save</button></div>
+    <div class="settings-list">
+      ${section('connections','Connections',scope,connect)}
+      ${section('updates','Updates','',updates)}
+      ${section('jobs','Background jobs',jobSummary(st.open),jobs)}
+      ${section('storage','Storage &amp; transfers',storageSummary(s),storage)}
     </div>
-    <div class="card">
-      <h3>Connections</h3>
-      ${connectionScope(s)}
-      <details ${s.link_scope === 'internet' ? 'open' : ''}>
-        <summary class="small">Advanced connection settings</summary>
-        <label class="check"><input type="checkbox" id="s-direct" ${s.direct_only ? 'checked' : ''}><span>Direct only
-          <span class="hint">Keep files and jobs off relays. The network setting above controls internet access.</span></span></label>
-        <div class="field" id="relay-field" ${s.direct_only ? 'hidden' : ''}><label for="s-relay">Your own relay</label>
-          <span class="hint">Used only when two computers can't reach each other directly.</span>
-          <input type="url" id="s-relay" value="${esc(s.own_relay_url || '')}" placeholder="https://relay.example.net"></div>
-        <label class="check"><input type="checkbox" id="s-never" ${s.never_use_signalling ? 'checked' : ''}><span>Never use the signalling service
-          <span class="hint">Your computers then find each other only on the same network or at an address they used before.</span></span></label>
-        <div class="field"><label for="s-intro">Introductions server</label>
-          <span class="hint">It only helps your computers find each other. It never carries your files or jobs.</span>
-          <select id="s-intro"><option value="built_in" ${s.introductions.choice === 'built_in' ? 'selected' : ''}>Built in (recommended)</option>
-            <option value="own" ${s.introductions.choice === 'own' ? 'selected' : ''}>My own servers</option></select>
-          <textarea class="input ticket" id="s-servers" ${s.introductions.choice === 'own' ? '' : 'hidden'} placeholder="https://hints.example.net (one per line)">${esc(servers.join('\n'))}</textarea></div>
-        <div class="row"><button class="btn primary" id="save-conn">Save</button></div>
-      </details>
-    </div>
-    <details class="card">
-      <summary>Use the same saved logins</summary>
-      <p class="muted small">For Safari and Edge, turn on Passwords in iCloud for Windows and install Apple’s iCloud Passwords extension for Edge. For Edge on both computers, use the same profile and choose Settings → Profiles → Sync → Passwords.</p>
-      <p class="muted small">A website handoff sends the address. It leaves sign-ins in the original browser. Turn off clipboard sharing before copying a password.</p>
-    </details>
-    <div class="card">
-      <h3>Network adapter</h3>
-      <div class="field"><label for="s-adapter">Use only this network adapter</label>
-        <span class="hint">Change this only if a VPN or a virtual network gets in the way. It takes effect the next time Evani.Link starts.</span>
-        <select id="s-adapter">${adapterOptions(s.bind_adapter)}</select></div>
-      <div class="row"><button class="btn primary" id="save-adapter">Save</button></div>
-    </div>
-    <div class="card">
-      <h3>Updates, results and space</h3>
-      <label class="check"><input type="checkbox" id="s-auto-release" disabled><span>Automatically download signed GitHub updates
-        <span class="hint">Downloads install on Quit. A paired computer allowed to use this keyboard and mouse on your home network can also request a signed update.</span></span></label>
-      <label class="check"><input type="checkbox" id="s-restart-release" disabled><span>Install and reopen Link automatically when idle
-        <span class="hint">An update ends temporary screen and sound sessions. Pairings and saved settings stay in place. macOS may ask for permission again.</span></span></label>
-      <div class="row"><button class="btn" id="s-check-release">Check for updates</button>
-        <button class="btn" id="s-install-release">Update and reopen</button>
-        <span id="s-release-note" class="muted small" role="status"></span></div>
-      <label class="check"><input type="checkbox" id="s-ask-update" ${s.ask_before_peer_update ? 'checked' : ''}><span>Ask me before my other computer updates this one</span></label>
-      <div class="row"><button class="btn" id="s-check-peers">Check paired computers</button></div>
-      <div id="s-peer-releases" aria-live="polite"></div>
-      <label class="check"><input type="checkbox" id="s-awake" ${s.keep_awake_for_jobs ? 'checked' : ''}><span>Keep this computer awake while it runs a job (when plugged in)</span></label>
-      <div class="inline field"><label for="s-keep">Keep results that weren't collected for</label>
-        <input type="number" id="s-keep" min="1" max="365" value="${s.retention_days}"> days</div>
-      <div class="inline field"><label for="s-cache">Cache size, at most</label>
-        <input type="number" id="s-cache" min="0" value="${Math.round(s.cache_cap_bytes / 1e9)}"> GB
-        <button class="btn" id="clear-cache">Clear cache</button></div>
-      <div class="inline field"><label for="s-speed">Speed limit</label>
-        <input type="number" id="s-speed" min="0" value="${s.speed_limit_bytes_per_sec ? Math.round(s.speed_limit_bytes_per_sec / 1e6) : ''}" placeholder="none"> MB/s</div>
-      <div class="row"><button class="btn primary" id="save-more">Save</button></div>
-    </div>`
-  const simple = el.querySelector('[data-home="simplified"]')
-  if (simple) simple.onclick = () => simplified(simple.dataset.target,true)
+    ${keychainCard()}`
   if (typeof TAURI !== 'undefined' && TAURI?.core) {
     const auto = $('#s-auto-release'), check = $('#s-check-release'), note = $('#s-release-note')
     const restart = $('#s-restart-release'), install = $('#s-install-release')
@@ -980,6 +1010,8 @@ function renderSettings() {
         const result = await TAURI.core.invoke('release_updates', {action})
         auto.checked = result.automatic
         restart.checked = result.restart
+        if (!note.isConnected) return
+        $('#updates-summary').textContent = !result.automatic ? 'Manual' : result.restart ? 'Automatic when idle' : 'Install on quit'
         note.textContent = result.message
       } catch (e) {
         note.textContent = e.message || String(e)
@@ -1021,14 +1053,31 @@ function renderSettings() {
   }
   const single = el.querySelector('[data-keys="combine"]')
   if (single) single.onclick = () => keychainAction('combine')
+  const changed = input => input.type==='checkbox' ? input.checked !== input.defaultChecked : input.value !== input.defaultValue
+  const markSaved = input => {
+    if (input.type==='checkbox') input.defaultChecked = input.checked
+    else input.defaultValue = input.value
+  }
   const num = (id) => {
     const v = $(id).value.trim()
     return v === '' ? null : Number(v)
   }
   const localOnly = $('#s-local-only')
   if (localOnly) localOnly.onclick = restrictToLocalNetwork
-  $('#s-direct').onchange = () => ($('#relay-field').hidden = $('#s-direct').checked)
-  $('#s-intro').onchange = () => ($('#s-servers').hidden = $('#s-intro').value !== 'own')
+  if (internet) {
+    $('#s-direct').onchange = () => ($('#relay-field').hidden = $('#s-direct').checked)
+    $('#s-intro').onchange = () => ($('#s-servers').hidden = $('#s-intro').value !== 'own')
+  }
+  const ask = $('#s-ask-update')
+  const savePolicy = $('#save-update-policy')
+  ask.onchange = () => { savePolicy.hidden = ask.checked === !!state.settings.ask_before_peer_update }
+  savePolicy.onclick = async () => {
+    const r = await act(() => api('PUT', '/v1/settings', {ask_before_peer_update:ask.checked}), 'Saved.')
+    if (r) {
+      state.settings = r
+      savePolicy.hidden = true
+    }
+  }
   $('#save-open').onclick = async () => {
     const start = num('#o-start')
     const end = num('#o-end')
@@ -1040,16 +1089,26 @@ function renderSettings() {
       max_cpu_percent: num('#o-cpu') ?? 100,
       max_gpu_percent: num('#o-gpu') ?? 100,
       max_ram_percent: num('#o-ram') ?? 100,
-      max_disk_bytes: disk ? disk * 1e9 : null,
+      max_disk_bytes: changed($('#o-disk')) ? (disk ? disk * 1e9 : null) : state.status.open.conditions?.max_disk_bytes ?? null,
       ask_each_job: $('#o-ask').checked,
     }
+    // Keep power changes separate from permissions and limits.
+    const awake = $('#s-awake').checked
+    if (awake !== !!state.settings.keep_awake_for_jobs) {
+      const r = await act(() => api('PUT', '/v1/settings', {keep_awake_for_jobs:awake}), 'Saved.')
+      if (!r) return
+      state.settings = r
+    }
+    const jobFields = el.querySelectorAll('input[id^="o-"]')
+    if (![...jobFields].some(changed)) return
     const r = await act(() => api('PUT', '/v1/open', { open: $('#o-open').checked, conditions }), (r) => `Saved. ${r.text}.`)
     if (r) {
       state.status.open = r
-      render()
+      $('#jobs-summary').textContent = jobSummary(r)
+      jobFields.forEach(markSaved)
     }
   }
-  $('#save-conn').onclick = async () => {
+  if (internet) $('#save-conn').onclick = async () => {
     const own = $('#s-intro').value === 'own'
     const patch = {
       direct_only: $('#s-direct').checked,
@@ -1067,18 +1126,16 @@ function renderSettings() {
     }
   }
   $('#save-more').onclick = async () => {
-    const speed = num('#s-speed')
-    const patch = {
-      ask_before_peer_update: $('#s-ask-update').checked,
-      keep_awake_for_jobs: $('#s-awake').checked,
-      retention_days: num('#s-keep') || 7,
-      cache_cap_bytes: (num('#s-cache') || 0) * 1e9,
-      speed_limit_bytes_per_sec: speed ? speed * 1e6 : 0,
-    }
+    const patch = {}
+    if (changed($('#s-keep'))) patch.retention_days = num('#s-keep') || 7
+    if (changed($('#s-cache'))) patch.cache_cap_bytes = (num('#s-cache') || 0) * 1e9
+    if (changed($('#s-speed'))) patch.speed_limit_bytes_per_sec = (num('#s-speed') || 0) * 1e6
+    if (!Object.keys(patch).length) return
     const r = await act(() => api('PUT', '/v1/settings', patch), 'Saved.')
     if (r) {
       state.settings = r
-      render()
+      $('#storage-summary').textContent = storageSummary(r)
+      for (const id of ['s-keep','s-cache','s-speed']) markSaved($('#'+id))
     }
   }
   $('#clear-cache').onclick = () => act(() => api('POST', '/v1/cache/clear'), (r) => r.text)
@@ -1160,7 +1217,7 @@ function renderAbout() {
   el.innerHTML = `
     <h1>About Evani.Link</h1>
     <div class="card">
-      ${s ? `<p>App build 0.7.19 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
+      ${s ? `<p>App build 0.7.20 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
       <p class="muted small">${esc(s.introductions.text)}</p>` : ''}
       ${state.stats ? `<p class="muted small">Connection record: ${esc(state.stats.text)}</p>` : ''}
       <p class="small">Evani.Link uses Iroh (n0-computer), https://github.com/n0-computer/iroh, MIT OR Apache-2.0.</p>
@@ -1172,6 +1229,10 @@ function renderAbout() {
       <label class="check"><input type="checkbox" id="debug-log" ${debugOn() ? 'checked' : ''}><span>Detailed log for 1 hour
         <span class="hint">${debugOn() && state.settings.log_level_until_unix ? `On until ${esc(new Date(state.settings.log_level_until_unix * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}. It switches back by itself.` : 'Writes more detail to the log, for one hour. Passwords and keys stay hidden.'}</span></span></label>
     </div>
+    <details class="card">
+      <summary>Browser sign-ins</summary>
+      <p class="muted small">Dragging a website opens its address in your default browser. Use iCloud Passwords for Safari and Edge or browser sync for two Edge profiles. Turn off clipboard sharing before copying a password.</p>
+    </details>
     <h2>Licences and credits</h2>
     <pre class="licences" id="licences">${esc(licences || 'Loading…')}</pre>
     <h2>Third-party software notices</h2>

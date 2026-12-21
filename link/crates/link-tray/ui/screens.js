@@ -457,6 +457,10 @@ function renderScreens() {
   }
   const share = screens.share
   const list = (screens.sources && screens.sources.sources) || []
+  const include = share?.sharing ? share.sound : screenSoundDefault(null)
+  // A new or broad screen share must still expose its own audio consent.
+  const managed = share?.sharing && share.reconnect_to && typeof share.output_here==='boolean' &&
+    share.screen_to?.id===share.reconnect_to.id
   el.innerHTML = `
     <h1>Screens</h1>
     <div class="card">
@@ -467,8 +471,9 @@ function renderScreens() {
         </div>
         <label class="switch"><input type="checkbox" id="share-switch" ${share && share.sharing ? 'checked' : ''} ${share ? '' : 'disabled'} aria-label="Share this screen"><span>${share && share.sharing ? 'Sharing' : 'Off'}</span></label>
       </div>
-      <label class="check share-sound"><input type="checkbox" id="share-sound" ${(share?.sharing ? share.sound : screenSoundDefault(null)) ? 'checked' : ''} ${share ? '' : 'disabled'}>
-        <span>Include computer sound <small>Apps, games and alerts. Microphone stays separate.</small></span></label>
+      ${managed ? '<p class="hint">Choose where sound plays on Home.</p>' :
+        `<label class="check share-sound"><input type="checkbox" id="share-sound" ${include ? 'checked' : ''} ${share ? '' : 'disabled'}>
+        <span>Include computer sound <small>Apps, games and alerts. Microphone stays separate.</small></span></label>`}
       <div class="field"><label for="share-quality">Picture quality</label>
         <span class="hint">${esc(qualityHint(share))}</span>
         <select id="share-quality" ${share ? '' : 'disabled'} data-test="share-quality">
@@ -504,7 +509,7 @@ function renderScreens() {
   if (sw)
     sw.onchange = () =>
       act(
-        () => api('PUT', '/v1/screen/share', { sharing: sw.checked, sound: sw.checked && !!sound?.checked }),
+        () => api('PUT', '/v1/screen/share', { sharing: sw.checked, sound: sw.checked && !!(sound?.checked ?? include) }),
         (r) => r.text,
       ).then((r) => {
         if (r) screens.share = r

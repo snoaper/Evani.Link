@@ -562,7 +562,7 @@ function renderInput() {
       ${i.problem && i.mode !== 'waiting_permission' ? `<p class="kvm-problem">${esc(i.problem)}</p>` : ''}
       ${i.notice ? `<p class="muted small">${esc(i.notice)}</p>` : ''}
       ${i.mode === 'controlling' ? `<div class="row"><button class="btn" data-release>Bring my mouse and keyboard back</button></div>` : ''}
-      <p class="muted small">Enable sharing on both computers. Allow the controller on the receiving computer. Physical input needs no Codex grant or screen sharing.</p>
+      <p class="muted small">Choose devices in Home → Advanced. These permissions apply to this computer.</p>
     </div>
 
     <section class="panel" aria-label="Your PCs">
@@ -578,17 +578,17 @@ function renderInput() {
     </section>
 
     <div class="card" id="kvm-internet">
-      <h3>Full screen with a hotkey</h3>
-      <p class="muted small">Press a PC's hotkey (Alt+Shift+1 for the first, Alt+Shift+2 for the next …) to show its screen full screen on the monitor you're looking at and use it with this mouse and keyboard. Your other monitors keep showing this PC. Press the same hotkey again to come back; another PC's hotkey goes straight to that PC. Change each PC's hotkey on its card above.</p>
-      <p class="muted small">At home the pointer still crosses the screen edge as before. Over the internet it doesn't, and files can't be dragged across; copy and paste (text, pictures and files) still works.</p>
-      <p class="muted small" id="kvm-altshift">Alt+Shift on its own switches the keyboard language when you have more than one. Evani.Link stops the hotkey from doing that; if the language still changes on your PC, pick another hotkey, like Ctrl+Shift+1.</p>
+      <h3>Full-screen shortcuts</h3>
+      <p class="muted small">Use a computer’s shortcut to open its display on the current monitor. Press it again to return.</p>
+      ${i.peers.some(p=>p.place==='internet') ? '<p class="muted small">Over the internet, use a shortcut to switch screens and copy and paste to transfer files.</p>' : ''}
+      ${state.status?.device.os==='windows' ? '<p class="muted small" id="kvm-altshift">If Alt+Shift changes the keyboard language, choose another shortcut.</p>' : ''}
       <div class="inline field">
-        <label class="small" for="own-switch">Back to this PC (optional)</label>
+        <label class="small" for="own-switch">Return to this computer</label>
         <input type="text" class="hk" id="own-switch" value="${esc(i.own_switch_hotkey || '')}" placeholder="None" spellcheck="false" autocomplete="off">
         <button class="btn" id="save-own-switch">Save</button>
       </div>
       <div class="inline field">
-        <label class="small" for="kvm-network">How the link counts</label>
+        <label class="small" for="kvm-network">Connection type</label>
         <select id="kvm-network">
           ${NETWORKS.map(([v, t]) => `<option value="${v}" ${(i.network || 'auto') === v ? 'selected' : ''}>${t}</option>`).join('')}
         </select>
@@ -597,7 +597,7 @@ function renderInput() {
 
     <div class="card">
       <h3>Release hotkey</h3>
-      <p class="muted small">Press it on either PC to bring the mouse and keyboard back at once. Ctrl+Alt+Delete always stays on the PC you're at.</p>
+      <p class="muted small">Press this on either computer to take control back.</p>
       <div class="inline field">
         <label class="sr" for="hotkey">Release hotkey</label>
         <input type="text" id="hotkey" value="${esc(i.hotkey)}" placeholder="Ctrl+Alt+Esc" spellcheck="false" autocomplete="off">
@@ -605,13 +605,13 @@ function renderInput() {
       </div>
       <label class="check"><input type="checkbox" id="kvm-swap" ${i.swap_ctrl_cmd ? 'checked' : ''}><span>Swap Ctrl and Command between a Mac and a Windows PC
         <span class="hint">So Ctrl+C on Windows is Command+C on the Mac, and the other way round.</span></span></label>
-      <p class="muted small">Controlling a Mac from Windows? Press Print Screen or Win+Shift+S and drag to copy an area to the Mac clipboard. Press Esc to cancel. Clipboard sharing can stay off.</p>
+      ${state.status?.device.os==='windows' && i.peers.some(p=>p.os==='macos') ? '<p class="muted small">On a Mac controlled from Windows, use Print Screen or Win+Shift+S to copy a region. Esc cancels.</p>' : ''}
     </div>
 
     <div class="card">
       <div class="between">
         <div class="grow"><h3>Share what I copy</h3>
-          <p class="muted small">What you copy here (text with its formatting, pictures and files) can be pasted on the PCs you ticked straight away. Choose which computers can share your clipboard on Home. Copied files are fetched as they are pasted.</p></div>
+          <p class="muted small">Choose which computers can receive your clipboard in Home → Advanced.</p></div>
         <label class="switch"><input type="checkbox" id="clip-switch" ${sharingCopies ? 'checked' : ''} ${premiumOff && !sharingCopies ? 'disabled' : ''} aria-label="Share what I copy"><span>${sharingCopies ? 'On' : 'Off'}</span></label>
       </div>
       ${clip.own ? `<p class="small">You copied ${esc(clip.own.text)} here.</p>` : ''}
@@ -631,10 +631,10 @@ function renderInput() {
       <p class="muted small">You can also right-click a folder or the desktop and choose <b>Paste from another PC</b>, or use <b>Paste from…</b> in the tray menu.</p>
     </section>
 
-    <div class="card kvm-limits">
-      <h3>What can't be done yet</h3>
-      <ul class="try">${(i.limits || []).map((t) => `<li class="small">${esc(t)}</li>`).join('')}</ul>
-    </div>
+    ${i.limits?.length ? `<details class="card kvm-limits">
+      <summary>System permissions and limits</summary>
+      <ul class="try">${i.limits.map((t) => `<li class="small">${esc(t)}</li>`).join('')}</ul>
+    </details>` : ''}
     </details>`
 
   const advanced = $('#kvm-advanced')

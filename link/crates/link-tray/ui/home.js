@@ -9,7 +9,7 @@ const home = {
   camera: null, mic: null, speakerOutputs: null, peripherals: null, receiving: {}, outputs: null, output: '',
   versions: {}, receiverVersion: 0, error: '', loaded: false, lastView: null,
 }
-const deviceNames = { keyboard: 'Keyboard & mouse', clipboard: 'Clipboard', mic: 'Microphone', camera: 'Camera', screen:'Screen', sound:'Computer sound', resources:'Share resources' }
+const deviceNames = { keyboard: 'Keyboard & mouse', clipboard: 'Clipboard', mic: 'Microphone', camera: 'Camera', screen:'Screen', sound:'Computer sound' }
 
 function homeIcon(kind) {
   const shape = {
@@ -19,7 +19,6 @@ function homeIcon(kind) {
     camera: '<rect x="1.5" y="5.8" width="15" height="12.4" rx="2.2"/><path d="m16.5 10 5.7-3.8v11.6L16.5 14"/>',
     screen: '<rect x="2" y="3.5" width="20" height="14" rx="2"/><path d="M12 17.5V21m-5 0h10"/>',
     sound: '<path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
-    resources: '<rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>',
     gear: '<path d="m9.7 3 .5-1h3.6l.6 2.4 2 .9 2.2-1.2 2.5 2.5-1.2 2.2.9 2 2.2.5v3.4l-2.3.6-.9 2 1.2 2.1-2.5 2.5-2.2-1.2-2 .9-.5 2.4h-3.6l-.6-2.4-2-.9-2.2 1.2L3 19.4l1.2-2.1-.9-2-2.3-.6v-3.4l2.3-.6.9-2L3 6.6l2.5-2.5 2.2 1.2 2-.9Z" transform="translate(1 1) scale(.91)"/><circle cx="12" cy="12.8" r="3.25"/>',
     arrange: '<rect x="9" y="9" width="14" height="10" rx="1.8"/><path d="M6 14H3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2"/>',
     down: '<path d="m5 9 7 7 7-7"/>',
@@ -179,11 +178,12 @@ function renderMediaActive() {
   }
 }
 
-function homeRow(kind, action, note = '') {
-  if (kind!=='resources' && action.includes('role="switch"') && editingChoices(home.peer)) note='Saved for the next connection'
+function homeRow(kind, action, note = '', options = false) {
+  if (action.includes('role="switch"') && editingChoices(home.peer)) note='Saved for the next connection'
   return `<div class="home-row">
     ${homeIcon(kind)}<div class="device-label"><strong>${esc(deviceNames[kind])}</strong>${note ? `<small>${esc(note)}</small>` : ''}</div>
-    <div class="row-control">${action}</div>${homeGear(kind)}</div>${quickSettings(kind)}`
+    ${options ? homeGear(kind) : ''}
+    <div class="row-control">${action}</div></div>${options ? quickSettings(kind) : ''}`
 }
 
 function homeSwitch(kind, on, label, disabled = false) {
@@ -203,8 +203,7 @@ function mediaAvailable(kind, id) {
   return !!home[kind]?.sources?.some(p => p.id === id)
 }
 
-function shareRows(peer, name, input, mobile) {
-  const receive = home.direction === 'receive'
+function keyboardRow(name, input) {
   const role = 'keyboard_mouse'
   const narrow = !!input?.sharing
   const on = kvm.input?.enabled && input?.allowed && input?.sharing?.keyboard
@@ -215,7 +214,13 @@ function shareRows(peer, name, input, mobile) {
     waiting ? input.text || 'Check keyboard and mouse access on ' + name :
     on ? 'Both directions · Typing follows the pointer' :
     input?.allowed || input?.sharing?.keyboard ? 'One direction enabled · Turn on for both' : 'Use either mouse and keyboard'
-  let rows = quickRows(peer,name) + homeRow('keyboard', homeSwitch(role, on, label, unavailable && !on), hint)
+  return homeRow('keyboard', homeSwitch(role, on, label, unavailable && !on), hint)
+}
+
+function shareRows(peer, name, input, mobile, picture) {
+  const receive = home.direction === 'receive'
+  const unavailable = !input?.sharing || !kvm.input?.premium
+  let rows = picture
   const copied = kvm.clip?.peers?.find(x => x.peer.id === peer.id)
   if (receive) {
     rows += homeRow('clipboard', homeAction('paste', 'Copy here', !copied || !!kvm.pasting), copied?.text || 'Nothing shared yet')
@@ -287,9 +292,7 @@ function micControls(peer, name, receive, mobile) {
       !offered ? (mobile ? 'Local network only' : 'Off on ' + name) :
       busy ? 'Playing a preview' : prefs.receive ? 'Another mic is selected for calls' : 'Use in call apps'
     const toggle = homeSwitch('use-mic', inApps, 'Use the microphone from ' + name + ' in apps', home.pending.has('mac-input'))
-    const options = home.macInput && (inApps || home.macInput.selected)
-      ? homeAction('mic-setup',home.panel === 'mic-setup' ? 'Done' : 'Mac input') : ''
-    return homeRow('mic', '<div class="mic-actions">' + action + options + toggle + '</div>', hint) +
+    return homeRow('mic', '<div class="mic-actions">' + action + toggle + '</div>', hint, true) +
       (home.panel === 'mic-setup' ? receivePanel(peer, name) : '')
   }
   const pending = home.granting.mic
@@ -300,12 +303,11 @@ function micControls(peer, name, receive, mobile) {
   const hint = typeof granted !== 'boolean' ? 'Update Evani.Link on this computer' :
     picking && !share ? (home.micDraft.setupOnly ? 'Choose your default' : 'Choose a mic to finish sharing') :
     share ? [(chosen?.name || (prefs.input ? 'Mic disconnected' : 'System microphone')),
-      prefs.follow ? 'Follow mouse' : 'Both computers',
+      prefs.follow ? 'Follows the mouse' : '',
       home.mic?.in_use_by?.id === id ? 'In use' : prefs.local && setup?.live ? 'In use here' : ''].filter(Boolean).join(' · ') :
     mobile ? 'Local network only' : ''
-  const change = ''
   const toggle = homeSwitch('mic', share || (picking && !home.micDraft?.setupOnly), 'Share microphone with ' + name, typeof granted !== 'boolean')
-  return homeRow('mic', '<div class="mic-actions">' + change + toggle + '</div>', hint) +
+  return homeRow('mic', toggle, hint, true) +
     (picking ? pickerPanel(peer, name, share) : '')
 }
 
@@ -403,15 +405,11 @@ function pickerPanel(peer, name, sharing) {
         </select>
         ${homeAction('check-mic','Refresh')}
       </div>
-      <div class="direction" role="group" aria-label="Where to use this microphone">
-        <button data-home="both-mic" aria-pressed="${!d.follow}">Both computers</button>
-        <button data-home="follow-mic" aria-pressed="${d.follow}">Follow mouse</button>
-      </div>
-      ${d.follow ? `<div class="output-picker"><label for="mouse-origin">Mouse connected to</label>
+      ${d.follow ? `<p>This saved microphone follows the mouse.</p>
+        <div class="output-picker"><label for="mouse-origin">Mouse connected to</label>
         <select id="mouse-origin"><option value="">This computer</option>${devices}</select></div>
-        <p>Use <b>Evani.Link Microphone</b> in both apps. Only the computer under your pointer gets sound. Apps using the physical mic directly stay live.</p>
-        ${!setup?.installed ? driverControls() : ''}` :
-        '<p>Use this mic here as usual. On <b>' + esc(name) + '</b>, turn on Microphone under Use from. Moving the mouse won’t interrupt a call.</p>'}
+        ${homeAction('both-mic','Stop following the mouse')}
+        ${!setup?.installed ? driverControls() : ''}` : ''}
       ${home.peripherals?.peers?.some(p=>p.id!==peer.id && p.media?.mic) ? '<p>This choice also applies to the other computers you share your mic with.</p>' : ''}
       <div class="mic-actions mic-footer">
         ${homeAction('dismiss-mic','Cancel')}
@@ -522,24 +520,18 @@ function homePanel(peer, name) {
   if (help) panel = `<div class="device-panel">On <b>${esc(name)}</b>, open Evani.Link and select this computer. Under <b>Share from</b>, turn on <b>${help}</b> and allow access if asked. Keep both computers on the same local network.</div>`
   if (home.panel === 'outputs' && mediaAvailable('mic', peer.id)) panel = outputPanel()
   if (home.panel === 'calls') panel = callSetup(peer, name)
-  return panel + `<button class="home-link call-link" data-home="calls" aria-expanded="${home.panel === 'calls'}">Use in Zoom, Discord or other apps ${homeIcon('down')}</button>`
+  return panel
 }
 
-function keychainCard(inSettings = false) {
-  if (state.status?.device.os !== 'macos') return ''
-  if (inSettings && home.keychain === 'single') {
-    return '<div class="card"><h3>Mac Keychain</h3><p>Link will read your saved connections from one Keychain item at startup.</p></div>'
-  }
-  if (home.keychain !== 'separate' || (!inSettings && dismissed.has('keychain-choice'))) return ''
+function keychainCard() {
+  if (state.status?.device.os !== 'macos' || home.keychain !== 'separate') return ''
   return `<div class="card keychain-choice">
     <h3>Reduce Keychain prompts</h3>
     <p>Save both connection keys in one new Mac Keychain item. Link will read it once at startup. The two original items stay available for older versions.</p>
-    <div class="row"><button class="btn primary" data-keys="combine" ${home.pending.has('keys') ? 'disabled' : ''}>Use one Keychain item</button>
-    ${inSettings ? '' : '<button class="btn" data-keys="later">Not now</button>'}</div>
+    <div class="row"><button class="btn primary" data-keys="combine" ${home.pending.has('keys') ? 'disabled' : ''}>Use one Keychain item</button></div>
   </div>`
 }
 async function keychainAction(action) {
-  if (action === 'later') return dismiss('keychain-choice')
   if (action !== 'combine' || home.keychain !== 'separate' || state.status?.device.os !== 'macos') return
   await saveChoice('keys',async () => {
     const mode = await api('POST','/v1/setup/keychain',{action:'combine'})
@@ -549,7 +541,7 @@ async function keychainAction(action) {
   })
   if (state.screen === 'settings') {
     const card=$('#screen-settings .keychain-choice')
-    if (card && home.keychain === 'single') card.outerHTML=keychainCard(true)
+    if (card && home.keychain === 'single') card.outerHTML=keychainCard()
   }
 }
 
@@ -627,30 +619,6 @@ async function keepAdvanced(id) {
 
 // The individual device grants are made once, on this computer only.
 // Reconnection restores only the owner's saved screen and sound choices.
-function simplifiedButton(settings = false) {
-  const peer = selectedComputer()
-  if (!peer || state.status?.pairings_refused) return ''
-  const id = peer.id
-  const p = kvm.input?.peers?.find(x => x.id === id)
-  const info = home.peripherals?.peers?.find(x => x.id === id)
-  const name = esc(homePeerName(peer,state.peers))
-  const ready = p?.allowed && p.sharing?.keyboard && p.sharing.clipboard &&
-    screens.share?.screen_to?.id === id && (screens.share?.sound || wantsSpeaker(id)) && screens.share?.sharing &&
-    ['camera','mic'].every(kind => home.peripherals?.supports?.[kind] === false || info?.media?.[kind])
-  const busy = home.pending.has('simplified')
-  const offline = peer.link !== 'ready' || state.status?.paused || info?.state === 'not_home_network'
-  const note = busy ? 'Applying sharing choices…' : editingChoices(id) ?
-    'Your choices are saved. Connect to apply them.' : ready ?
-    'All supported devices are on. Changes are saved for ' + name + '.' :
-    'Changes are saved for ' + name + '. Connect will use these settings next time.'
-  return '<div class="simple-share' + (settings ? ' card' : '') + '">' +
-    '<button type="button" class="btn" aria-pressed="' + !!ready + '" data-home="simplified" data-target="' + esc(id) + '" ' +
-    (busy || offline ? 'disabled' : '') + '>' + (settings ? 'Simplified' : 'Enable all') + '</button>' +
-    '<span class="muted small" role="status">' + (offline ? 'Both computers must be connected on the home network.' : note) +
-    (settings ? ' Files and websites follow the pointer. Use the individual switches on Home to stop sharing. Job limits and temporary Codex control stay separate.' : '') +
-    '</span></div>'
-}
-
 async function simplified(id, remember = false, choices = null) {
   const valid = () => state.peers.some(p => p.id === id && p.link === 'ready') &&
     selectedComputer()?.id === id && !state.status?.paused && !state.down && !state.status?.pairings_refused
@@ -948,6 +916,7 @@ function drawHome() {
     const other = esc(controller ? homePeerName(controller, state.peers) : kvm.input.other.name)
     notice = `<div class="home-warning">${kvm.input.mode === 'controlled' ? other + ' is controlling this computer' : 'Controlling ' + other}${homeAction('release','Stop control')}</div>`
   }
+  const {common, picture} = quickRows(peer,name)
   return `<div class="home-mode ${home.advanced?'advanced-mode':'simple-mode'}">
     ${diagram(peer, name, local, input)}
     ${notice}
@@ -956,17 +925,23 @@ function drawHome() {
     ${home.advanced ? '' : connectionPanel(peer,name)}
     <button class="home-link advanced-link" type="button" data-home="advanced" aria-controls="home-advanced" aria-expanded="${!!home.advanced}">${home.advanced?'Back to simple view':'Advanced'}${homeIcon('down')}</button>
     <div id="home-advanced" ${home.advanced?'':'hidden'}>
-    ${simplifiedButton()}
-    ${keychainCard()}
+    ${editingChoices(peer.id) ? '<p class="saved-choice" role="status">Changes apply when you reconnect.</p>' : ''}
+    <section class="share-card shared-devices" aria-label="Both computers">
+      ${keyboardRow(name,input)}
+      ${common}
+    </section>
     <section class="share-card" aria-label="Share devices">
       <div class="direction" role="group" aria-label="Sharing direction">
         <button data-home="send" aria-pressed="${!receive}">Share from ${mac ? 'this Mac' : 'this PC'}</button>
         <button data-home="receive" aria-pressed="${receive}" title="Use from ${esc(name)}">Use from ${esc(name)}</button>
       </div>
-      ${shareRows(peer, name, input, info?.state === 'not_home_network')}
+      ${shareRows(peer, name, input, info?.state === 'not_home_network', picture)}
       ${homePanel(peer,name)}
     </section>
-    <button class="home-link arrange-link" data-home="input">${homeIcon('arrange')}Arrange displays</button></div></div>`
+    <div class="advanced-actions">
+      <button class="home-link arrange-link" data-home="input">${homeIcon('arrange')}Arrange displays</button>
+      ${receive ? `<button class="home-link call-link" data-home="calls" aria-expanded="${home.panel === 'calls'}">Camera and microphone setup ${homeIcon('down')}</button>` : ''}
+    </div></div></div>`
 }
 
 function renderHome() {
@@ -997,11 +972,11 @@ async function saveChoice(key, action) {
   try {
     await action()
     if (home.advanced && owner && selectedComputer()?.id===owner) {
-      if(['play-sound','send-sound','home-speakers','home-mac-speakers'].includes(key)) rememberAudio(owner,'manual.output',true)
+      if(['play-sound','send-sound','home-speakers'].includes(key)) rememberAudio(owner,'manual.output',true)
       if(['save-mic','use-mic','mic','revoke-mic-'+owner].includes(key)) rememberAudio(owner,'manual.microphone',true)
     }
     if (home.advanced && owner && selectedComputer()?.id===owner &&
-        ['keyboard_mouse','keyboard','control','clipboard','share-screen','play-sound','send-sound','camera','mic','revoke-camera-'+owner,'revoke-mic-'+owner,'save-mic','use-mic','home-screen-default','home-mac-speakers'].includes(key)) {
+        ['keyboard_mouse','keyboard','control','clipboard','share-screen','play-sound','send-sound','camera','mic','revoke-camera-'+owner,'revoke-mic-'+owner,'save-mic','use-mic','home-screen-default'].includes(key)) {
       await keepAdvanced(owner)
     }
   } catch (e) {
@@ -1082,15 +1057,11 @@ async function homeClick(button) {
     if (button.dataset.target !== id || home.pending.has('disconnect') || home.pending.has('simplified')) return
     return action === 'connect' ? simplified(id,true,readChoices(id)) : disconnectHome(id)
   }
-  if (action === 'simplified') {
-    if (button.dataset.target === id) return simplified(id,true)
-    return
-  }
   if (action?.startsWith('prefs-') || ['wide-screen','retry-sound','speaker-only','local-mute','send-speaker','stop-speaker'].includes(action)) return quickClick(action,id)
   if (toggle) {
     const allowed = button.getAttribute('aria-checked') !== 'true'
     if (editSavedSwitch(id,toggle,allowed)) return
-    if (['view-screen','share-screen','play-sound','send-sound','resources'].includes(toggle)) return quickToggle(toggle, allowed, peer)
+    if (['view-screen','share-screen','play-sound','send-sound'].includes(toggle)) return quickToggle(toggle, allowed, peer)
     if (toggle === 'mic') {
       if (allowed) {
         const saved = home.micSetup?.preferences?.input
@@ -1120,9 +1091,9 @@ async function homeClick(button) {
     dismissMic()
   } else if (action === 'save-mic') {
     return saveMicrophone(id)
-  } else if (action === 'follow-mic' || action === 'both-mic') {
+  } else if (action === 'both-mic') {
     if (home.micDraft?.peer !== id) return
-    home.micDraft.follow = action === 'follow-mic'
+    home.micDraft.follow = false
   } else if (action === 'enable-mic') {
     return useMicrophone(id, true, true)
   } else if (action === 'check-mic') {
@@ -1182,7 +1153,6 @@ window.addEventListener('DOMContentLoaded', () => {
   el.addEventListener('click', e => {
     const target = e.target.closest('button')
     if (target?.dataset.macAccess) return macAccessAction(target.dataset.macAccess)
-    if (target?.dataset.keys) return keychainAction(target.dataset.keys)
     if (target && !target.disabled) homeClick(target)
   })
   window.addEventListener('focus', () => {
@@ -1197,7 +1167,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }, 3000)
   el.addEventListener('change', e => {
-    if (['home-screen-default','home-monitor-default','home-quality','home-speakers','home-mac-speakers'].includes(e.target.id)) return quickDefault(e.target)
+    if (['home-screen-default','home-monitor-default','home-quality','home-speakers'].includes(e.target.id)) return quickDefault(e.target)
     if (e.target.id === 'home-peer') {
       if (e.target.value === '+') {
         e.target.value = home.peer

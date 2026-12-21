@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.19** adds independent sound and microphone choices on Home, fixes Mac mouse clicks on Windows and keeps one Mac rollback ZIP. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
+Build **0.7.20** simplifies Advanced and groups settings by purpose. Choose your speakers and microphone on Home. Manage individual sharing permissions in Advanced and computer-wide limits in **More → Settings**. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
 Choose **Connect to Mac** or **Connect to PC** on Home. Link remembers your Advanced choices for that pairing and reconnects automatically, including computer sound. Two Windows PCs, two Macs or a Mac and a PC can send and receive.
 
@@ -21,17 +21,17 @@ This preview uses the existing preview entitlements. Windows builds are unsigned
 
 ## Watch a screen or use the other computer as a speaker
 
-- **Picture and sound.** On the sending computer, choose the receiver on Home and turn on **Share from → Screen**. The screen cog lets you choose picture quality and whether to include computer sound. On the receiver, turn on **Use from → Screen**. Link and Evani Live can share the same feed. Mute Link to silence local playback. Use the desktop audio control in Live to mute the stream independently.
-- **Sound alone.** With Screen off, turn on **Share from → Computer sound** on the sender and **Use from → Computer sound** on the receiver. To continue after closing a picture, use the sound cog on each end to send and play without a picture. Turn off Computer sound when finished. The speaker feed carries apps, games and alerts from the sending computer’s output. It does not include the separate microphone feed or sound made by the TV itself.
+- **Picture and sound.** On the sending computer, choose the receiver on Home and turn on **Share from → Screen**. The screen cog controls picture quality. For independent screen shares you can also choose whether to include sound. On the receiver, turn on **Use from → Screen**. Link and Evani Live can share the same feed. Mute Link to silence local playback. Use the desktop audio control in Live to mute the stream independently.
+- **Sound alone.** Choose **Play sound on** in simple view and use the **Computer sound** switch in Advanced. The switch sits above both direction tabs for a linked pair. Independent connections have separate send and receive switches. The speaker feed carries apps, games and alerts from the sending computer’s output. It does not include the separate microphone feed or sound made by the TV itself.
 - **Test Windows sound.** Play an app through the default Windows output. Keep that device selected. Link reads its playback mix and does not add a Windows speaker. On the Windows sender, **Ready for** means the other computer can connect. **Connected · Waiting for sound** means the receiver is listening but Link has no audible samples yet. **Sending audio** appears after Link sends samples with a signal. Link retries automatically while playback is selected. **Retry sound** also requests an immediate attempt. Check the Windows app’s output assignment in Volume mixer if the link is quiet.
 - On a Mac, allow system audio capture in macOS when asked. On the receiver, use the **Computer sound** cog to choose **Play through**. Pick built-in speakers or headphones just for Link, or keep the system default. Link remembers this choice for each computer. On Windows, keep a working playback device selected even if the display has no speakers. If Link pauses a return feed to prevent echo, use one direction at a time.
-- Home remembers your preferences. Temporary screen and speaker grants end when the sending agent quits. A saved Home connection resumes its selected devices. Existing combined **Allow peripherals** grants stay separate. Check **Screens** for current watchers. Under **Share from**, **Share resources** lets paired computers run approved jobs here. Its cog opens Settings. Switching jobs off and on keeps your approval rules and limits.
+- Home remembers your preferences. Temporary screen and speaker grants end when the sending agent quits. A saved Home connection resumes its selected devices. Existing combined **Allow peripherals** grants stay separate. Check **Screens** for current watchers. Go to **More → Settings → Background jobs** to set job permissions, approval rules and resource limits. Switching jobs off and on keeps your saved limits.
 
 ## Connect once and keep your choices
 
 On Home, pick a paired computer and choose **Connect**. The first connection offers keyboard and mouse, file and website drags, clipboard, screen, sound, camera and microphone. To choose only some of these, open **Advanced** first. A computer can offer only its own devices. The first time you share in the other direction, make that choice on the other computer too. Operating system permissions remain local.
 
-**Advanced** saves each switch as you change it. **Disconnect** stops the connection and keeps your selection for the next **Connect**. **Enable all** explicitly replaces a custom selection. Pairing, selecting a computer, opening settings or losing the link cannot turn on a device you switched off. Job approvals, the independent resource switch and temporary Codex control stay separate.
+**Advanced** saves each switch as you change it. **Disconnect** stops the connection and keeps your selection for the next **Connect**. Pairing, selecting a computer, opening settings or losing the link cannot turn on a device you switched off. Background jobs and temporary Codex control keep their own permissions.
 
 Link restores a remembered screen and sound connection only to the same trusted pairing on your home network. Pause suspends it. Unpairing removes the connection. For a separate speaker, enable **Computer sound** in the appropriate direction. Link waits for the selected output and retries after a dropout, even if it takes more than 30 seconds. Stopping or muting the player takes priority.
 
@@ -43,7 +43,7 @@ These choices require a saved Home connection on both computers and the relevant
 
 ## Use one keyboard and mouse
 
-On Home, **Advanced → Keyboard & mouse** is one switch for both directions with the selected computer. It is the same switch under either tab. The detailed controls for one-way setups remain available in **More → Keyboard & mouse**. Each owner controls their own permissions.
+On Home, **Advanced → Keyboard & mouse** is one switch for both directions with the selected computer. It stays above the direction tabs. The detailed controls for one-way setups remain available in **More → Keyboard & mouse**. Each owner controls their own permissions.
 
 On two computers running 0.7.18 or later with a saved Home connection and two-way access, either keyboard can type on the desktop with the pointer after a handoff. If you change your mouse’s hardware selector, move it on the new computer to take control. The previous pointer stays hidden. Link does not need to know your channel numbers. The shared keyboard returns locally on release, disconnect, lock or loss of permission.
 
@@ -80,13 +80,13 @@ On Mac, Home stays available if keyboard access is missing. If the switch alread
 
 Use a paired computer on the same local network. No Codex or screen sharing permission is needed.
 
-1. On the computer with the mic, open **Share from**, turn on **Microphone**, choose the physical input and press **Share microphone**. **Both computers** is the default. Use that mic in your apps here as usual.
+1. On the computer with the mic, open **Share from**, turn on **Microphone**, choose the physical input and press **Share microphone**. Use that mic in your apps here as usual.
 2. On the other computer, open **Use from**, select the source computer and turn on **Microphone**. If prompted, use **Set up microphone** inside Link, finish the system approval and choose **Check again**. On a Mac, finish any calls first because setup reloads audio.
 3. Choose **Evani.Link Microphone** in the receiving call app. The choice stays on across calls and Link restarts. The hardware closes when the last listener leaves. **Listen** is a separate temporary preview through an output you pick.
 
-For **Codex dictation** and other apps that use the Mac default, open **Use from → Microphone → Mac input** and choose **Use Evani.Link as Mac default input**. On Mac build 0.7.6, use **System Settings → Sound → Input → Evani.Link Microphone**. Apps using the shared default hear silence while the PC is offline. The speaker output stays unchanged. **Switch back** restores the previous input during the same Link session if it is still connected. You can always choose another input in System Settings.
+For **Codex dictation** and other apps that use the Mac default, open **Advanced → Use from → Camera and microphone setup** and choose **Use Evani.Link as Mac default input**. On Mac build 0.7.6, use **System Settings → Sound → Input → Evani.Link Microphone**. Apps using the shared default hear silence while the PC is offline. The speaker output stays unchanged. **Switch back** restores the previous input during the same Link session if it is still connected. You can always choose another input in System Settings.
 
-**Both computers** is the default for the shared microphone. For a PC microphone and Mac speakers, keep the selected physical microphone in Windows and use **Evani.Link Microphone** on the Mac. The optional **Follow mouse** control in the microphone settings gates only the shared microphone input. It never switches speakers. Apps that open the physical microphone directly can still hear it.
+For a PC microphone and Mac speakers, choose the PC under **Use microphone from** and the Mac under **Play sound on**. If an older setup follows the mouse, the microphone cog offers **Stop following the mouse**. Save to apply the change.
 
 **Stop sharing** revokes the named computer’s permission. The receiver’s switch stops using that mic in local apps. If you unplug a selected mic or disconnect the selected computer, Link waits for it. It never substitutes another input or plays the call on speakers.
 
@@ -98,11 +98,11 @@ For **Codex dictation** and other apps that use the Mac default, open **Use from
 | Evani.Link Microphone for call apps | Included for Apple silicon | Requires a Microsoft-signed Evani.Link driver. Source builds without the signed package show this limit in Home. |
 | Evani.Link camera for call apps | Preview in Link | Windows 11 includes **Set up camera**. Choose **Use for calls** and select the named camera in your app. |
 
-The computer with the mic can use its own hardware directly with **Both computers**. For example, a Windows mic can supply Windows apps and a Mac with Evani.Link Microphone installed, even when the Windows build lacks a virtual mic. **Follow mouse** requires the call input on both computers.
+The computer with the mic can use its own hardware directly. For example, a Windows mic can supply Windows apps and a Mac with Evani.Link Microphone installed, even when the Windows build lacks a virtual mic.
 
 ## Share a camera
 
-Choose the paired computer under **Share from** and turn on **Camera**. On the receiver, choose **Use from → Open camera**. For call apps, open **Use in Zoom, Discord or other apps**. Closing Home stops previews. A call app using the camera separately must close it there. Link saves no media.
+Choose the paired computer under **Share from** and turn on **Camera**. On the receiver, choose **Use from → Open camera**. For call apps, open **Camera and microphone setup**. Closing Home stops previews. A call app using the camera separately must close it there. Link saves no media.
 
 ## Optional Codex control
 
@@ -113,7 +113,7 @@ codex plugin marketplace add .
 codex plugin add evani-link@evani-link-local
 ~~~
 
-Open a new Codex chat and ask “Open Evani Link and list my computers.” On an attended worker choose **More → Screens** to allow viewing. For control, allow the controller under **Use from → Keyboard & mouse**. Then choose **More → Codex**, select the controller and click **Allow for 15 minutes**. Stop with the release hotkey or yellow banner. To end viewing, turn off sharing in Screens. Turn on **Open to jobs** separately for background work.
+Open a new Codex chat and ask “Open Evani Link and list my computers.” On an attended worker choose **More → Screens** to allow viewing. For control, allow the controller under **Advanced → Keyboard & mouse**. Then choose **More → Codex**, select the controller and click **Allow for 15 minutes**. Stop with the release hotkey or yellow banner. To end viewing, turn off sharing in Screens. Set job access separately in **More → Settings → Background jobs**.
 
 ## Check both displays from one Codex session
 
@@ -121,9 +121,9 @@ With both apps and the local plugin updated, ask Codex to check a handoff while 
 
 ## Install later updates
 
-In **More → Settings → Updates, results and space**, turn on **Automatically download signed GitHub updates**. Link checks at startup and every six hours. **Install and reopen Link automatically when idle** also applies the update. Otherwise downloads wait for Quit or a separate update request. **Update and reopen** handles a single update locally. Link waits for control, active transfers, jobs and media sessions to finish. A restart ends temporary grants. Saved Home connections return when their paired computer is available.
+In **More → Settings → Updates**, turn on **Download signed updates automatically**. Link checks at startup and every six hours. **Install and reopen Link when idle** also applies the update. Otherwise downloads wait for Quit or a separate update request. **Update and reopen** handles a single update locally. Link waits for control, active transfers, jobs and media sessions to finish. A restart ends temporary grants. Saved Home connections return when their paired computer is available.
 
-**Check paired computers** shows the app build running at the other end. **Update** asks that computer to obtain its own latest signed release and restart Link. Codex can do the same with `link_update` and check the new build after reconnection. Screen capture and the temporary Codex control grant are independent. This works over a direct home connection when the receiver allows that computer to use its keyboard and mouse, has enabled signed downloads and has **Ask me before my other computer updates this one** off. If local approval is required, the owner can use **Update and reopen** on that computer.
+**Check paired computers** shows the app build running at the other end. **Update** asks that computer to obtain its own latest signed release and restart Link. Codex can do the same with `link_update` and check the new build after reconnection. Screen capture and the temporary Codex control grant are independent. This works over a direct home connection when the receiver allows that computer to use its keyboard and mouse, has enabled signed downloads and has **Ask before another computer updates this one** off. If local approval is required, the owner can use **Update and reopen** on that computer.
 
 The receiver first ships in 0.7.15. Older apps can download this build with their existing updater and install on Quit. They cannot accept a paired update request. Use the complete portable Windows folder or the Mac bundle in Applications and keep the folder writable. The updater verifies the release signature, version, platform, size and digest and saves the previous copy. macOS can request renewed Accessibility, Screen Recording or Keychain approval. Restart Codex after a plugin update.
 

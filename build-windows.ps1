@@ -7,7 +7,7 @@ if ($env:OS -ne 'Windows_NT') { throw 'Run this script on Windows x64 with MSVC 
 $root = $PSScriptRoot
 $link = Join-Path $root 'link'
 if (!$Destination) {
-    $Destination = Join-Path $root ('dist\Evani-Link-0.7.19-Windows-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $Destination = Join-Path $root ('dist\Evani-Link-0.7.20-Windows-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if ((Test-Path -LiteralPath $Destination) -or (Test-Path -LiteralPath "$Destination.zip")) {

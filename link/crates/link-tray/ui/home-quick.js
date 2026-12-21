@@ -4,7 +4,8 @@
 
 function homeGear(kind) {
   const title = deviceNames[kind] + ' settings'
-  return `<button type="button" class="home-gear" data-home="prefs-${kind}" aria-label="${esc(title)}" title="${esc(title)}">${homeIcon('gear')}</button>`
+  const expanded = kind==='mic' ? ['mic-setup','choose-mic'].includes(home.panel) : home.panel==='prefs-'+kind
+  return `<button type="button" class="home-gear" data-home="prefs-${kind}" aria-label="${esc(title)}" aria-expanded="${expanded}" title="${esc(title)}">${homeIcon('gear')}</button>`
 }
 
 function screenTarget(share, id) {
@@ -49,12 +50,12 @@ function quickRows(peer, name) {
     !target && group ? 'Also available through Allow peripherals' :
     other ? 'Currently shared with ' + share.screen_to.name :
     target && !share.screen_to ? 'Shared with authorised paired computers' :
+    managed ? (target ? 'Shared with ' + name : '') :
     (include ? 'Includes computer sound' : 'Picture only') + ' · ' + name
-  const soundNote = managed ? (playHere ? audioText(id) || 'Play through the system default here' :
-    outgoingSoundNote(share,id,name,attached,sending,offline)) : playHere ? (fixed && audio?.status==='playing' ? 'Both computers · This Mac’s speakers' :
-    audioText(id) || (fixed ? 'Play both computers on this Mac' : 'Use this computer as a speaker')) :
-    fixed && sending && !share.sound_status?.[id] ? 'PC audio to Mac · Waiting for playback' :
+  const playback = playHere ? audioText(id) || 'Plays here' :
+    fixed && sending && !share.sound_status?.[id] ? 'Waiting for playback on ' + name :
     outgoingSoundNote(share, id, name, attached, sending, offline)
+  const soundNote = sound ? playback : 'Off'
   const pictureToggle = homeSwitch(receive ? 'view-screen' : 'share-screen', on,
     receive ? 'View the screen from ' + name : 'Share this screen with ' + name,
     !on && (offline || (!receive && (!share || other))))
@@ -63,11 +64,10 @@ function quickRows(peer, name) {
     fixed ? 'Play both computers on the Mac speakers' :
     playHere ? 'Play computer sound from ' + name : 'Send computer sound to ' + name,
     !sound && (offline || (playHere ? !TAURI : !share || !!share.sound_to && !sending)))
-  const job = state.status.open
-  const resources = receive ? '' : homeRow('resources',
-    homeSwitch('resources', job?.open, 'Let paired computers run approved jobs here', !job),
-    job?.conditions?.ask_each_job ? 'Paired computers · Ask before each job' : 'Paired computers · Saved job limits')
-  return homeRow('screen',pictureToggle,screenNote) + homeRow('sound',soundToggle,soundNote) + resources
+  const soundRow = homeRow('sound',soundToggle,soundNote,!fixed || playHere)
+  const screenRow = homeRow('screen',pictureToggle,screenNote,true)
+  // Home owns fixed playback. Only independent audio follows the tabs.
+  return {common:fixed ? soundRow : '', picture:screenRow + (fixed ? '' : soundRow)}
 }
 
 function speakerPicker(id) {
@@ -80,7 +80,7 @@ function speakerPicker(id) {
       ${missing ? '<option selected disabled>Saved speakers unavailable</option>' : ''}
       ${outputs.map(d => `<option value="${esc(d.id)}" ${selected === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
     </select></label>
-    <p>Applies to Link on this computer only. Your system output and Live mix stay the same.</p>`
+    <p>Only Link uses this selection.</p>`
 }
 
 function quickSettings(kind) {
@@ -90,18 +90,17 @@ function quickSettings(kind) {
   const name = esc(homePeerName(peer,state.peers))
   const receive = home.direction === 'receive'
   const id = peer.id
+  const managed = screens.share?.reconnect_to?.id===id && typeof screens.share.output_here==='boolean'
   let body = ''
   if (kind === 'screen' && receive) {
-    body = `<label class="check"><input type="checkbox" id="home-monitor-default" ${monitorMuted(id) ? '' : 'checked'}> Play sound when I watch ${name}</label>
-      <p>Mute here to silence just this computer. Evani Live has a separate mixer.</p>
-      ${homeAction('wide-screen','Open Screens')}`
+    body = (managed ? '' : `<label class="check"><input type="checkbox" id="home-monitor-default" ${monitorMuted(id) ? '' : 'checked'}> Play sound when I watch ${name}</label>`) +
+      homeAction('wide-screen','Open Screens')
   } else if (kind === 'screen') {
     const share = screens.share
     const active = screenTarget(share,id)
     const include = active ? share.sound : screenSoundDefault(id)
     const group = home.peripherals?.peers?.find(p => p.id === id)?.allowed
-    body = `<label class="check"><input type="checkbox" id="home-screen-default" ${include ? 'checked' : ''} ${share ? '' : 'disabled'}> Include computer sound with the screen</label>
-      <p>Includes apps, games and alerts. Microphone access is separate. Stopping this screen leaves independent sound and other device permissions alone.</p>
+    body = (managed && active && share.screen_to?.id===id ? '' : `<label class="check"><input type="checkbox" id="home-screen-default" ${include ? 'checked' : ''} ${share ? '' : 'disabled'}> Include sound with the screen</label>`) + `
       ${group ? '<p>Allow peripherals also gives this computer screen access when this switch is off.</p>' : ''}
       ${active && !share.screen_to ? '<p>This session applies to all authorised viewers. Stop it and start from Home to select just this computer.</p>' : ''}
       <label class="quality-field">Picture quality <select id="home-quality" ${share ? '' : 'disabled'}>
@@ -111,7 +110,7 @@ function quickSettings(kind) {
     const fixed = screens.share?.reconnect_to?.id===id ? fixedSpeakerRole(id) : null
     if (fixed ? fixed==='listen' : receive) {
       const current = screenAudioStates.get(id)
-      body = `${speakerPicker(id)}${fixed ? '' : '<p>On ' + name + ', choose this computer and turn on <b>Computer sound</b> under Share from.</p>'}
+      body = `${speakerPicker(id)}
         ${current?.viewing || current?.standalone ? homeAction('local-mute',monitorMuted(id) ? 'Unmute here' : 'Mute here') : ''}
         ${needsAudioRetry(id) ? homeAction('retry-sound','Retry sound') : ''}
         ${current?.viewing && !current.standalone ? homeAction('speaker-only','Keep playing without the screen') : ''}`
@@ -120,16 +119,6 @@ function quickSettings(kind) {
         <p>Screen sharing is optional. Apps, games and alerts are included. The microphone stays separate.</p>
         ${screens.share?.sound_to ? homeAction('stop-speaker','Stop separate sound to ' + screens.share.sound_to.name) : homeAction('send-speaker','Send without a picture',peer.link !== 'ready')}`
     }
-    if (screens.share?.reconnect_to?.id===id && typeof screens.share.output_here==='boolean') {
-      body = '<p>Both computers play through the default output on ' +
-        (screens.share.output_here ? 'this computer' : name) + '. Choose either computer in simple view.</p>' + body
-    } else if (screens.share?.reconnect_to?.id===id && deskSpeakerRole(id)) {
-      body = `<label class="check"><input type="checkbox" id="home-mac-speakers" ${fixed?'checked':''}> Use Mac speakers for both computers</label>
-        <p>Moving the pointer never changes playback. Turn this off to choose each direction separately.</p>` + body
-    }
-  } else if (kind === 'camera') {
-    body = receive ? `<p>Turn on Camera on ${name} to preview it here.</p>${homeAction('calls','Camera setup for apps')}` :
-      `<p>The Camera switch controls access for ${name} only. Stop sharing here at any time. The microphone is separate.</p>`
   }
   return body ? `<div class="device-panel quick-settings">${body}</div>` : ''
 }
@@ -156,10 +145,7 @@ function quickToggle(kind, on, peer) {
       rememberAudio(id,'listen',on)
       if (on) rememberAudio(id,'speakerMuted',false)
     }
-    if (kind === 'resources') {
-      // Omitting conditions keeps every existing limit and approval rule.
-      state.status.open = await api('PUT','/v1/open',{open:on})
-    } else if (kind === 'share-screen') {
+    if (kind === 'share-screen') {
       if (on && share?.sharing && share.screen_to?.id !== id) throw new Error('Stop the current share first.')
       await shareChange(on ? {sharing:true, to:id, sound:screenSoundDefault(id)} : {sharing:false})
     } else if (kind === 'send-sound') {
@@ -191,8 +177,6 @@ function quickClick(action,id) {
   if (action === 'send-speaker' || action === 'stop-speaker') return saveChoice('send-sound',async()=>{
     await sendSpeaker(action === 'send-speaker' ? id : null)
   })
-  if (action === 'prefs-resources') return show('settings')
-  if (action === 'prefs-keyboard' || action === 'prefs-clipboard') return show('input')
   if (action === 'prefs-mic') {
     if (home.direction === 'receive') {
       home.panel = home.panel === 'mic-setup' ? null : 'mic-setup'
@@ -219,23 +203,7 @@ function quickDefault(control) {
   const enabled = control.checked
   const value = control.value
   return saveChoice(control.id, async () => {
-    if (control.id === 'home-mac-speakers') {
-      const role=deskSpeakerRole(id)
-      if (!role || share?.reconnect_to?.id!==id || selectedComputer()?.id!==id) return
-      rememberAudio(id,'macSpeakers',enabled)
-      if (!enabled) return
-      if (role==='send') {
-        if (share.sound_to && share.sound_to.id!==id) throw new Error('Stop sending sound to the other computer first.')
-        rememberAudio(id,'listen',false)
-        if (screenAudioStates.get(id)?.standalone) await controlScreenAudio(id,'stop')
-        if (!share.sound_to) await sendSpeaker(id)
-      } else {
-        if (share.sound_to?.id===id) await sendSpeaker(null)
-        rememberAudio(id,'listen',true)
-        rememberAudio(id,'speakerMuted',false)
-        await controlScreenAudio(id,'listen')
-      }
-    } else if (control.id === 'home-speakers') {
+    if (control.id === 'home-speakers') {
       if (!value || home.speakerOutputs?.some(d => d.id === value)) {
         if(value && share?.reconnect_to?.id===id && share.output_here===true) {
           rememberAudio(id,'listen',true)

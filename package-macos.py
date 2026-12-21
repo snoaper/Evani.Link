@@ -50,7 +50,9 @@ def sign(app, tool):
             options.append("--timestamp=none")
         for name in PROGRAMS:
             if name != "evani-link-tray":  # signed as the bundle's main executable
-                subprocess.run([*options, "--identifier", f"app.evani.link.{name}",
+                media = ["--entitlements", str(MAC / "agent.entitlements")] if (
+                    name == "evani-link-agent" and identity and identity != "-") else []
+                subprocess.run([*options, *media, "--identifier", f"app.evani.link.{name}",
                                 str(app / "Contents/MacOS" / name)], check=True)
         subprocess.run([*options, str(app)], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)

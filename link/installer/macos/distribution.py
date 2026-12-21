@@ -242,6 +242,12 @@ def check_bundle(app):
         subprocess.run(["/usr/bin/lipo", str(binary), "-verify_arch", "arm64"], check=True)
         if tool != "evani-link-tray":
             check_identity(binary, "app.evani.link." + tool)
+        entitlements = subprocess.run(
+            ["/usr/bin/codesign", "-d", "--entitlements", "-", str(binary)],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        expected = plistlib.loads((MAC / "agent.entitlements").read_bytes()) if tool == "evani-link-agent" else {}
+        require((plistlib.loads(entitlements) if entitlements else {}) == expected,
+                f"Unexpected hardened runtime entitlements for {tool}")
     pkg = app / "Contents/Resources" / MIC
     report = output("/usr/sbin/pkgutil", "--check-signature", str(pkg))
     require("Developer ID Installer:" in report and f"({TEAM})" in report,

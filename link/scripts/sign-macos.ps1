@@ -137,6 +137,10 @@ $target = Join-Path $stage 'Evani Link'
 $null = New-Item -ItemType Directory -Path $target
 foreach ($doc in 'LICENSE','Start here.txt') { Copy-Item -LiteralPath (Join-Path $folder $doc) -Destination $target }
 $newApp = Join-Path $target 'Evani.Link.app'
+# Only the agent captures local microphones and cameras. Hardened runtime
+# checks these entitlements separately from the owner's privacy grants.
+$entitlements = Join-Path $root 'link\installer\macos\agent.entitlements'
+$sign += @('--entitlements-xml-file',"Contents\MacOS\evani-link-agent:$entitlements")
 Invoke-LinkSigner ($sign + @($app,$newApp))
 Confirm-LinkMachO (Join-Path $newApp 'Contents\MacOS\evani-link-tray') 'app.evani.link'
 foreach ($bin in $helpers) { Confirm-LinkMachO (Join-Path $newApp "Contents\MacOS\$bin") "app.evani.link.$bin" }

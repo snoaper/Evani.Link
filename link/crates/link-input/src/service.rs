@@ -1299,6 +1299,8 @@ enum Where {
         pin: (i32, i32),
         /// Where the hand left the screen, for a release without a return point.
         departure: (i32, i32),
+        /// A Mac can report a cursor warp with the first physical motion.
+        pin_reports_left: u8,
         side: Side,
         /// A full-screen view (a switch hotkey or the API, home network or
         /// internet): it comes back with a hotkey, and the pointer goes back where
@@ -1861,6 +1863,8 @@ impl Brain {
                     out,
                     pin,
                     departure,
+                    pin_reports_left,
+                    side,
                     ..
                 } => {
                     // A clamped move queued before the grab can carry only the
@@ -1873,6 +1877,12 @@ impl Brain {
                             (pos.0.saturating_sub(pin.0), pos.1.saturating_sub(pin.1))
                         }
                     });
+                    if *pin_reports_left > 0 && (dx, dy) != (0, 0) {
+                        *pin_reports_left -= 1;
+                        if side.is_pin_move(*departure, *pin, (dx, dy)) {
+                            return;
+                        }
+                    }
                     if let Some(st) = self.merger.add(dx, dy, now) {
                         out.send_move(st);
                     }
@@ -2297,7 +2307,13 @@ impl Brain {
                 .source
                 .screens()
                 .nearest(pin.0, pin.1)
-                .map(|m| m.rect.center())
+                .map(|m| {
+                    if self.cfg.os == Os::Mac {
+                        side.aligned_pin(pin, m.rect)
+                    } else {
+                        m.rect.center()
+                    }
+                })
                 .unwrap_or(pin)
         };
         inner.sys.source.park(false);
@@ -2330,6 +2346,11 @@ impl Brain {
             out,
             pin: hold,
             departure: pin,
+            pin_reports_left: if !by_hotkey && self.cfg.os == Os::Mac {
+                12
+            } else {
+                0
+            },
             side,
             by_hotkey,
         };

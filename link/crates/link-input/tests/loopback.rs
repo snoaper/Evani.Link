@@ -1293,7 +1293,7 @@ async fn mac_and_pc_repeat_the_same_edge_row_with_either_mouse() {
         } else {
             (0, 16, 3423, -1)
         };
-        for y in [55, 300, 720, 1101, 1390] {
+        for y in [55, 300, 720, 821, 1030, 1101, 1390] {
             tokio::time::sleep(Duration::from_millis(170)).await;
             for (dx, dy) in [(120, 0), (19, 3), (19, 7)] {
                 p.a.source.feed(Captured::Move {
@@ -1306,13 +1306,21 @@ async fn mac_and_pc_repeat_the_same_edge_row_with_either_mouse() {
             })
             .await;
             assert_eq!(p.b.sink.pointer(), (other, y));
+            let hidden = p.a.source.pointer();
+            if src == Os::Mac {
+                assert_eq!(hidden, (1720, y + 7));
+                // Exercise a warp reported by the first real movement after a
+                // pause. The receiver's short landing protection is over.
+                tokio::time::sleep(Duration::from_millis(95)).await;
+                p.a.source.move_by(-1720, 720 - y);
+            }
             // An unnumbered edge report was already queued before the grab.
             p.a.source.feed(Captured::Move {
                 pos: (edge, y + 7),
                 delta: None,
             });
             p.a.source.feed(Captured::Move {
-                pos: (1720 + 300 * sign, 720),
+                pos: (hidden.0 + 300 * sign, hidden.1),
                 delta: None,
             });
             until("a relative move from the actual pin", 2000, || {

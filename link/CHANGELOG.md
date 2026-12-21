@@ -8,6 +8,7 @@ gets the next version (see "Versions" in `README.md`). Open About in the app, or
 
 - Keep the height at first contact during small sideways movements while pressing through the edge. A deliberate slide changes the crossing point. Distinguish the hidden pointer's anchor from the edge the pointer left.
 - During the first 65 ms near the edge, Windows places the pointer in screen pixels so high pointer speed cannot amplify the arrival. Ignore an abrupt jump from a cursor reset during that short interval.
+- A Mac-connected mouse parks on the crossing row or column and discards a matching repositioning event before sending movement. This prevents a top-to-bottom reversal away from the screen centre.
 - On the Mac, release directly over the desktop or a recognised Finder folder. Other on-screen releases copy to Desktop. Preserve a genuine button release while the preview starts, including when returning from Windows with a Mac-connected mouse.
 - Windows displays a click-through thumbnail or icon beside the pointer during the drop. The preview counter records when Link displays the image.
 

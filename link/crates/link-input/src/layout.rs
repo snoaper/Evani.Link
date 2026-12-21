@@ -59,6 +59,32 @@ impl Side {
     fn horizontal(self) -> bool {
         matches!(self, Side::Left | Side::Right)
     }
+
+    /// Parking must never move the Mac cursor along the edge. On a
+    /// horizontal handoff this preserves the physical row, even if the
+    /// next HID report includes part of the cursor warp.
+    pub(crate) fn aligned_pin(self, from: (i32, i32), monitor: Rect) -> (i32, i32) {
+        let centre = monitor.center();
+        let point = monitor.clamp(from.0, from.1);
+        if self.horizontal() {
+            (centre.0, point.1)
+        } else {
+            (point.0, centre.1)
+        }
+    }
+
+    pub(crate) fn is_pin_move(self, from: (i32, i32), pin: (i32, i32), delta: (i32, i32)) -> bool {
+        let (expected, observed) = if self.horizontal() {
+            (pin.0.saturating_sub(from.0), delta.0)
+        } else {
+            (pin.1.saturating_sub(from.1), delta.1)
+        };
+        // The last physical sample is often coalesced with the warp.
+        // Only a move nearly the full distance in the correct direction
+        // can be that warp. Real advances and small reversals still pass.
+        let distance = expected.unsigned_abs();
+        distance >= 128 && observed.abs_diff(expected) <= (distance / 12).clamp(12, 120)
+    }
 }
 
 /// A rectangle; `right` and `bottom` are exclusive.
@@ -711,6 +737,26 @@ mod tests {
         // Above and below map along the width.
         let (x, y) = laptop.entry_point(Side::Above, 1.0, 0.0);
         assert_eq!((x, y), (1919, 0));
+    }
+
+    #[test]
+    fn parking_a_mac_at_any_height_cannot_invert_that_height() {
+        let screen = Rect::new(0, 0, 3440, 1440);
+        for y in 0..1440 {
+            for (side, x) in [(Side::Right, 3439), (Side::Left, 0)] {
+                let from = (x, y);
+                let pin = side.aligned_pin(from, screen);
+                assert_eq!(pin, (1720, y));
+                assert!(side.is_pin_move(from, pin, (1720 - x, 720 - y)));
+                assert!(side.is_pin_move(from, pin, (1720 - x + 20, 0)));
+                assert!(!side.is_pin_move(from, pin, (50, 4)));
+                assert!(!side.is_pin_move(from, pin, (x - 1720, 0)));
+            }
+        }
+        let monitor = Rect::new(-3440, -110, 3440, 1440);
+        let pin = Side::Above.aligned_pin((-2097, -110), monitor);
+        assert_eq!(pin, (-2097, 610));
+        assert!(Side::Above.is_pin_move((-2097, -110), pin, (0, 720)));
     }
 
     #[test]

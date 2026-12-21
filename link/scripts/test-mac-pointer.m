@@ -116,8 +116,11 @@ int main(void) {
         for (int n=0;n<10;n++) {
             CGPoint at = CGPointMake(n%2 ? CGRectGetMinX(screen)+16 :
                 CGRectGetMaxX(screen)-17, floor(CGRectGetHeight(screen)*(1+(n/2)*4)/20));
-            el_cursor_hold(pin.x,pin.y);
+            CGPoint aligned = CGPointMake(pin.x,at.y);
+            el_pointer_warp(at.x,at.y);
+            el_cursor_hold(aligned.x,aligned.y);
             pumpFor(.07);
+            assert(samePoint(aligned,livePoint()));
             el_cursor_return(true,at.x,at.y);
             pumpFor(.16);
             assert(samePoint(at,livePoint()));

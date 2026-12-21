@@ -1005,6 +1005,7 @@ impl Core for ProductCore {
     async fn set_paused(&self, req: api::PauseRequest) -> ApiResult<api::PauseState> {
         let p = self.p();
         p.paused.store(req.paused, Ordering::SeqCst);
+        self.0.restore_auto_share();
         p.mic_route.refresh();
         if p.apply_peripherals().2 {
             self.0.announce_lending();

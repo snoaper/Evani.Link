@@ -13,6 +13,18 @@ mod output;
 pub(crate) struct Monitors(Mutex<HashMap<String, Entry>>);
 
 impl Monitors {
+    pub(crate) fn forget(&self, id: &DeviceId) {
+        if let Some(mut entry) = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id.as_str())
+            && let Some(task) = entry.task.take()
+        {
+            task.abort();
+        }
+    }
+
     pub(crate) fn playing(&self) -> bool {
         self.0
             .lock()
@@ -68,7 +80,11 @@ impl Entry {
 
     fn refresh(&mut self, app: &AppHandle, id: &DeviceId, previous: Option<bool>, force: bool) {
         let desired = self.mode();
-        if force || desired != previous || desired.is_none() {
+        if force
+            || desired != previous
+            || desired.is_none()
+            || self.task.as_ref().is_none_or(|t| t.inner().is_finished())
+        {
             if let Some(task) = self.task.take() {
                 task.abort();
             }
@@ -242,6 +258,12 @@ pub(crate) fn sending(app: &AppHandle, share: &link_api::ShareState) {
     }
 }
 
+/// Retry while the owner still wants playback. Dropping the lease, stopping,
+/// muting, feedback protection and unpairing all abort this task.
+fn retry_delay(failures: u32) -> Duration {
+    Duration::from_millis(300 * (1 << failures.min(4)))
+}
+
 async fn monitor(
     client: &Client,
     id: &DeviceId,
@@ -251,6 +273,7 @@ async fn monitor(
 ) {
     let mut failures = 0u32;
     loop {
+        let mut reason = "reconnecting";
         let result = if standalone {
             client.speaker_stream(id).await
         } else {
@@ -269,8 +292,8 @@ async fn monitor(
                             || v["codec"] != "pcm_s16le"
                             || v["source"]["id"] != id.as_str()
                         {
-                            update("unsupported");
-                            return;
+                            reason = "unsupported";
+                            break;
                         }
                         let preferred = output.clone();
                         player = tokio::task::spawn_blocking(move || {
@@ -280,8 +303,8 @@ async fn monitor(
                         .ok()
                         .flatten();
                         if player.is_none() {
-                            update("output");
-                            return;
+                            reason = "output";
+                            break;
                         }
                         failures = 0;
                         update("playing");
@@ -293,12 +316,12 @@ async fn monitor(
                     }
                     MicRecord::Json(v) if v["type"] == "ended" => match v["reason"].as_str() {
                         Some("unsupported") => {
-                            update("unsupported");
-                            return;
+                            reason = "unsupported";
+                            break;
                         }
                         Some("unavailable") => {
-                            update("source");
-                            return;
+                            reason = "source";
+                            break;
                         }
                         _ => break,
                     },
@@ -310,19 +333,22 @@ async fn monitor(
             }
         }
         drop(player);
-        failures += 1;
-        if failures > 5 {
-            update("disconnected");
-            return;
-        }
-        update("reconnecting");
-        tokio::time::sleep(Duration::from_millis(300 * (1 << failures.min(4)))).await;
+        failures = failures.saturating_add(1);
+        update(reason);
+        tokio::time::sleep(retry_delay(failures)).await;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reconnect_after_long_disconnect_keeps_a_bounded_delay() {
+        assert_eq!(retry_delay(1), Duration::from_millis(600));
+        for n in [5, 6, 30, 200, u32::MAX] {
+            assert_eq!(retry_delay(n), Duration::from_millis(4800));
+        }
+    }
     #[test]
     fn closing_a_window_keeps_speaker_mode_and_muting_stops_only_monitor() {
         let mut e = Entry {

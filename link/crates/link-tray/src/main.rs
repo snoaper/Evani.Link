@@ -1148,6 +1148,9 @@ async fn follow(app: AppHandle) {
                         updates::requested(app.clone(), ticket.clone());
                         continue;
                     }
+                    if let Event::PeerRemoved { peer_id } = &ev {
+                        shared.monitors.forget(peer_id);
+                    }
                     if let Ok(v) = serde_json::to_value(&ev) {
                         let _ = app.emit_to("main", "link-event", v);
                     }

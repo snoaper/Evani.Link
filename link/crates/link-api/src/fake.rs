@@ -1970,6 +1970,13 @@ impl Core for FakeCore {
                     }
                     None => s.screen.screen_to.clone(),
                 };
+                if req.reconnect.unwrap_or(s.screen.reconnect_to.is_some())
+                    && next.screen_to.is_some()
+                {
+                    next.reconnect_to = next.screen_to.clone();
+                    next.reconnect_sound = next.sound;
+                    next.reconnect_speaker = next.sound_to == next.screen_to;
+                }
             }
             s.screen = next.clone();
             next

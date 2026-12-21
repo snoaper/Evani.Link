@@ -405,6 +405,7 @@ pub struct Product {
     /// The screens watched through the local API now (to ask one for a key picture).
     pub(crate) screen_watches: screen::RunningWatches,
     pub(crate) screen_sound: screen::SoundSharing,
+    pub(crate) auto_share: screen::AutoShare,
     /// This PC's camera, lent to the PCs "Allow peripherals" is on for, and who uses it
     /// (0.6.4).
     pub camera: link_screen::ScreenShare,
@@ -743,6 +744,7 @@ impl Product {
             screen_seen: screen::SeenSources::default(),
             screen_watches: screen::RunningWatches::default(),
             screen_sound: screen::SoundSharing::default(),
+            auto_share: screen::AutoShare::load(&dir),
             camera: camera_share.clone(),
             camera_seen: screen::SeenSources::default(),
             camera_rx: camera::Receiving::new(camera::host_from_env()),
@@ -1100,6 +1102,7 @@ impl Product {
         self.app_forget_peer(key);
         self.screen_watches.forget(key);
         self.screen_sound.forget(key);
+        self.forget_auto_share(key);
         self.camera_forget(key);
         self.mic_forget(key);
         self.peripherals_forget(key);

@@ -2,8 +2,8 @@
 //! gate, the list of paired computers sharing theirs, and watching one through the
 //! local API (`/v1/screen/...`, API.md section 6).
 //!
-//! Rules: sharing is off whenever the agent starts and only the owner turns it on
-//! (through the local API); a screen stream is answered only for a computer on the
+//! A named home connection can resume if the local owner explicitly remembers
+//! it. Ordinary shares start off. A stream is answered only for a computer on the
 //! paired list (not a refused list) whose link is direct (on this network, this
 //! computer or, from 0.5.0, the internet; never a relay), and the check comes
 //! before anything else is read or sent. Over the internet a computer this one
@@ -185,12 +185,15 @@ impl SeenSources {
     }
 }
 
+#[path = "automatic.rs"]
+mod automatic;
 #[path = "shared.rs"]
 mod shared;
 #[path = "sound_in.rs"]
 mod sound_in;
 #[path = "sound_out.rs"]
 mod sound_out;
+pub(crate) use automatic::AutoShare;
 pub(crate) use sound_out::Sharing as SoundSharing;
 #[path = "transport.rs"]
 mod transport;
@@ -450,6 +453,7 @@ impl Product {
                 .load(std::sync::atomic::Ordering::SeqCst);
         let lent = !own && self.screen.sharing();
         let mut s = api::ShareState::new(own || lent, watchers);
+        self.describe_auto_share(&mut s);
         s.sound = own && self.screen_sound.enabled();
         s.sound_status = self.screen_sound.status();
         s.screen_to = target.map(|key| screen_peer(self, &key));
@@ -503,6 +507,7 @@ impl Product {
     /// A peer's link changed: tell it we share (it just came back), or forget what
     /// it said when it left this network.
     pub(crate) fn screen_on_peer(self: &Arc<Self>, st: &PeerStatus) {
+        self.restore_auto_share();
         if st.state == LinkState::Ready && direct_link(&st.path) {
             if self.screen.status_for(&st.key).sharing {
                 self.screen_announce_to(vec![st.key]);
@@ -543,13 +548,22 @@ impl Product {
         self: &Arc<Self>,
         req: api::ShareRequest,
     ) -> ApiResult<api::ShareState> {
+        let _guard = self
+            .auto_share
+            .serial
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let api::ShareRequest {
+            reconnect,
             sharing: on,
             quality,
             sound,
             to,
         } = req;
         let old_target = self.screen_sound.screen_target();
+        if reconnect == Some(true) && (!on || to.is_none()) {
+            return Err(ApiError::bad_request("Select one paired home computer."));
+        }
         let target = match (on, to) {
             (false, _) => None,
             (true, None) => old_target,
@@ -567,6 +581,15 @@ impl Product {
                 tracing::warn!("couldn't keep the screen picture quality: {e}");
             }
         }
+        let was_active = old_target.is_some()
+            || self
+                .peripherals
+                .share_screen
+                .load(std::sync::atomic::Ordering::SeqCst);
+        let audio = on && sound.unwrap_or(was_active && self.screen_sound.enabled());
+        if reconnect.is_some() || on || quality.is_none() {
+            self.remember_share(reconnect, target, audio)?;
+        }
         if !on || target.is_some() {
             self.input.revoke_codex();
         }
@@ -575,10 +598,7 @@ impl Product {
             .share_screen
             .swap(on && target.is_none(), std::sync::atomic::Ordering::SeqCst);
         let was = broad || old_target.is_some();
-        self.screen_sound.set(
-            on && sound.unwrap_or(was && self.screen_sound.enabled()),
-            target,
-        );
+        self.screen_sound.set(audio, target);
         if was != on || old_target != target {
             info!("Share this screen is {}.", if on { "on" } else { "off" });
             // The screen itself stays lent to the PCs "Allow peripherals" is on for; a PC
@@ -599,6 +619,11 @@ impl Product {
         &self,
         req: api::SpeakerRequest,
     ) -> ApiResult<api::ShareState> {
+        let _guard = self
+            .auto_share
+            .serial
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let to = match req.to {
             Some(id) => {
                 let key = convert::endpoint_id(&id).ok_or_else(ApiError::unknown_peer)?;
@@ -607,6 +632,9 @@ impl Product {
             }
             None => None,
         };
+        if !req.temporary {
+            self.remember_speaker(to)?;
+        }
         self.screen_sound.set_destination(to);
         self.publish_screen_share();
         Ok(self.share_state())

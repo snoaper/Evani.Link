@@ -807,6 +807,7 @@ impl Client {
             "PUT",
             "/v1/screen/share",
             Some(&ShareRequest {
+                reconnect: None,
                 to: None,
                 sharing,
                 sound: None,
@@ -822,6 +823,7 @@ impl Client {
             "PUT",
             "/v1/screen/share",
             Some(&ShareRequest {
+                reconnect: None,
                 to: None,
                 sharing: true,
                 sound: Some(sound),
@@ -841,6 +843,27 @@ impl Client {
             "PUT",
             "/v1/screen/share",
             Some(&ShareRequest {
+                reconnect: None,
+                to: Some(id.clone()),
+                sharing: true,
+                sound: Some(sound),
+                quality: None,
+            }),
+        )
+        .await
+    }
+
+    /// Remember this pairing after the owner's Connect action.
+    pub async fn remember_home_share(
+        &self,
+        id: &DeviceId,
+        sound: bool,
+    ) -> Result<ShareState, ClientError> {
+        self.call(
+            "PUT",
+            "/v1/screen/share",
+            Some(&ShareRequest {
+                reconnect: Some(true),
                 to: Some(id.clone()),
                 sharing: true,
                 sound: Some(sound),
@@ -857,7 +880,10 @@ impl Client {
         self.call(
             "PUT",
             "/v1/screen/sound",
-            Some(&crate::SpeakerRequest { to: to.cloned() }),
+            Some(&crate::SpeakerRequest {
+                to: to.cloned(),
+                temporary: false,
+            }),
         )
         .await
     }
@@ -893,6 +919,7 @@ impl Client {
             "PUT",
             "/v1/screen/share",
             Some(&ShareRequest {
+                reconnect: None,
                 to: None,
                 sharing,
                 sound: None,

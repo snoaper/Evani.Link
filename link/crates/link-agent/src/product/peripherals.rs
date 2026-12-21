@@ -884,6 +884,7 @@ impl Product {
         // Leave the reverse direction and all the other computers alone.
         for (key, allowed) in &changes {
             if !allowed {
+                self.forget_auto_share(key);
                 self.screen_sound.revoke(key);
             }
         }

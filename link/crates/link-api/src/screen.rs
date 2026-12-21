@@ -53,6 +53,13 @@ pub enum SoundStatus {
 /// `GET /v1/screen/share` and `PUT /v1/screen/share` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareState {
+    /// Named local-network connection explicitly remembered by this owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnect_to: Option<ScreenPeer>,
+    #[serde(default)]
+    pub reconnect_sound: bool,
+    #[serde(default)]
+    pub reconnect_speaker: bool,
     /// "Share this screen" is on. Always off when the agent starts.
     pub sharing: bool,
     /// Explicitly include speaker audio with this screen session.
@@ -96,6 +103,9 @@ impl ShareState {
         };
         ShareState {
             sharing,
+            reconnect_to: None,
+            reconnect_sound: false,
+            reconnect_speaker: false,
             sound: false,
             sound_to: None,
             sound_status: Default::default(),
@@ -127,6 +137,9 @@ impl ShareState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShareRequest {
+    /// Only a named, direct home share may be remembered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnect: Option<bool>,
     /// Home starts a narrow picture share. Omit to keep the current scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<DeviceId>,
@@ -144,6 +157,10 @@ pub struct ShareRequest {
 #[serde(deny_unknown_fields)]
 pub struct SpeakerRequest {
     pub to: Option<DeviceId>,
+    /// A temporary route following the physical mouse never changes the
+    /// owner's separate, remembered speaker selection.
+    #[serde(default)]
+    pub temporary: bool,
 }
 
 /// One paired computer that shares its screen.

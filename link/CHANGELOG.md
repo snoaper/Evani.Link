@@ -4,7 +4,10 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
-## Edge alignment and desktop drops, build 0.7.16
+## Home connections, edge alignment and desktop drops, build 0.7.16
+
+- One Connect action restores the selected computer's Advanced choices. Previously disabled devices stay off. The selected display and sound can resume after an interruption or restart. Mute, Stop, Pause and unpairing take priority.
+- Sound retries after long outages and unavailable outputs. Saved speaker choices stay separate from a temporary mouse handoff.
 
 - Keep the height at first contact during small sideways movements while pressing through the edge. A deliberate slide changes the crossing point. Distinguish the hidden pointer's anchor from the edge the pointer left.
 - During the first 65 ms near the edge, Windows places the pointer in screen pixels so high pointer speed cannot amplify the arrival. Ignore an abrupt jump from a cursor reset during that short interval.

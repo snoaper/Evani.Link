@@ -273,3 +273,67 @@
 @media (max-height: 800px) {
   #screen-home:has(.simple-share) { --computer: clamp(80px, 14vh, 108px); --row-size: clamp(46px,6.45vh,52px); }
 }
+
+
+/* Home is a single action. Advanced retains the per-device controls. */
+#screen-home:has(.simple-mode) {
+  padding-block: clamp(24px, 8vh, 80px) 25px;
+  --computer: clamp(100px, min(18.5vw, 23vh), 180px);
+}
+#screen-home .simple-mode .diagram { margin-bottom: clamp(24px, 5vh, 46px); }
+#screen-home .simple-mode .computer-label { font-size: clamp(15px, 2.2vw, 20px); margin-top: 12px; }
+.simple-mode .connection { white-space: nowrap; font-size: clamp(12px, 1.5vw, 16px); }
+.pair-action { display: grid; justify-items: center; text-align: center; gap: 12px; }
+.pair-action h1 {
+  font-size: clamp(25px, 3.2vw, 34px); font-weight: 680; letter-spacing: -.04em;
+  line-height: 1.14; margin: 0; max-width: 100%; overflow-wrap: anywhere;
+}
+.pair-action p {
+  max-width: 490px; margin: 0; line-height: 1.55; font-size: clamp(14px, 1.58vw, 17px);
+  color: var(--muted); text-wrap: balance; overflow-wrap: anywhere;
+}
+.connect-button {
+  margin: 12px 0 0; width: min(100%, 318px); min-height: 54px;
+  padding: 12px 18px; border-radius: 13px; font-size: 18px; font-weight: 650;
+  letter-spacing: -.018em; background: #085fd7; border: 1px solid #085fd7;
+  color: white; cursor: pointer; overflow-wrap: anywhere;
+  box-shadow: 0 3px 6px rgb(7 80 165 / 14%);
+}
+.connect-button:hover { background: #034eb6; }
+.connect-button:disabled { opacity: .58; cursor: default; }
+.is-saved .connect-button {
+  min-height: 47px; width: min(100%, 214px); background: var(--card); color: var(--home-ink);
+  border-color: var(--hairline); box-shadow: none; font-size: 16px;
+}
+.is-saved .connect-button:hover { border-color: var(--primary); color: var(--primary); }
+.advanced-link {
+  display:flex; gap: 6px; margin: 18px auto 0; padding: 7px 9px;
+  font-size: 15px; font-weight: 570; color: var(--primary); border-radius: 8px;
+}
+.advanced-link .home-icon { width: 16px; height: 16px; }
+.advanced-mode .advanced-link { margin: 3px auto 4px; }
+.advanced-mode .advanced-link .home-icon { transform:rotate(180deg); }
+#screen-home .simple-mode .home-warning, #screen-home .simple-mode .home-error {
+  max-width: 570px; margin: 0 auto 18px;
+}
+@media (max-width:540px) {
+  #screen-home .simple-mode { --computer: min(25vw, 120px); }
+  #screen-home .simple-mode .diagram { grid-template-columns: 31% 32% 31%; }
+  #screen-home .simple-mode .connection { white-space:normal; overflow-wrap:anywhere; }
+  .pair-action p { max-width: 95%; }
+}
+@media (max-width:460px) {
+  .top .add-computer { font-size:0; width:36px; height:36px; padding:0; border-radius:9px; }
+  .top .add-computer svg { width:20px; height:20px; }
+  #screen-home .simple-mode .computer-label { font-size:14px; }
+}
+@media (min-height: 690px) and (max-height: 790px) {
+  #screen-home:has(.advanced-mode) {
+    --computer: clamp(72px, 11vh, 86px);
+    --row-size: 44px;
+    padding-block: 4px 8px;
+  }
+  .advanced-mode .home-row { font-size: 17px; }
+  #screen-home .advanced-mode .advanced-link { margin: 0 auto; padding-block: 4px; }
+  #screen-home .advanced-mode .arrange-link { margin-top: 8px; }
+}

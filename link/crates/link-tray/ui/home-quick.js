@@ -110,6 +110,10 @@ function quickSettings(kind) {
         <p>Screen sharing is optional. Apps, games and alerts are included. The microphone stays separate.</p>
         ${screens.share?.sound_to ? homeAction('stop-speaker','Stop separate sound to ' + screens.share.sound_to.name) : homeAction('send-speaker','Send without a picture',peer.link !== 'ready')}`
     }
+    if (screens.share?.reconnect_to?.id===id && screens.share?.reconnect_sound) {
+      const follows=rememberedAudio(id,'follow',true) && !screens.share.reconnect_speaker && !rememberedAudio(id,'listen')
+      body = `<label class="check"><input type="checkbox" id="home-follow-sound" ${follows?'checked':''}> Sound follows the mouse</label>` + body
+    }
   } else if (kind === 'camera') {
     body = receive ? `<p>Turn on Camera on ${name} to preview it here.</p>${homeAction('calls','Camera setup for apps')}` :
       `<p>The Camera switch controls access for ${name} only. Stop sharing here at any time. The microphone is separate.</p>`
@@ -121,19 +125,27 @@ async function shareChange(body,path='/v1/screen/share') {
   const result = await api('PUT',path,body)
   onScreenEvent({type:'screen_share',share:result})
 }
-function sendSpeaker(to) { return shareChange({to},'/v1/screen/sound') }
+function sendSpeaker(to, temporary = false) { return shareChange(temporary ? {to,temporary:true} : {to},'/v1/screen/sound') }
 
 function quickToggle(kind, on, peer) {
   const id = peer.id
   const share = screens.share
   if (kind === 'view-screen') {
-    if (!on) { stopWatching(); renderHome(); return }
-    // A browser stream lasts as long as the view. Never disable Stop while it opens.
-    watch(id, homePeerName(peer,state.peers)).catch(e => { home.error=String(e); renderHome() })
+    rememberAudio(id,'view',on)
+    if (!on) { stopWatching(); renderHome() }
+    else watch(id, homePeerName(peer,state.peers)).catch(e => { home.error=String(e); renderHome() })
+    if (home.advanced) return keepAdvanced(id).catch(e=>{home.error=e.message;renderHome()})
     return
   }
   return saveChoice(kind, async () => {
-    if (['play-sound','send-sound','share-screen'].includes(kind)) await stopFollowingSound(id)
+    if (['play-sound','send-sound','share-screen'].includes(kind)) {
+      rememberAudio(id,'follow',false)
+      if (kind==='play-sound') {
+        rememberAudio(id,'listen',on)
+        if (on) rememberAudio(id,'speakerMuted',false)
+      }
+      await stopFollowingSound(id)
+    }
     if (kind === 'resources') {
       // Omitting conditions keeps every existing limit and approval rule.
       state.status.open = await api('PUT','/v1/open',{open:on})
@@ -144,6 +156,7 @@ function quickToggle(kind, on, peer) {
       if (!on && share?.sound_to?.id === id) await sendSpeaker(null)
       if (screenTarget(share,id)) {
         if (share.sound !== on) await shareChange({sharing:true,sound:on})
+        if (home.advanced && on && !share.sound_to && share.screen_to?.id===id) await sendSpeaker(id)
         screenPreference('include.' + (share.screen_to?.id || 'all'),true,on)
       } else if (on) {
         if (share?.sound_to && share.sound_to.id !== id) throw new Error('Stop sending sound to the other computer first.')
@@ -160,9 +173,18 @@ function quickClick(action,id) {
   if (action === 'wide-screen') return show('screens')
   if (action === 'local-mute') return saveChoice('play-sound', () => controlScreenAudio(id,monitorMuted(id) ? 'unmute' : 'mute'))
   if (action === 'retry-sound') return saveChoice('play-sound', () => controlScreenAudio(id,'retry'))
-  if (action === 'speaker-only') return saveChoice('play-sound', () => controlScreenAudio(id,'listen'))
-  if (action === 'send-speaker') return saveChoice('send-sound', () => sendSpeaker(id))
-  if (action === 'stop-speaker') return saveChoice('send-sound', () => sendSpeaker(null))
+  if (action === 'speaker-only') return saveChoice('play-sound', async () => {
+    rememberAudio(id,'follow',false)
+    await stopFollowingSound(id)
+    await controlScreenAudio(id,'listen')
+    rememberAudio(id,'listen',true)
+    rememberAudio(id,'speakerMuted',false)
+  })
+  if (action === 'send-speaker' || action === 'stop-speaker') return saveChoice('send-sound',async()=>{
+    rememberAudio(id,'follow',false)
+    await stopFollowingSound(id)
+    await sendSpeaker(action === 'send-speaker' ? id : null)
+  })
   if (action === 'prefs-resources') return show('settings')
   if (action === 'prefs-keyboard' || action === 'prefs-clipboard') return show('input')
   if (action === 'prefs-mic') {
@@ -191,11 +213,20 @@ function quickDefault(control) {
   const enabled = control.checked
   const value = control.value
   return saveChoice(control.id, async () => {
-    if (control.id === 'home-speakers') {
+    if (control.id === 'home-follow-sound') {
+      rememberAudio(id,'follow',enabled)
+      if (enabled) {
+        rememberAudio(id,'listen',false)
+        if (share?.sound_to?.id===id) await sendSpeaker(null)
+        if (screenAudioStates.get(id)?.standalone) await controlScreenAudio(id,'stop')
+        restoreHomeSound()
+      } else await stopFollowingSound(id)
+    } else if (control.id === 'home-speakers') {
       if (!value || home.speakerOutputs?.some(d => d.id === value)) await controlScreenAudio(id,'output',value)
     } else if (control.id === 'home-monitor-default') {
       await controlScreenAudio(id,enabled ? 'unmute' : 'mute')
     } else if (control.id === 'home-screen-default') {
+      rememberAudio(id,'follow',false)
       await stopFollowingSound(id)
       if (screenTarget(share,id)) await shareChange({sharing:true,sound:enabled})
       screenPreference('include.' + id,true,enabled)

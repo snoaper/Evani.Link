@@ -1151,6 +1151,9 @@ async fn follow(app: AppHandle) {
                     if let Event::PeerRemoved { peer_id } = &ev {
                         shared.monitors.forget(peer_id);
                     }
+                    if let Event::Status { status } = &ev {
+                        shared.monitors.suspend(&app, status.paused);
+                    }
                     if let Ok(v) = serde_json::to_value(&ev) {
                         let _ = app.emit_to("main", "link-event", v);
                     }

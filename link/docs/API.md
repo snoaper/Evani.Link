@@ -704,7 +704,7 @@ The server checks the token, route, scope, IDs and request bodies before calling
 
 Watch another paired computer's screen over the Evani.Link connection (Iroh QUIC, direct path, same network only). Nothing else carries the pictures: no other service, port, runtime or SDK. Rules the agent enforces:
 
-- **"Share this screen" is off** whenever the agent starts, on every computer. Only this computer's own user turns it on (`PUT /v1/screen/share`).
+- Ordinary screen grants start off. The local owner can explicitly remember one home pairing with `PUT /v1/screen/share`. Link restores only the approved choices for that specific pairing.
 - **Only paired computers** get an answer. The sharing agent checks the asking computer against its paired list (and refuses everyone while the list is refused) **before** it reads anything else or sends one picture. An unpaired computer can't even connect (SPEC 2.4).
 - **Home network only**: both computers must be linked on a direct path on the same network (`Direct, same network`; `Direct, this computer` in tests). Over the internet or a relay, watching is refused with a plain sentence.
 - No audio, no remote control, nothing is recorded or saved by either agent.
@@ -739,7 +739,11 @@ Also, when known: `quality` (`best`, `balanced` or `low_delay`) and `encoder`, t
 
 `picture_mode` is absent while the card's encoder can be used, and from agents before 0.6.3. Such a computer lists only `jpeg` in its `codecs` (`GET /v1/screen/sources` on the other computers).
 
+`reconnect_to` identifies the saved Home pairing even while offline. `reconnect_screen`, `reconnect_sound` and `reconnect_speaker` describe the saved picture, included sound and independent speaker choices. Live fields describe what is available now.
+
 ### `PUT /v1/screen/share`
+
+The optional `reconnect` choice requires a named `to` computer. With the full local token, `{"sharing":true,"sound":true,"to":"<DeviceId>","reconnect":true}` saves one trusted home connection. Use `sharing:false` with that opt-in for a connection without a picture. A manual screen stop leaves the saved picture off. `{"sharing":false,"to":"<DeviceId>","reconnect":false}` ends the remembered connection. A different target cannot silently replace an existing one. The local agent checks its own identity, pairing and pairing time, current network path and pause state before resuming. Unpairing clears the grant. These requests never issue a Codex control lease.
 
 Send `{"sharing":true,"to":"<DeviceId>","sound":true}` for a Home session with one paired computer on a direct link. The optional `quality` field sets the saved picture quality. Omitting `to` keeps the current scope for a running session. Starting from off without `to` uses the general Screens switch. Omitting `sound` starts with pictures alone or preserves a running session’s choice. A legacy `{"sharing":true}` request cannot enable sound by itself. The response has the same shape as `GET /v1/screen/share`. This write requires the full local token.
 
@@ -747,7 +751,7 @@ A named session grants the selected computer this screen independently of older 
 
 ### `PUT /v1/screen/sound`
 
-With the full local token, send `{"to":"<DeviceId>"}` to allow a selected paired computer on a direct link to play this computer’s output without a picture. Send `{"to":null}` to stop this independent grant. The response is the updated `ShareState`. This request changes neither microphone access nor screen sharing. A screen that includes sound can still supply sound to a viewer while it is watching. Both new session grants clear when the agent exits.
+With the full local token, send `{"to":"<DeviceId>"}` to allow a selected paired computer on a direct link to play this computer’s output without a picture. Send `{"to":null}` to stop this independent grant. The response is the updated `ShareState`. This request changes neither microphone access nor screen sharing. A screen that includes sound can still supply sound to a viewer while it is watching. Ordinary session grants clear when the agent exits. A named Home connection remembers its independent speaker selection. Use `temporary:true` for a pointer-following route that must leave the saved speaker choice unchanged.
 
 ### `GET /v1/screen/sources`
 

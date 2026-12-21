@@ -57,6 +57,8 @@ pub struct ShareState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconnect_to: Option<ScreenPeer>,
     #[serde(default)]
+    pub reconnect_screen: bool,
+    #[serde(default)]
     pub reconnect_sound: bool,
     #[serde(default)]
     pub reconnect_speaker: bool,
@@ -104,6 +106,7 @@ impl ShareState {
         ShareState {
             sharing,
             reconnect_to: None,
+            reconnect_screen: false,
             reconnect_sound: false,
             reconnect_speaker: false,
             sound: false,

@@ -347,6 +347,30 @@ fn peer_text(
 }
 
 impl Product {
+    /// Disconnecting a saved Home connection must also stop its older
+    /// combined grant. A separate explicit block always remains a block.
+    pub(crate) fn disconnect_home_group(self: &Arc<Self>, key: EndpointId) -> ApiResult<()> {
+        {
+            let mut book = self.peripherals.book();
+            if book.choice(&key) != Choice::On {
+                return Ok(());
+            }
+            let mut next = book.clone();
+            next.peers.remove(&key);
+            next.media.insert(key, api::MediaAccess::default());
+            save(&self.dir, &next).map_err(|_| {
+                ApiError::unavailable("Could not save this device's sharing choices.")
+            })?;
+            self.peripherals.invalidate_pending();
+            *book = next;
+        }
+        self.peripherals_to_input(&[(key, Choice::On, Choice::NotChosen)]);
+        self.apply_peripherals();
+        self.publish_peripherals(false);
+        self.announce_lending();
+        Ok(())
+    }
+
     /// The switch for `key` (Off for every PC while the file is refused).
     pub(crate) fn peripherals_choice(&self, key: &EndpointId) -> Choice {
         self.peripherals.choice(key)

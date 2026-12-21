@@ -229,6 +229,119 @@ mod audio {
     use super::*;
     use link_api::{MicStream, mic::MicRecord};
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "Two disposable agents with generated audio and no desktop access"]
+    async fn home_connection_restores_only_the_chosen_pair_and_audio() {
+        let mut env = vec![
+            ("EVANI_LINK_TEST_INPUT", "synthetic"),
+            ("EVANI_LINK_TEST_SCREEN", "pattern:640x360"),
+            ("EVANI_LINK_TEST_NO_TRAY", "1"),
+        ];
+        let (mut va, mut vb, mut vc) = (
+            Folder::new("one-a"),
+            Folder::new("one-b"),
+            Folder::new("one-c"),
+        );
+        if cfg!(target_os = "macos") {
+            env.push(("EVANI_LINK_TEST_EPHEMERAL_KEYS", "1"));
+            for f in [&mut va, &mut vb, &mut vc] {
+                f.ephemeral_keys = true;
+            }
+        }
+        let a = Agent::start("First", &va, &env).await;
+        #[allow(unused_mut)]
+        let mut b = Agent::start("Owner", &vb, &env).await;
+        let c = Agent::start("Other", &vc, &env).await;
+        pair(&a, &b).await;
+        pair(&c, &b).await;
+        let (listener, source) = both_ready(&a, &b).await;
+        let (other, _) = both_ready(&c, &b).await;
+        let saved = b.c.remember_home_share(&listener, true).await.unwrap();
+        assert_eq!(saved.reconnect_to.unwrap().id, listener);
+        assert!(saved.reconnect_sound && !saved.reconnect_speaker);
+        assert!(b.c.remember_home_share(&other, true).await.is_err());
+        b.c.set_screen_speaker(Some(&listener)).await.unwrap();
+        let mut audio = a.c.speaker_stream(&source).await.unwrap();
+        state(&mut audio, "started").await;
+        blocks(&mut audio, 8).await;
+        assert!(c.c.screen_sources().await.unwrap().sources.is_empty());
+        b.c.set_paused(true).await.unwrap();
+        let suspended = b.c.screen_share().await.unwrap();
+        assert!(!suspended.sharing && suspended.sound_to.is_none() && suspended.reconnect_speaker);
+        state(&mut audio, "paused").await;
+        b.c.set_paused(false).await.unwrap();
+        state(&mut audio, "started").await;
+        blocks(&mut audio, 8).await;
+        drop(audio);
+        // On Mac, the disposable keys intentionally expire with this process.
+        // Exercise actual shutdown and re-pair-free restart on Windows.
+        #[cfg(windows)]
+        {
+            b.stop().await;
+            b = Agent::start("Owner", &vb, &env).await;
+            assert_eq!(b.id().await, source);
+            both_ready(&a, &b).await;
+            both_ready(&c, &b).await;
+            wait_until!(
+                TIMEOUT,
+                "automatic speaker after clean restart",
+                b.c.screen_share()
+                    .await
+                    .unwrap()
+                    .sound_to
+                    .as_ref()
+                    .is_some_and(|p| p.id == listener)
+            );
+            let mut voice = a.c.speaker_stream(&source).await.unwrap();
+            state(&mut voice, "started").await;
+            blocks(&mut voice, 8).await;
+            drop(voice);
+            assert_eq!(a.c.screen_sources().await.unwrap().sources.len(), 1);
+            assert!(c.c.screen_sources().await.unwrap().sources.is_empty());
+        }
+        b.c.set_screen_speaker(None).await.unwrap();
+        both_ready(&a, &b).await;
+        // A re-dial may replace the first connection immediately after a restart.
+        // Wait for that handoff before exercising the user's next edit.
+        wait_until!(
+            TIMEOUT,
+            "active share after the restart settles",
+            b.c.screen_share()
+                .await
+                .unwrap()
+                .screen_to
+                .as_ref()
+                .is_some_and(|p| p.id == listener)
+        );
+        b.c.share_screen_to(&listener, false).await.unwrap();
+        b.c.set_paused(true).await.unwrap();
+        b.c.set_paused(false).await.unwrap();
+        let muted = b.c.screen_share().await.unwrap();
+        assert!(
+            muted.sharing && !muted.sound && muted.sound_to.is_none() && !muted.reconnect_sound
+        );
+        b.c.set_screen_share(false).await.unwrap();
+        let sound_only = b.c.set_screen_speaker(Some(&listener)).await.unwrap();
+        assert!(!sound_only.reconnect_screen && sound_only.reconnect_speaker);
+        b.c.set_paused(true).await.unwrap();
+        b.c.set_paused(false).await.unwrap();
+        let restored = b.c.screen_share().await.unwrap();
+        assert!(!restored.sharing && !restored.sound && restored.sound_to.unwrap().id == listener);
+        b.c.set_screen_speaker(None).await.unwrap();
+        b.c.stop_home_connection(&listener).await.unwrap();
+        b.c.set_paused(true).await.unwrap();
+        b.c.set_paused(false).await.unwrap();
+        assert!(b.c.screen_share().await.unwrap().reconnect_to.is_none());
+        assert!(!b.c.screen_share().await.unwrap().sharing);
+        b.c.remember_home_share(&listener, true).await.unwrap();
+        b.c.remove_peer(&listener).await.unwrap();
+        assert!(b.c.screen_share().await.unwrap().reconnect_to.is_none());
+        assert!(!b.dir.join("home-connection.json").exists());
+        println!(
+            "Generated stereo resumed for the same pairing. Pause, explicit mute, Stop, unpair and third-peer isolation passed."
+        );
+    }
+
     async fn state(stream: &mut MicStream, kind: &str) {
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {

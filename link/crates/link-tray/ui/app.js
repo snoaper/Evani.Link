@@ -171,9 +171,11 @@ function onEvent(ev) {
       return
     case 'status':
       state.status = ev.status
+      if (typeof restoreHomeSound === 'function') restoreHomeSound()
       break
     case 'link_state':
       upsert(state.peers, ev.peer)
+      if (typeof restoreHomeSound === 'function') restoreHomeSound()
       if (state.status) state.status.peers_linked = state.peers.filter((p) => p.link === 'ready').length
       break
     case 'peer_removed':
@@ -967,7 +969,7 @@ function renderSettings() {
       <div class="row"><button class="btn primary" id="save-more">Save</button></div>
     </div>`
   const simple = el.querySelector('[data-home="simplified"]')
-  if (simple) simple.onclick = () => simplified(simple.dataset.target)
+  if (simple) simple.onclick = () => simplified(simple.dataset.target,true)
   if (typeof TAURI !== 'undefined' && TAURI?.core) {
     const auto = $('#s-auto-release'), check = $('#s-check-release'), note = $('#s-release-note')
     const restart = $('#s-restart-release'), install = $('#s-install-release')

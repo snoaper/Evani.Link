@@ -4340,9 +4340,9 @@ impl Controlled {
             return None;
         }
         if self.guard.silent_for(now) >= crate::motion::SILENCE_RELEASE {
-            if self.inner.sys.drag.pointer_drop() {
-                self.cancel_drag();
-            }
+            // A Mac preview holds no injected button. A late heartbeat must
+            // not erase it before the real release arrives. A missing left
+            // button in Held, a disconnect or SILENCE_END still cancels it.
             self.website = None;
             self.catch_id = None;
             self.print_screen_down = false;

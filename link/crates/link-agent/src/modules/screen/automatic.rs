@@ -19,6 +19,7 @@ struct Saved {
     owner: api::DeviceId,
     peer: api::DeviceId,
     paired: u64,
+    screen: bool,
     sound: bool,
     speaker: bool,
 }
@@ -75,14 +76,17 @@ impl AutoShare {
 }
 
 fn home(state: LinkState, path: &PathStatus) -> bool {
-    state == LinkState::Ready
-        && matches!(
-            path,
-            PathStatus::DirectSameNetwork | PathStatus::DirectThisComputer
-        )
+    state == LinkState::Ready && super::home_network(path)
 }
 
 impl Product {
+    pub(super) fn saved_screen_target(&self) -> Option<EndpointId> {
+        self.auto_share
+            .get()
+            .as_ref()
+            .and_then(|s| self.same_pair(s))
+    }
+
     fn same_pair(&self, s: &Saved) -> Option<EndpointId> {
         if s.owner != convert::device_id(&self.node.id()) {
             return None;
@@ -97,6 +101,7 @@ impl Product {
             && let Some(key) = self.same_pair(&s)
         {
             state.reconnect_to = Some(super::screen_peer(self, &key));
+            state.reconnect_screen = s.screen;
             state.reconnect_sound = s.sound;
             state.reconnect_speaker = s.speaker;
         }
@@ -106,6 +111,7 @@ impl Product {
         &self,
         requested: Option<bool>,
         target: Option<EndpointId>,
+        screen: bool,
         sound: bool,
     ) -> ApiResult<()> {
         let previous = self.auto_share.get();
@@ -146,15 +152,25 @@ impl Product {
                     owner: convert::device_id(&self.node.id()),
                     peer: convert::device_id(&key),
                     paired,
+                    screen,
                     sound,
                     speaker: self.screen_sound.destination() == Some(key),
                 }),
             );
         }
         if let Some(mut s) = previous {
-            if requested == Some(false) || target.is_none() || self.same_pair(&s) != target {
+            if requested == Some(false) && target.is_some() && self.same_pair(&s) != target {
+                return Err(ApiError::conflict(
+                    "conflict",
+                    "The active connection changed.",
+                ));
+            }
+            if requested == Some(false)
+                || (screen && (target.is_none() || self.same_pair(&s) != target))
+            {
                 return self.auto_share.save(&self.dir, None);
             }
+            s.screen = screen;
             s.sound = sound;
             self.auto_share.save(&self.dir, Some(s))?;
         }
@@ -216,10 +232,11 @@ impl Product {
                 return;
             }
             let speaker = s.speaker && sending.is_none();
-            if current == Some(key) && self.screen_sound.enabled() == s.sound && !speaker {
+            let target = s.screen.then_some(key);
+            if current == target && self.screen_sound.enabled() == s.sound && !speaker {
                 return;
             }
-            self.screen_sound.set(s.sound, Some(key));
+            self.screen_sound.set(s.sound && s.screen, target);
             if speaker {
                 self.screen_sound.set_destination(Some(key));
             }
@@ -241,6 +258,7 @@ mod tests {
             owner: api::DeviceId::from_bytes(&[1; 32]),
             peer: api::DeviceId::from_bytes(&[2; 32]),
             paired: 27,
+            screen: true,
             sound: true,
             speaker: false,
         };

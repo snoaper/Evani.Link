@@ -61,6 +61,7 @@ function viewerElement() {
   viewer.canvas = el.querySelector('canvas')
   viewer.ctx = viewer.canvas.getContext('2d')
   el.querySelector('#viewer-stop').onclick = () => {
+    if (viewer.id && typeof rememberAudio === 'function') rememberAudio(viewer.id,'view',false)
     stopWatching()
     renderScreens()
   }
@@ -120,7 +121,13 @@ async function loadShare() {
   try {
     const version = screens.shareVersion = (screens.shareVersion || 0) + 1
     const share = await api('GET', '/v1/screen/share')
-    if (version === screens.shareVersion) screens.share = share
+    if (version === screens.shareVersion) {
+      screens.share = share
+      const id = share.reconnect_to?.id
+      if (id && typeof rememberedAudio === 'function' && rememberedAudio(id,'view') &&
+          !viewer.id && state.screen==='home' && !document.hidden) await lookAgain()
+      if (typeof restoreHomeSound === 'function') restoreHomeSound()
+    }
   } catch (_) {}
   renderScreens()
 }
@@ -134,7 +141,14 @@ function onScreenEvent(ev) {
       stopFollowingSound(pointerAudio.peer)
     }
   }
-  if (ev.type === 'screen_sources') screens.sources = ev.sources
+  if (ev.type === 'screen_sources') {
+    const id=viewer.id
+    const returned=id && !screens.sources?.sources?.some(p=>p.peer?.id===id) &&
+      ev.sources?.sources?.some(p=>p.peer?.id===id)
+    screens.sources = ev.sources
+    if (returned && viewer.ended && typeof rememberedAudio==='function' && rememberedAudio(id,'view')) stopWatching()
+  }
+  if (typeof restoreHomeSound === 'function') restoreHomeSound()
   if (state.screen === 'screens' || state.screen === 'home') renderScreens()
 }
 
@@ -182,8 +196,7 @@ async function watch(id, name) {
   await connect(id)
 }
 
-// How long a watch keeps trying to come back before it says it ended (the other
-// computer gives up after about the same time).
+// Temporary watches time out. A saved Home view follows its named pairing.
 const RECONNECT_FOR_MS = 30000
 
 // Opens the picture stream once. A failure or an end that a short link blip
@@ -248,7 +261,8 @@ async function connect(id) {
 // after a moment, for up to RECONNECT_FOR_MS since the last good picture.
 function retryOrEnd(message, retryable, wait) {
   if (viewer.id === null || viewer.ended || viewer.retryTimer) return
-  if (!retryable || Date.now() - viewer.lastGood > RECONNECT_FOR_MS) {
+  const saved = typeof rememberedAudio === 'function' && rememberedAudio(viewer.id,'view')
+  if (!retryable || (!saved && Date.now() - viewer.lastGood > RECONNECT_FOR_MS)) {
     end(message)
     return
   }
@@ -260,7 +274,7 @@ function retryOrEnd(message, retryable, wait) {
   viewer.retryTimer = setTimeout(() => {
     viewer.retryTimer = null
     if (viewer.id === id) connect(id)
-  }, Math.max(1000, wait || 0))
+  }, Math.max(saved ? Math.min(5000,1000*viewer.retries) : 1000, wait || 0))
 }
 
 // Closes the viewer's H.264 decoder, if there is one.

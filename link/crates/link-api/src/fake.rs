@@ -1974,6 +1974,7 @@ impl Core for FakeCore {
                     && next.screen_to.is_some()
                 {
                     next.reconnect_to = next.screen_to.clone();
+                    next.reconnect_screen = next.sharing;
                     next.reconnect_sound = next.sound;
                     next.reconnect_speaker = next.sound_to == next.screen_to;
                 }

@@ -873,6 +873,21 @@ impl Client {
         .await
     }
 
+    pub async fn stop_home_connection(&self, id: &DeviceId) -> Result<ShareState, ClientError> {
+        self.call(
+            "PUT",
+            "/v1/screen/share",
+            Some(&ShareRequest {
+                reconnect: Some(false),
+                to: Some(id.clone()),
+                sharing: false,
+                sound: None,
+                quality: None,
+            }),
+        )
+        .await
+    }
+
     pub async fn set_screen_speaker(
         &self,
         to: Option<&DeviceId>,

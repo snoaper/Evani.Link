@@ -13,6 +13,28 @@ mod output;
 pub(crate) struct Monitors(Mutex<HashMap<String, Entry>>);
 
 impl Monitors {
+    pub(crate) fn suspend(&self, app: &AppHandle, paused: bool) {
+        let mut changed = Vec::new();
+        {
+            let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            for (name, e) in entries.iter_mut() {
+                if e.paused == paused {
+                    continue;
+                }
+                let Ok(id) = DeviceId::parse(name) else {
+                    continue;
+                };
+                let before = e.mode();
+                e.paused = paused;
+                e.refresh(app, &id, before, false);
+                changed.push(e.snapshot(&id));
+            }
+        }
+        for item in changed {
+            let _ = app.emit("screen-audio", item);
+        }
+    }
+
     pub(crate) fn forget(&self, id: &DeviceId) {
         if let Some(mut entry) = self
             .0
@@ -37,6 +59,7 @@ impl Monitors {
 #[derive(Default)]
 struct Entry {
     views: usize,
+    paused: bool,
     standalone: bool,
     muted: bool,
     output: Option<String>,
@@ -71,7 +94,7 @@ impl Entry {
     }
 
     fn mode(&self) -> Option<bool> {
-        if self.muted || self.blocked || (self.views == 0 && !self.standalone) {
+        if self.paused || self.muted || self.blocked || (self.views == 0 && !self.standalone) {
             None
         } else {
             Some(self.standalone)
@@ -91,6 +114,8 @@ impl Entry {
             self.generation += 1;
             self.status = if self.views == 0 && !self.standalone {
                 "off"
+            } else if self.paused {
+                "waiting"
             } else if self.muted {
                 "muted"
             } else if self.blocked {

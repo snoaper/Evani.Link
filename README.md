@@ -4,7 +4,7 @@
 
 Build **0.7.16** keeps the pointer aligned through the shared edge, accepts drops right on the Mac desktop and shows the incoming thumbnail on Windows. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
-Home puts each sharing switch next to a settings cog. Pair two Windows PCs, two Macs, or a Mac and a PC. Either computer can send and receive.
+Choose **Connect to Mac** or **Connect to PC** on Home. Link remembers your Advanced choices for that pairing and reconnects automatically, including computer sound. Two Windows PCs, two Macs or a Mac and a PC can send and receive.
 
 For a home network, check **More → Settings → Connections** on both computers. **Same network only** keeps internet linking off. A direct connection can still cross the internet if you enable internet linking. Enable **Ask me before each job** if you accept jobs and leave unused sharing switches off. Upgrading keeps existing settings and pairings.
 
@@ -12,7 +12,7 @@ For a home network, check **More → Settings → Connections** on both computer
 
 1. Quit the old tray or menu bar app before updating. Keep your pairings and preferences. On Windows x64, extract the whole ZIP and run **Launch Evani Link.cmd**. On an Apple silicon Mac with macOS 14 or later, move the app to Applications and open that copy. See [Mac setup](link/installer/macos/Start%20here.txt) for updates and permissions.
 2. On the same local network, choose **Add computer** on each. Start on one side and join on the other. Compare the fingerprints on both computers before confirming. Already paired computers reconnect automatically.
-3. On Home, pick the other computer by name. Matching names have a short ID. Choose **Share from** to send devices from here, or **Use from** to receive them here. Choosing a computer or direction gives no permissions.
+3. On Home, pick the other computer by name. Matching names have a short ID. Choose **Connect** for the selected computer. For individual devices, open **Advanced** and choose **Share from** or **Use from**. Choosing a computer or direction alone gives no permissions.
 4. Use the cog beside a switch to change its settings. Use **More** for additional screen, Codex, job and connection controls. Click the Evani.Link name to return Home.
 
 This preview uses the existing preview entitlements. Windows builds are unsigned and use WebView2. The optional installer offers startup and firewall integration. Portable and installed copies share settings. A local Mac build normally has an ad hoc signature and lacks notarization. Verify your source and archive before installing.
@@ -21,15 +21,19 @@ This preview uses the existing preview entitlements. Windows builds are unsigned
 
 - **Picture and sound.** On the sending computer, choose the receiver on Home and turn on **Share from → Screen**. The screen cog lets you choose picture quality and whether to include computer sound. On the receiver, turn on **Use from → Screen**. Link and Evani Live can share the same feed. Mute Link to silence local playback. Use the desktop audio control in Live to mute the stream independently.
 - **Sound alone.** With Screen off, turn on **Share from → Computer sound** on the sender and **Use from → Computer sound** on the receiver. To continue after closing a picture, use the sound cog on each end to send and play without a picture. Turn off Computer sound when finished. The speaker feed carries apps, games and alerts from the sending computer’s output. It does not include the separate microphone feed or sound made by the TV itself.
-- **Test Windows sound.** Play an app through the default Windows output. Keep that device selected. Link reads its playback mix and does not add a Windows speaker. On the Windows sender, **Ready for** means the other computer can connect. **Connected · Waiting for sound** means the receiver is listening but Link has no audible samples yet. **Sending audio** appears after Link sends samples with a signal. If the receiver still shows a previous failure, use its sound cog and **Retry sound**. Check the Windows app’s output assignment in Volume mixer if the link is quiet.
+- **Test Windows sound.** Play an app through the default Windows output. Keep that device selected. Link reads its playback mix and does not add a Windows speaker. On the Windows sender, **Ready for** means the other computer can connect. **Connected · Waiting for sound** means the receiver is listening but Link has no audible samples yet. **Sending audio** appears after Link sends samples with a signal. Link retries automatically while playback is selected. **Retry sound** also requests an immediate attempt. Check the Windows app’s output assignment in Volume mixer if the link is quiet.
 - On a Mac, allow system audio capture in macOS when asked. On the receiver, use the **Computer sound** cog to choose **Play through**. Pick built-in speakers or headphones just for Link, or keep the system default. Link remembers this choice for each computer. On Windows, keep a working playback device selected even if the display has no speakers. If Link pauses a return feed to prevent echo, use one direction at a time.
-- Home remembers your preferences. New screen and speaker grants end when the sending agent quits. Existing combined **Allow peripherals** grants stay separate. Check **Screens** for current watchers. Under **Share from**, **Share resources** lets paired computers run approved jobs here. Its cog opens Settings. Switching jobs off and on keeps your approval rules and limits.
+- Home remembers your preferences. Temporary screen and speaker grants end when the sending agent quits. A saved Home connection resumes its selected devices. Existing combined **Allow peripherals** grants stay separate. Check **Screens** for current watchers. Under **Share from**, **Share resources** lets paired computers run approved jobs here. Its cog opens Settings. Switching jobs off and on keeps your approval rules and limits.
 
-## Use Simplified sharing
+## Connect once and keep your choices
 
-On Home or in Settings, choose the intended paired computer and click **Simplified**. Do this once on each computer on the home network. Each click enables both keyboard directions, clipboard, screen with computer sound, and supported camera and microphone sharing on that computer. Finish any system permission prompts locally. Check Home for any device that could not start. Stop individual features with their switches. Screen and speaker grants end when Link quits. Switching views, opening Settings and selecting another computer never grants access.
+On Home, pick a paired computer and choose **Connect**. The first connection offers keyboard and mouse, file and website drags, clipboard, screen, sound, camera and microphone. To choose only some of these, open **Advanced** first. A computer can offer only its own devices. The first time you share in the other direction, make that choice on the other computer too. Operating system permissions remain local.
 
-While you control the other desktop in Simplified, Link plays its shared computer sound here. Returning stops that extra feed. Existing players, manual speaker settings, mutes and feedback protection take priority. The microphone can follow the pointer when the virtual input is installed and available. Call apps still need to choose their camera and microphone. Job approvals and temporary Codex control stay separate.
+**Advanced** saves each switch as you change it. **Disconnect** stops the connection and keeps your selection for the next **Connect**. **Enable all** explicitly replaces a custom selection. Pairing, selecting a computer, opening settings or losing the link cannot turn on a device you switched off. Job approvals, the independent resource switch and temporary Codex control stay separate.
+
+Link restores a remembered screen and sound connection only to the same trusted pairing on your home network. Pause suspends it. Unpairing removes the connection. For a separate speaker, enable **Computer sound** in the appropriate direction. Link waits for the selected output and retries after a dropout, even if it takes more than 30 seconds. Stopping or muting the player takes priority.
+
+With full sharing, computer sound follows keyboard and mouse handoffs. Manual speaker choices and feedback protection take priority. Microphone and camera previews stay temporary. Call apps still need to select their microphone and camera.
 
 ## Use one keyboard and mouse
 
@@ -103,7 +107,7 @@ With both apps and the local plugin updated, ask Codex to check a handoff while 
 
 ## Install later updates
 
-In **More → Settings → Updates, results and space**, turn on **Automatically download signed GitHub updates**. Link checks at startup and every six hours. **Install and reopen Link automatically when idle** also applies the update. Otherwise downloads wait for Quit or a separate update request. **Update and reopen** handles a single update locally. Link waits for control, active transfers, jobs and media sessions to finish. A restart ends temporary screen and speaker grants.
+In **More → Settings → Updates, results and space**, turn on **Automatically download signed GitHub updates**. Link checks at startup and every six hours. **Install and reopen Link automatically when idle** also applies the update. Otherwise downloads wait for Quit or a separate update request. **Update and reopen** handles a single update locally. Link waits for control, active transfers, jobs and media sessions to finish. A restart ends temporary grants. Saved Home connections return when their paired computer is available.
 
 **Check paired computers** shows the app build running at the other end. **Update** asks that computer to obtain its own latest signed release and restart Link. Codex can do the same with `link_update` and check the new build after reconnection. Screen capture and the temporary Codex control grant are independent. This works over a direct home connection when the receiver allows that computer to use its keyboard and mouse, has enabled signed downloads and has **Ask me before my other computer updates this one** off. If local approval is required, the owner can use **Update and reopen** on that computer.
 

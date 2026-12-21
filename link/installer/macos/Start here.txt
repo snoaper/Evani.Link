@@ -1,5 +1,13 @@
 Evani Link 0.7.0     •     Mac build 0.7.16     •     Apple silicon     •     macOS 14+
 
+Connect once
+
+Choose Connect on Home. Advanced keeps your individual device choices.
+You can choose only the devices you want before connecting. Disconnect
+stops the session and keeps that selection. Link reconnects on your home
+network and resumes the sound you chose. A deliberate Stop or mute is
+respected. Enable all replaces your custom selection.
+
 Sharing a Mac mouse with Windows
 While you control Windows, Link temporarily takes focus on the Mac to
 keep its cursor still and hidden. Push through the shared edge to return
@@ -63,7 +71,7 @@ New installation or a second Mac
 
 Screen, sound and jobs
 
-1. On Home, pick the receiver. Turn on Share from → Screen. The cog
+1. On Home, pick the receiver. In Advanced, turn on Share from → Screen. The cog
    next to Screen sets picture quality and whether to send computer sound.
    On the receiver, turn on Use from → Screen. Mute affects Link speakers.
    Evani Live has its own desktop audio control.
@@ -72,8 +80,8 @@ Screen, sound and jobs
    Computer sound cog to choose speakers for Link under Play through.
    This sends apps, games and alerts. Microphone sharing stays separate.
 3. Approve screen or system audio capture on the sender if macOS asks.
-   Screen and speaker session grants end when Link quits. Your preferences
-   are kept. Check Screens for any other existing permissions and watchers.
+   Saved Home choices resume when your paired computer reconnects.
+   Check Screens for current permissions and watchers.
 4. Share resources allows approved jobs from paired computers. Its cog
    opens Settings. Switching it off and on keeps the saved job limits.
 

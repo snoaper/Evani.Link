@@ -561,12 +561,42 @@ impl Product {
             to,
         } = req;
         let old_target = self.screen_sound.screen_target();
-        if reconnect == Some(true) && (!on || to.is_none()) {
+        if reconnect.is_some() && to.is_none() {
             return Err(ApiError::bad_request("Select one paired home computer."));
+        }
+        let selected = to.as_ref().and_then(convert::endpoint_id);
+        if !on
+            && to.is_some()
+            && (selected.is_none()
+                || old_target.is_some_and(|k| Some(k) != selected)
+                || self
+                    .peripherals
+                    .share_screen
+                    .load(std::sync::atomic::Ordering::SeqCst))
+        {
+            return Err(ApiError::conflict(
+                "conflict",
+                "The selected screen changed.",
+            ));
         }
         let target = match (on, to) {
             (false, _) => None,
-            (true, None) => old_target,
+            (true, None) => {
+                let keep = old_target.or_else(|| self.saved_screen_target());
+                if let Some(key) = keep
+                    && old_target.is_none()
+                {
+                    let st = self.screen_link(&key)?;
+                    if !home_network(&st.path)
+                        || self.paused.load(std::sync::atomic::Ordering::SeqCst)
+                    {
+                        return Err(ApiError::link_not_ready(
+                            "Waiting for your home connection.",
+                        ));
+                    }
+                }
+                keep
+            }
             (true, Some(id)) => {
                 let key = convert::endpoint_id(&id).ok_or_else(ApiError::unknown_peer)?;
                 self.screen_link(&key)?;
@@ -587,8 +617,17 @@ impl Product {
                 .share_screen
                 .load(std::sync::atomic::Ordering::SeqCst);
         let audio = on && sound.unwrap_or(was_active && self.screen_sound.enabled());
+        if !on && reconnect == Some(false) {
+            let key = selected
+                .filter(|k| Some(*k) == self.saved_screen_target())
+                .ok_or_else(|| ApiError::conflict("conflict", "The active connection changed."))?;
+            self.disconnect_home_group(key)?;
+            if self.screen_sound.destination() == Some(key) {
+                self.screen_sound.set_destination(None);
+            }
+        }
         if reconnect.is_some() || on || quality.is_none() {
-            self.remember_share(reconnect, target, audio)?;
+            self.remember_share(reconnect, target.or(selected), on, audio)?;
         }
         if !on || target.is_some() {
             self.input.revoke_codex();

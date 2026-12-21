@@ -11,6 +11,7 @@ const esc = app.slice(app.indexOf('function esc('),app.indexOf('function gb('))
 
 function fixture(local='macos', remote='windows') {
   const calls = []
+  const saved = new Map()
   const peer = {id:'123456789',name:remote + ' computer',os:remote,link:'ready'}
   const status = {device:{os:local,name:'My computer'}}
   const input = {enabled:true, premium:true, capture_ready:true,
@@ -24,6 +25,7 @@ function fixture(local='macos', remote='windows') {
   const node = {contains:()=>false,querySelectorAll:()=>[]}
   const received = {}
   const ctx=vm.createContext({
+    localStorage:{ getItem:k=>saved.has(k)?saved.get(k):null, setItem:(k,v)=>saved.set(k,String(v)) },
     state, screens:{share:{sharing:false,sound:false}},viewer:{id:null},QUALITIES:[['best','Best quality'],['balanced','Balanced']],loadShare(){}, dismissed:new Set(), kvm:{input,clip:{peers:[]}},window:{addEventListener(){}},
     document:{activeElement:null},$:()=>node,show:screen=>{state.screen=screen},toast(){},
     async api(method,path,body) {
@@ -48,8 +50,19 @@ function fixture(local='macos', remote='windows') {
         return input
       }
       if(path==='/v1/screen/share'){
-        if(body)Object.assign(ctx.screens.share,{sharing:body.sharing,sound:body.sound,screen_to:{id:body.to}})
+        if(body) {
+          const s=ctx.screens.share
+          if(body.reconnect!==undefined)s.reconnect_to=body.reconnect?{id:body.to}:null
+          Object.assign(s,{sharing:body.sharing,sound:body.sound,screen_to:body.sharing?{id:body.to || s.screen_to?.id}:null})
+          if(s.reconnect_to)Object.assign(s,{reconnect_screen:s.sharing,reconnect_sound:s.sound,reconnect_speaker:!!s.sound_to})
+        }
         return ctx.screens.share
+      }
+      if(path==='/v1/screen/sound'){
+        const s=ctx.screens.share
+        s.sound_to=body.to?{id:body.to}:null
+        if(!body.temporary)s.reconnect_speaker=!!body.to
+        return s
       }
       if(path==='/v1/mic/setup'){
         if(body?.action==='choose')Object.assign(rows.micSetup.preferences,{input:body.input,follow:body.follow,mouse:body.mouse})
@@ -638,7 +651,8 @@ test('Simplified targets this pairing and never grants Codex or changes job appr
   const i=f.input.peers[0]
   i.allowed=false
   i.sharing={keyboard:false,clipboard:false}
-  assert.match(f.view(),/>Simplified<\/button>/)
+  assert.match(f.view(),/>Enable all<\/button>/)
+  assert.match(f.ctx.simplifiedButton(true),/>Simplified<\/button>/)
   assert.deepEqual(f.calls(),[])
   await f.ctx.simplified(f.peer.id)
   assert.equal(f.model.error,'')
@@ -721,4 +735,97 @@ test('Paired updates show the reported build and offer a request only to an elig
     assert.doesNotMatch(html, /data-update-peer|<settings>/)
     if(!update) assert.doesNotMatch(html,/0\.7\.0/)
   }
+})
+
+
+test('Connect remembers only the exact Advanced selections on this pairing',async()=>{
+  const f=fixture('windows','macos')
+  const id=f.peer.id
+  f.ctx.onScreenEvent=e=>{f.ctx.screens.share=e.share}
+  f.input.peers[0].place='home'
+  f.peer.paired_unix=32
+  const press=home=>f.ctx.homeClick({dataset:{home,target:id}})
+  assert.match(f.view(),/Connect to Mac/)
+  assert.match(f.view(),/id="home-advanced" hidden/)
+  assert.deepEqual(f.calls(),[])
+  await press('advanced')
+  assert.doesNotMatch(f.view(),/id="home-advanced" hidden/)
+  await f.click(null,'keyboard',true)
+  await f.click(null,'send-sound')
+  assert.equal(f.ctx.screens.share.reconnect_to.id,id)
+  assert.equal(f.ctx.screens.share.sound_to.id,id)
+  assert.equal(f.ctx.screens.share.sharing,false)
+  await press('advanced')
+  await press('disconnect')
+  assert.equal(f.model.error,'')
+  assert.equal(f.ctx.screens.share.reconnect_to,null)
+  assert.equal(f.ctx.screens.share.sound_to,null)
+  assert.match(f.view(),/last Advanced settings/)
+  await press('advanced')
+  assert.match(f.view(),/Saved for the next connection/)
+  assert.match(f.view(),/aria-checked="true" data-toggle="send-sound"/)
+  assert.match(f.view(),/aria-checked="false" data-toggle="camera"/)
+  const idle=f.calls().length
+  await f.click(null,'camera')
+  assert.equal(f.ctx.readChoices(id).camera,true)
+  await f.click(null,'camera',true)
+  assert.equal(f.ctx.readChoices(id).camera,false)
+  assert.equal(f.calls().length,idle,'editing a disconnected selection did not activate any device')
+  await press('advanced')
+  const before=f.calls().length
+  await press('connect')
+  assert.equal(f.model.error,'')
+  assert.equal(f.ctx.screens.share.sharing,false)
+  assert.equal(f.ctx.screens.share.sound_to.id,id)
+  assert.equal(f.input.peers[0].sharing.keyboard,false)
+  assert.equal(f.input.peers[0].sharing.clipboard,true)
+  const writes=f.calls().slice(before)
+  assert.ok(!writes.some(([p,b])=>p==='/v1/peripherals/media' || b.share?.device==='keyboard' ||
+    p==='/v1/mic/setup'||p==='/v1/open'||p==='/v1/input/codex'))
+  assert.ok(writes.some(([p,b])=>p==='/v1/screen/share' && b.sharing===false && b.reconnect===true))
+  assert.equal(f.ctx.readChoices(id).speaker,true)
+  f.peer.paired_unix++
+  assert.equal(f.ctx.readChoices(id),null)
+})
+
+test('Dropped speaker connections restore once and remain muted or stopped by choice',async()=>{
+  const f=fixture('macos','windows')
+  const id=f.peer.id
+  f.input.peers[0].place='home'
+  f.ctx.onScreenEvent=e=>{f.ctx.screens.share=e.share}
+  f.view()
+  const actions=[]
+  let playing=false
+  f.ctx.TAURI.core.invoke=async (name,{action})=>{
+    if(name!=='screen_audio')return
+    actions.push(action)
+    if(action==='listen')playing=true
+    if(action==='stop')playing=false
+    return {id,status:playing?'playing':'off',standalone:playing,viewing:false,muted:false}
+  }
+  f.ctx.rememberAudio(id,'listen',true)
+  f.peer.link='reconnecting'
+  f.ctx.restoreHomeSound()
+  assert.equal(actions.length,0)
+  f.peer.link='ready'
+  f.ctx.restoreHomeSound()
+  f.ctx.restoreHomeSound()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(actions,['status','listen'])
+  f.ctx.restoreHomeSound()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(actions,['status','listen'])
+  await f.click(null,'play-sound',true)
+  f.ctx.restoreHomeSound()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(actions,['status','listen','stop'])
+  f.ctx.rememberAudio(id,'listen',true)
+  f.ctx.screenPreference('muted.'+id,false,true)
+  f.ctx.restoreHomeSound()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(playing,false)
+  f.ctx.screenPreference('muted.'+id,false,false)
+  f.input.peers[0].place='internet'
+  f.ctx.restoreHomeSound()
+  assert.equal(playing,false)
 })

@@ -6,6 +6,11 @@ test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64 || {
     exit 1
 }
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
+if [ "${GITHUB_REF:-}" = refs/heads/codex/mac-release-check ] && [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+    cd "$root"
+    python3 link/scripts/check-published-upgrades.py
+    exit
+fi
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/link/target}"
 cd "$root/link"

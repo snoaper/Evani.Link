@@ -348,14 +348,14 @@ fn on_event(s: &TapShared, ty: CGEventType, e: &CGEvent) -> CallbackResult {
         e.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == INJECTED_MARK as i64;
     let grabbing = s.grabbing.load(Ordering::Acquire);
     if matches!(ty, CGEventType::LeftMouseDown | CGEventType::LeftMouseUp)
-        && (injected || !grabbing || ty == CGEventType::LeftMouseUp)
+        && (injected || !grabbing || matches!(ty, CGEventType::LeftMouseUp))
     {
         let p = e.location();
         // SAFETY: queues coordinates only. Track a press from either physical
         // mouse, including a press injected by a paired Windows controller.
         unsafe {
             el_tab_button(
-                ty == CGEventType::LeftMouseDown,
+                matches!(ty, CGEventType::LeftMouseDown),
                 p.x.round() as i32,
                 p.y.round() as i32,
             )

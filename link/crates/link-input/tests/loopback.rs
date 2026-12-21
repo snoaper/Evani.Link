@@ -1,7 +1,14 @@
 //! Shared keyboard and mouse end to end on this PC: two input services over a real
 //! QUIC connection between two Iroh endpoints on 127.0.0.1. Input is synthetic
-//! (a test source and a recording sink); the real mouse, keyboard and clipboard are
-//! never touched, and no system hook is installed.
+//! (a test source and a recording sink). The explicitly ignored browser test
+//! uses a native source on a disposable Windows Sandbox desktop only.
+
+#[cfg(windows)]
+#[path = "support/browser_guest.rs"]
+mod browser_guest;
+#[cfg(windows)]
+#[path = "support/edge.rs"]
+mod edge;
 
 use std::{
     collections::HashMap,
@@ -220,6 +227,17 @@ fn make_on(
     staging: PathBuf,
     screens: Screens,
 ) -> Side_ {
+    make_with_system(name, peer, shelf, staging, screens, None)
+}
+
+fn make_with_system(
+    name: &str,
+    peer: EndpointId,
+    shelf: Shelf,
+    staging: PathBuf,
+    screens: Screens,
+    system: Option<System>,
+) -> Side_ {
     let source = SyntheticSource::new(screens.clone());
     let sink = RecordingSink::new(screens);
     let clip = MemoryClipboard::default();
@@ -241,12 +259,12 @@ fn make_on(
         slow_files: AtomicU64::new(0),
         free: AtomicU64::new(u64::MAX),
     });
-    let sys = System {
+    let sys = system.unwrap_or_else(|| System {
         source: Arc::new(source.clone()),
         sink: Arc::new(sink.clone()),
         clipboard: Arc::new(clip.clone()),
         drag: Arc::new(drag.clone()),
-    };
+    });
     let svc = InputService::new(InputConfig::new(name), sys, host.clone());
     Side_ {
         svc,
@@ -271,6 +289,16 @@ async fn pair_on(sa: Screens, sb: Screens) -> Pair {
     let shelf: Shelf = Arc::default();
     let a = make_on("Laptop", eb.id(), shelf.clone(), dir.path().join("a"), sa);
     let b = make_on("Desk", ea.id(), shelf, dir.path().join("b"), sb);
+    connect_pair(ea, eb, dir, a, b).await
+}
+
+async fn connect_pair(
+    ea: Endpoint,
+    eb: Endpoint,
+    dir: tempfile::TempDir,
+    a: Side_,
+    b: Side_,
+) -> Pair {
     // B must be accepting while A connects (the handshake needs both sides).
     let eb2 = eb.clone();
     let accept = tokio::spawn(async move { eb2.accept().await.unwrap().await.unwrap() });

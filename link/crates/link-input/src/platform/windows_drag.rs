@@ -564,8 +564,62 @@ pub(super) fn files_of(data: &IDataObject) -> Option<Vec<PathBuf>> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AddressFormat {
+    Wide,
+    Mozilla,
+    Narrow,
+    UriList,
+}
+
+fn web_payload(bytes: &[u8], format: AddressFormat) -> Option<String> {
+    use AddressFormat::*;
+    let text = match format {
+        Wide | Mozilla => {
+            let units: Vec<_> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| u16::from_le_bytes(*p))
+                .take_while(|&n| n != 0)
+                .collect();
+            String::from_utf16(&units).ok()?
+        }
+        Narrow | UriList => {
+            let bytes = bytes.split(|&v| v == 0).next()?;
+            if matches!(format, Narrow) && !bytes.is_ascii() {
+                return None;
+            }
+            std::str::from_utf8(bytes).ok()?.to_owned()
+        }
+    };
+    let address = match format {
+        // The second line of a Firefox URL is the title, never an address.
+        Mozilla => text.lines().next()?,
+        UriList => {
+            let mut urls = text
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.starts_with('#'));
+            let url = urls.next()?;
+            if urls.next().is_some() {
+                return None;
+            }
+            url
+        }
+        _ => &text,
+    };
+    crate::website::checked(address)
+}
+
 fn website_of(data: &IDataObject) -> Option<String> {
-    for name in [w!("UniformResourceLocatorW"), w!("text/x-moz-url")] {
+    // Read only explicitly advertised web drag formats, never generic text.
+    for (name, kind) in [
+        (w!("UniformResourceLocatorW"), AddressFormat::Wide),
+        (w!("text/x-moz-url"), AddressFormat::Mozilla),
+        (w!("text/uri-list"), AddressFormat::UriList),
+        (w!("UniformResourceLocator"), AddressFormat::Narrow),
+    ] {
         let fmt = FORMATETC {
             cfFormat: format_id(name),
             ptd: std::ptr::null_mut(),
@@ -585,18 +639,34 @@ fn website_of(data: &IDataObject) -> Option<String> {
         let Some(bytes) = bytes else {
             continue;
         };
-        let utf16: Vec<_> = bytes
-            .chunks_exact(2)
-            .map(|p| u16::from_le_bytes([p[0], p[1]]))
-            .take_while(|&n| n != 0)
-            .collect();
-        if let Ok(text) = String::from_utf16(&utf16)
-            && let Some(value) = text.lines().next().and_then(crate::website::checked)
-        {
+        if let Some(value) = web_payload(&bytes, kind) {
             return Some(value);
         }
     }
     None
+}
+
+#[test]
+fn web_formats_carry_a_single_url_and_leave_titles_behind() {
+    use AddressFormat::*;
+    let site = "https://example.org/a%20b?x=1&z=2#page";
+    let wide = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    for (bytes, kind) in [
+        (wide(&format!("{site}\0")), Wide),
+        (wide(&format!("{site}\r\nTab title\0")), Mozilla),
+        (format!("# title\r\n{site}\r\n").into_bytes(), UriList),
+        (format!("{site}\0").into_bytes(), Narrow),
+    ] {
+        assert_eq!(web_payload(&bytes, kind).as_deref(), Some(site));
+    }
+    assert!(web_payload(b"https://example.org/a\nhttps://example.org/b", UriList).is_none());
+    assert!(web_payload(b"file:///private", Narrow).is_none());
+    assert!(web_payload(&wide("javascript:none\nTitle"), Mozilla).is_none());
+    assert!(web_payload(&wide("https://name:secret@example.org"), Wide).is_none());
 }
 
 impl IDropTarget_Impl for Catcher_Impl {
@@ -1942,10 +2012,13 @@ impl OleDrag {
 
 impl FileDrag for OleDrag {
     fn tab_drag(&self) -> bool {
-        super::tab::active()
+        super::tab::active() || super::tab::pending()
     }
     fn open_website(&self, address: &str) -> bool {
         crate::website::open(address)
+    }
+    fn preview_website(&self, host: &str) -> Option<Box<dyn Send + Sync>> {
+        preview::website(host)
     }
     fn supported(&self) -> bool {
         true

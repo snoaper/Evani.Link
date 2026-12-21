@@ -15,6 +15,14 @@ or use Control+Option+Esc. Your previous app regains focus unless you
 selected another app. A Windows sender or receiver on 0.7.12 or later
 can stay connected to this build.
 
+Browser tabs and links
+Hold a tab or web link, push through the edge and wait for the site
+name beside the pointer. Release to open it in the other computer’s
+default browser. On this Mac that is Safari if you have selected Safari
+as your default. Press Esc or cross back while holding to cancel.
+The original tab stays open with its own sign-ins and form data. If a
+browser only moves the window, drag a link from its address bar.
+
 Receiving files from Windows
 Hold the file across the edge and release directly on the Mac desktop.
 Link copies to a recognised Finder folder if you drop there. Other

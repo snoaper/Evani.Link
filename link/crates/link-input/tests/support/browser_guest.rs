@@ -1,0 +1,205 @@
+//! Position two in a disposable Windows guest. An emulated Mac controls
+//! an actual Edge window over Link, tears off a tab, and receives it back.
+use super::*;
+use link_input::{
+    InputSink, Os,
+    platform::{
+        windows::{HookSource, SendInputSink},
+        windows_drag::OleDrag,
+    },
+    proto::Button,
+};
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+};
+use windows::Win32::{
+    System::{Com::*, Variant::VARIANT},
+    UI::{Accessibility::*, WindowsAndMessaging::*},
+};
+
+fn stage(name: &str) {
+    eprintln!("Tab handoff test: {name}");
+    // Keep progress visible in the isolated guest even if a native dialog
+    // holds a browser window open after an assertion.
+    if edge::in_guest() {
+        let _ = std::fs::write(r"C:\evani\out\tab-stage.txt", name);
+    }
+}
+
+fn test_page() -> String {
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let address = format!(
+        "http://{}/work%20item?first=a&second=b#detail",
+        socket.local_addr().unwrap()
+    );
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(30) {
+            let Ok((mut client, _)) = socket.accept() else {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            };
+            client
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut data = [0; 2048];
+            let n = client.read(&mut data).unwrap_or_default();
+            if !data[..n].starts_with(b"GET /work%20item?first=a&second=b HTTP/") {
+                continue;
+            }
+            let page = "<!doctype html><title>Link tab source</title><p id='detail'>Test</p>";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{page}",
+                page.len()
+            );
+            client.write_all(response.as_bytes()).unwrap();
+            return;
+        }
+    });
+    address
+}
+
+fn find_tab() -> (i32, i32) {
+    assert!(edge::in_guest());
+    // SAFETY: this test thread owns its COM client. Only the test tab in
+    // this disposable profile is eligible. No page contents are inspected.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        let client =
+            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                .unwrap();
+        let condition = client
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_TabItemControlTypeId.0),
+            )
+            .unwrap();
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(300));
+            let Ok(root) = client.ElementFromHandle(GetForegroundWindow()) else {
+                continue;
+            };
+            let Ok(items) = root.FindAll(TreeScope_Descendants, &condition) else {
+                continue;
+            };
+            for i in 0..items.Length().unwrap_or_default() {
+                let Ok(tab) = items.GetElement(i) else {
+                    continue;
+                };
+                if !tab
+                    .CurrentName()
+                    .unwrap_or_default()
+                    .to_string()
+                    .contains("Link tab source")
+                {
+                    continue;
+                }
+                let r = tab.CurrentBoundingRectangle().unwrap();
+                if r.right > r.left && r.bottom > r.top {
+                    return ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                }
+            }
+        }
+        panic!("Edge did not show the loaded test page");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "real native tab and hooks on the disposable Windows Sandbox desktop only"]
+async fn sandbox_edge_tab_returns_to_the_mouse_owner_through_link() {
+    assert!(edge::in_guest(), "requires Windows Sandbox");
+    stage("starting loopback endpoints");
+    let ea = tokio::time::timeout(Duration::from_secs(12), endpoint())
+        .await
+        .unwrap();
+    let eb = tokio::time::timeout(Duration::from_secs(12), endpoint())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let shelf: Shelf = Arc::default();
+    let a = make("Mac", eb.id(), shelf.clone(), dir.path().join("a"));
+    let sink = Arc::new(SendInputSink::new());
+    let windows = System {
+        source: Arc::new(HookSource::new()),
+        sink: sink.clone(),
+        clipboard: Arc::new(MemoryClipboard::default()),
+        drag: Arc::new(OleDrag::new()),
+    };
+    let b = make_with_system(
+        "PC",
+        ea.id(),
+        shelf,
+        dir.path().join("b"),
+        sink.screens(),
+        Some(windows),
+    );
+    stage("connecting endpoints");
+    let p = tokio::time::timeout(Duration::from_secs(15), connect_pair(ea, eb, dir, a, b))
+        .await
+        .unwrap();
+    let mut cfg = p.a.svc.config();
+    cfg.os = Os::Mac;
+    p.a.svc.set_config(cfg);
+    let mut cfg = p.b.svc.config();
+    cfg.os = Os::Windows;
+    p.b.svc.set_config(cfg);
+    stage("starting the guest mouse listener");
+    turn_on(&p);
+    until("ready", 5000, || {
+        peer_state(&p.a.svc) == Some(PeerState::Ready)
+    })
+    .await;
+    stage("loading the local test tab");
+    let temp = tempfile::tempdir().unwrap();
+    let url = test_page();
+    let mut browser = edge::sandbox_browser(&temp.path().join("guard"))
+        .arg(format!("--user-data-dir={}", temp.path().display()))
+        .args([url.as_str(), "about:blank"])
+        .spawn()
+        .unwrap();
+    let tab = std::thread::spawn(find_tab).join().unwrap();
+    stage("controlling Windows with the paired mouse");
+    cross(&p).await;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    sink.warp(tab.0, tab.1);
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let press = |down| {
+        p.a.source.feed(Captured::Button {
+            button: Button::Left,
+            down,
+        })
+    };
+    stage("tearing off the tab");
+    press(true);
+    tokio::time::sleep(Duration::from_millis(130)).await;
+    for i in 0..90 {
+        if !p.a.source.grabbed() {
+            break;
+        }
+        p.a.source.move_by(-16, if i < 8 { 16 } else { 0 });
+        tokio::time::sleep(Duration::from_millis(17)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    println!(
+        "Dragged native Edge tab from {tab:?}, Windows cursor {:?}, controller grabbed {}, return badge {:?}",
+        sink.cursor(),
+        p.a.source.grabbed(),
+        p.a.drag.website_badge.lock().unwrap()
+    );
+    assert!(p.a.drag.opened.lock().unwrap().is_empty());
+    let badge = p.a.drag.website_badge.lock().unwrap().clone();
+    stage("releasing on the controller");
+    press(false);
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    let _ = browser.kill();
+    let _ = browser.wait();
+    stage("checking the returned website");
+    assert_eq!(badge.as_deref(), Some("127.0.0.1"));
+    assert!(!p.a.source.grabbed());
+    assert_eq!(p.a.drag.opened.lock().unwrap().as_slice(), [url]);
+    assert!(p.a.drag.website_badge.lock().unwrap().is_none());
+    stage("verified");
+    println!("A paired mouse picked up a loaded Edge tab. Exact URL delivered once on release.");
+}

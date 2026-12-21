@@ -512,7 +512,10 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             let Some(s) = c.as_ref() else { return false };
             s.last_event.store(tick_ms(), Ordering::Relaxed);
             if matches!(wparam.0 as u32, WM_LBUTTONDOWN | WM_LBUTTONUP) {
-                super::tab::button(wparam.0 as u32 == WM_LBUTTONDOWN, m.pt);
+                // A physical press forwarded to the other computer is not
+                // a press on a tab underneath this computer's hidden cursor.
+                let here = m.dwExtraInfo == INJECTED_MARK || !s.grabbing.load(Ordering::Acquire);
+                super::tab::button(here && wparam.0 as u32 == WM_LBUTTONDOWN, m.pt);
             }
             if m.dwExtraInfo == INJECTED_MARK {
                 return false;
@@ -901,6 +904,7 @@ impl InputSource for HookSource {
                 let _ = t.join();
             }
         }
+        super::tab::button(false, POINT::default());
     }
 
     fn set_grab(&self, grab: Option<Grab>) {

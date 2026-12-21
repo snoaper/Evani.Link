@@ -260,6 +260,18 @@ def extract(path, folder, version):
     return app
 
 
+def check_entitlements(binary):
+    # codesign defaults to a human-readable description of DER entitlements.
+    # Request a machine-readable plist, keeping diagnostics off the data stream.
+    data = subprocess.run(
+        ["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", str(binary)],
+        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.strip()
+    expected = (plistlib.loads((MAC / "agent.entitlements").read_bytes())
+                if binary.name == "evani-link-agent" else {})
+    actual = plistlib.loads(data) if data else {}
+    require(actual == expected, f"Unexpected hardened runtime entitlements for {binary.name}")
+
+
 def check_bundle(app):
     check_identity(app, "app.evani.link")
     for tool in PACK["PROGRAMS"]:
@@ -267,12 +279,8 @@ def check_bundle(app):
         subprocess.run(["/usr/bin/lipo", str(binary), "-verify_arch", "arm64"], check=True)
         if tool != "evani-link-tray":
             check_identity(binary, "app.evani.link." + tool)
-        entitlements = subprocess.run(
-            ["/usr/bin/codesign", "-d", "--entitlements", "-", str(binary)],
-            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
-        expected = plistlib.loads((MAC / "agent.entitlements").read_bytes()) if tool == "evani-link-agent" else {}
-        require((plistlib.loads(entitlements) if entitlements else {}) == expected,
-                f"Unexpected hardened runtime entitlements for {tool}")
+        check_entitlements(binary)
+    print("Verified the app and five helper identities and entitlements.")
     pkg = app / "Contents/Resources" / MIC
     report = output("/usr/sbin/pkgutil", "--check-signature", str(pkg))
     require("Developer ID Installer:" in report and f"({TEAM})" in report,

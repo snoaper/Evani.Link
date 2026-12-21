@@ -86,6 +86,26 @@ class DistributionTests(unittest.TestCase):
             self.assertIn("1.2.840.113635.100.6.1.13", command[-2])
             self.assertIn(release.TEAM, command[-2])
 
+    def test_codesign_needs_xml_and_only_the_agent_takes_media_entitlements(self):
+        agent = self.root / "evani-link-agent"
+        tray = self.root / "evani-link-tray"
+        media = (release.MAC / "agent.entitlements").read_bytes()
+        with patch.object(release.subprocess, "run") as run:
+            run.return_value = CompletedProcess([], 0, stdout=media)
+            release.check_entitlements(agent)
+            run.assert_called_once_with(
+                ["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", str(agent)],
+                check=True, stdout=release.subprocess.PIPE, stderr=release.subprocess.PIPE)
+            with self.assertRaisesRegex(ValueError, "evani-link-tray"):
+                release.check_entitlements(tray)
+            run.return_value = CompletedProcess([], 0, stdout=b"")
+            release.check_entitlements(tray)
+            with self.assertRaisesRegex(ValueError, "evani-link-agent"):
+                release.check_entitlements(agent)
+            run.return_value = CompletedProcess([], 0, stdout=b"[Dict]\n [Key] text only")
+            with self.assertRaises(plistlib.InvalidFileException):
+                release.check_entitlements(tray)
+
     def test_future_updates_must_satisfy_both_previous_signing_requirements(self):
         old, new = self.root / "old.app", self.root / "new.app"
         for app in old, new:

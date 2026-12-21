@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+#Requires -Version 7.5
 # Sign with the current Windows user's certificate store. GitHub only builds
 # the payloads and verifies public artifacts. No PFX or signing key in CI.
 [CmdletBinding()]

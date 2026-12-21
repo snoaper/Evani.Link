@@ -21,7 +21,7 @@ $repo = 'snoaper/Evani.Link'
 $commit = git -C $root rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $MacVerificationRun -le 0) { throw 'Expected a verified release commit.' }
 $run = gh api "repos/$repo/actions/runs/$MacVerificationRun" | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $run.head_sha -notmatch '^[0-9a-f]{40}
+if ($LASTEXITCODE -ne 0 -or $run.head_sha -notmatch '^[0-9a-f]{40}$' -or $run.conclusion -ne 'success' -or
     $run.event -ne 'workflow_dispatch' -or $run.actor.login -ne 'snoaper' -or
     $run.path -ne '.github/workflows/mac-preview.yml' -or $run.head_repository.full_name -ne $repo) {
     throw 'Expected a successful Mac verification on this commit.'
@@ -56,54 +56,6 @@ try {
     $digestFile = Join-Path $receipt 'mac-verification.zip.sha256'
     if (Test-Path -LiteralPath $digestFile -PathType Leaf) { Remove-Item -LiteralPath $digestFile }
     if (!(Get-ChildItem -LiteralPath $receipt -Force)) { [IO.Directory]::Delete($receipt) }
-}
-$sign = @'
-const fs = require('node:fs')
-const crypto = require('node:crypto')
-const key = crypto.createPrivateKey({key: Buffer.from(fs.readFileSync(0,'utf8').trim(),'base64'),type:'pkcs8',format:'der'})
-const pub = crypto.createPublicKey(key).export({format:'der',type:'spki'}).subarray(-32).toString('hex')
-if (pub !== process.argv[1]) throw new Error('Public key mismatch')
-const body = Buffer.from(process.argv[2], 'base64')
-const signature = crypto.sign(null, body, key)
-if (!crypto.verify(null,body,crypto.createPublicKey(key),signature)) throw new Error('Signature error')
-process.stdout.write(signature.toString('hex'))
-'@
-foreach ($platform in $packages.Keys) {
-    $package = Get-Item -LiteralPath (Join-Path $Directory $packages[$platform])
-    $hash = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($platform -eq 'macos-arm64' -and $proof.sha256 -ne $hash) { throw 'Verified package changed.' }
-    $content = @('Evani.Link release 1',$version,$platform,$package.Length,$hash) -join [char]10
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($content))
-    $key = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($keyPath),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
-    try {
-        $signature = [Convert]::ToBase64String($key) | node -e $sign $public $encoded
-        if ($LASTEXITCODE -ne 0 -or $signature -notmatch '^[0-9a-f]{128}$') { throw 'Unable to sign.' }
-    } finally { [Array]::Clear($key,0,$key.Length) }
-    $manifest = Join-Path $package.DirectoryName "evani-link-$platform.txt"
-    [IO.File]::WriteAllText($manifest, ($content+[char]10+$signature), [Text.Encoding]::ASCII)
-    [IO.File]::WriteAllText($package.FullName+'.sha256', "$hash  $($package.Name)"+[char]10, [Text.Encoding]::ASCII)
-    Write-Output "Signed $($package.Name)"
-} -or $run.conclusion -ne 'success' -or
-    $run.event -ne 'workflow_dispatch' -or $run.actor.login -ne 'snoaper' -or
-    $run.path -ne '.github/workflows/mac-preview.yml' -or $run.head_repository.full_name -ne $repo) {
-    throw 'Expected a successful Mac verification on this commit.'
-}
-$receipt = Join-Path ([IO.Path]::GetTempPath()) ('evani-mac-proof-' + [guid]::NewGuid().ToString('N'))
-$null = New-Item -ItemType Directory -Path $receipt
-$proofFile = Join-Path $receipt 'mac-proof.json'
-try {
-    gh run download $MacVerificationRun --repo $repo --name mac-distribution-proof --dir $receipt
-    if ($LASTEXITCODE -ne 0) { throw 'Missing verified Mac distribution receipt.' }
-    $proof = Get-Content -Raw -LiteralPath $proofFile | ConvertFrom-Json
-    $team = (Get-Content -Raw -LiteralPath (Join-Path $root 'installer/macos/developer-team.txt')).Trim()
-    $mac = Get-FileHash -LiteralPath (Join-Path $Directory $packages['macos-arm64']) -Algorithm SHA256
-    if ($proof.sha256 -ne $mac.Hash -or $proof.commit -ne $commit -or $proof.version -ne $version -or
-        $proof.team -cne $team -or $proof.notarized -isnot [bool] -or !$proof.notarized) {
-        throw 'Mac verification did not cover this release, team and archive.'
-    }
-} finally {
-    if (Test-Path -LiteralPath $proofFile -PathType Leaf) { Remove-Item -LiteralPath $proofFile }
-    [IO.Directory]::Delete($receipt)
 }
 $sign = @'
 const fs = require('node:fs')

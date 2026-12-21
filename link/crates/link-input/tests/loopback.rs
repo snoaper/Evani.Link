@@ -1640,6 +1640,13 @@ async fn mac_separate_keyboard_follows_only_the_active_saved_mouse_pair() {
     .await;
     assert!(!p.b.source.grabbed());
     assert!(p.b.source.log.lock().unwrap().parked);
+    // Choosing or changing the microphone must leave the paired keyboard
+    // and the physical pointer exactly where the user last placed them.
+    p.b.svc.reset_idle_pointer();
+    p.a.svc.reset_idle_pointer();
+    assert_eq!(p.b.svc.idle_pointer(None), None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(p.b.source.log.lock().unwrap().desk_keyboard);
     p.b.source.key(Key::A, true);
     p.b.source.key(Key::A, false);
     until("typing at cursor", 2000, || {

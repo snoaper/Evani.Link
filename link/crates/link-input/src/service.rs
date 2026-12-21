@@ -507,10 +507,20 @@ struct Activity {
     websites: AtomicUsize,
     // None before first handoff. Some(None) means the local desktop.
     location: Mutex<Option<Option<EndpointId>>>,
+    // The optional microphone gate has its own user-selected fallback.
+    // Editing it must never move the keyboard or invalidate a desk grant.
+    mic_location: Mutex<Option<Option<EndpointId>>>,
     /// Only the two desktops that actually exchanged control can change
     /// physical ownership without another crossing.
     last_pair: Mutex<Option<EndpointId>>,
     keyboard_pair: Mutex<Option<EndpointId>>,
+}
+
+impl Activity {
+    fn physical_focus(&self, peer: Option<EndpointId>) -> Option<Option<EndpointId>> {
+        *lock(&self.mic_location) = Some(peer);
+        lock(&self.location).replace(peer)
+    }
 }
 
 struct Inner {
@@ -653,6 +663,9 @@ impl InputService {
         if !cfg.enabled {
             self.revoke_codex();
             self.reset_idle_pointer();
+            *lock(&self.inner.activity.location) = None;
+            *lock(&self.inner.activity.last_pair) = None;
+            *lock(&self.inner.activity.keyboard_pair) = None;
         }
         let was = self.config();
         *self.inner.cfg.write().unwrap_or_else(|p| p.into_inner()) = cfg.clone();
@@ -742,7 +755,7 @@ impl InputService {
     /// The actual last edge return takes precedence over a previously
     /// configured physical selector. Local input wakes a parked receiver.
     pub fn idle_pointer(&self, fallback: Option<EndpointId>) -> Option<EndpointId> {
-        match *lock(&self.inner.activity.location) {
+        match *lock(&self.inner.activity.mic_location) {
             Some(Some(peer)) if self.inner.sys.source.parked() => Some(peer),
             Some(_) => None,
             None => fallback,
@@ -751,9 +764,7 @@ impl InputService {
 
     /// A new local physical-mouse choice takes priority over an old crossing.
     pub fn reset_idle_pointer(&self) {
-        *lock(&self.inner.activity.location) = None;
-        *lock(&self.inner.activity.last_pair) = None;
-        *lock(&self.inner.activity.keyboard_pair) = None;
+        *lock(&self.inner.activity.mic_location) = None;
     }
 
     pub fn status(&self) -> Status {
@@ -1544,7 +1555,7 @@ impl Brain {
 
     fn local_focus(&mut self, inner: &Inner) {
         self.end_keyboard(inner);
-        let previous = lock(&inner.activity.location).replace(None);
+        let previous = inner.activity.physical_focus(None);
         if let Some(Some(peer)) = previous
             && let Some(out) = self.sessions.get(&peer)
             && out.desktop_v3()
@@ -2689,7 +2700,7 @@ impl Brain {
         // Full-screen views return to the explicitly selected mouse owner.
         // Only a physical edge traversal identifies a new idle desktop.
         if !by_hotkey {
-            *lock(&inner.activity.location) = Some(parked.then_some(out.peer));
+            inner.activity.physical_focus(parked.then_some(out.peer));
         }
         inner.activity.crossings.fetch_add(1, Ordering::Relaxed);
         info!("The mouse and keyboard are back on {}.", self.cfg.name);
@@ -3911,7 +3922,7 @@ impl Controlled {
             return None;
         }
         let carry = carry?;
-        *lock(&self.inner.activity.location) = Some(Some(self.peer));
+        self.inner.activity.physical_focus(Some(self.peer));
         self.inner
             .activity
             .crossings
@@ -4243,7 +4254,7 @@ impl Controlled {
         // not warp either pointer, save another layout or revoke sharing.
         self.deactivate();
         self.inner.sys.source.park(false);
-        *lock(&self.inner.activity.location) = Some(None);
+        self.inner.activity.physical_focus(None);
         *lock(&self.inner.activity.last_pair) = Some(self.peer);
         Some(Answer::LocalMouse)
     }
@@ -4316,7 +4327,7 @@ impl Controlled {
         // over is called off).
         // Hide this receiver until entry or physical input here. Do not
         // keep a resize cursor on the shared edge when the hand moves back.
-        *lock(&self.inner.activity.location) = Some(Some(self.peer));
+        self.inner.activity.physical_focus(Some(self.peer));
         self.inner
             .activity
             .crossings
@@ -4378,8 +4389,10 @@ impl Controlled {
                     .crossings
                     .fetch_add(1, Ordering::Relaxed);
                 self.inner.sys.source.park(false);
-                *lock(&self.inner.activity.location) = Some(None);
                 if desk {
+                    // Enter followed by View is a temporary monitor, not
+                    // a physical return. It must preserve the owner's mic.
+                    self.inner.activity.physical_focus(None);
                     *lock(&self.inner.activity.last_pair) = Some(self.peer);
                 }
                 let shared_keyboard =
@@ -4421,7 +4434,7 @@ impl Controlled {
                     && self.sink().blocked_now().is_none()
                     && self.sink().desk() == Desk::Normal
                 {
-                    *lock(&self.inner.activity.location) = Some(Some(self.peer));
+                    self.inner.activity.physical_focus(Some(self.peer));
                     self.inner.sys.source.park(true);
                     let _ = self.inner.cmd.send(Cmd::RefreshFocus);
                 }

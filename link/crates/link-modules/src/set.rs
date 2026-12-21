@@ -223,8 +223,14 @@ impl ModuleSet {
     /// Plugs the set into the node: every stream on the link, and the screen, camera
     /// and microphone connections of the modules in this set.
     pub fn install(self: &Arc<Self>) {
+        self.install_with_updates(None);
+    }
+
+    /// The product owns the optional signed-release channel. Older products
+    /// decline this stream without disturbing the rest of the connection.
+    pub fn install_with_updates(self: &Arc<Self>, updates: Option<UpdateHandler>) {
         let node = self.links.node().clone();
-        node.set_stream_handler(Arc::new(Router(Arc::downgrade(self))));
+        node.set_stream_handler(Arc::new(Router(Arc::downgrade(self), updates)));
         for alpn in [
             link_proto::SCREEN_ALPN,
             link_proto::CAMERA_ALPN,
@@ -458,11 +464,16 @@ impl ModuleSet {
     }
 }
 
-/// The node's stream handler: hands every stream to the set.
-struct Router(Weak<ModuleSet>);
+pub type UpdateHandler = Arc<dyn Fn(EndpointId, SendStream, RecvStream) + Send + Sync>;
+struct Router(Weak<ModuleSet>, Option<UpdateHandler>);
 
 impl StreamHandler for Router {
     fn on_bi(&self, peer: EndpointId, kind: StreamKind, send: SendStream, recv: RecvStream) {
+        if kind == StreamKind::Update
+            && let Some(handler) = &self.1
+        {
+            return handler(peer, send, recv);
+        }
         match self.0.upgrade() {
             Some(set) => set.route_bi(peer, kind, send, recv),
             None => refuse(recv, close_code::ERROR),

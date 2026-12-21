@@ -451,6 +451,10 @@ impl Client {
         self.call("POST", "/v1/updates/check", None).await
     }
 
+    pub async fn report_release(&self, report: &ReleaseReport) -> Result<Ack, ClientError> {
+        self.call("POST", "/v1/updates/report", Some(report)).await
+    }
+
     /// `GET /v1/stats/connections`.
     pub async fn connection_stats(&self) -> Result<ConnectionStats, ClientError> {
         self.call("GET", "/v1/stats/connections", None).await

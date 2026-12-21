@@ -12,6 +12,16 @@ mod output;
 #[derive(Default)]
 pub(crate) struct Monitors(Mutex<HashMap<String, Entry>>);
 
+impl Monitors {
+    pub(crate) fn playing(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|m| m.mode().is_some() && m.status == "playing")
+    }
+}
+
 #[derive(Default)]
 struct Entry {
     views: usize,

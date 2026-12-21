@@ -1,6 +1,6 @@
 //! Fetch only a signed release of this app from its fixed GitHub origin.
 //! No peer supplies a URL, a filename, an executable, or an install path.
-//! Quit triggers a second verification before a staged update can be used.
+//! A normal Quit or an idle restart triggers an independent verification.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use anyhow::{Context, Result, bail, ensure};
@@ -157,7 +157,12 @@ fn manifest(root: &Path) -> Result<Release> {
         fs::metadata(&file)?.len() <= 1024,
         "Invalid update manifest"
     );
-    Release::parse(&fs::read(file)?, PUBLIC)
+    let bytes = fs::read(file)?;
+    #[cfg(all(test, any(windows, target_os = "macos")))]
+    if let Some(key) = restart_test::test_public_key() {
+        return Release::parse(&bytes, &key);
+    }
+    Release::parse(&bytes, PUBLIC)
 }
 
 fn stage(cache: &Path) -> Result<String> {
@@ -182,7 +187,7 @@ fn stage(cache: &Path) -> Result<String> {
         && existing.version >= latest.version
         && existing.verify(&pending.join("package.zip")).is_ok()
     {
-        return Ok(format!("{} is ready for Quit.", existing.version));
+        return Ok(format!("{} is ready to install.", existing.version));
     }
     let zip = dir.join("package.zip");
     get(
@@ -198,10 +203,7 @@ fn stage(cache: &Path) -> Result<String> {
     } else {
         fs::rename(dir, pending)?;
     }
-    Ok(format!(
-        "{} is ready. Quit Link from its menu to install.",
-        latest.version
-    ))
+    Ok(format!("{} is ready to install.", latest.version))
 }
 
 fn apply(cache: &Path, bin: &Path) -> Result<String> {
@@ -393,6 +395,118 @@ fn install(_: &Path, _: &Path, _: &Version) -> Result<()> {
     bail!("Unsupported platform")
 }
 
+/// Never ask the live app to stop on an unverified pending version.
+fn pending_version(cache: &Path) -> Result<Option<Version>> {
+    let pending = cache.join("ready");
+    if cache.join("cancelled").exists() || !pending.exists() {
+        return Ok(None);
+    }
+    let release = manifest(&pending)?;
+    ensure!(
+        release.version > Version::parse(BUILD.trim())?,
+        "Stale update"
+    );
+    release.verify(&pending.join("package.zip"))?;
+    Ok(Some(release.version))
+}
+
+fn restart(bin: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new(bin.join("evani-link-tray.exe"))
+            .current_dir(bin)
+            .creation_flags(0x08000000)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .context("Could not reopen the Link tray")?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let app = bin.parent().and_then(Path::parent).context("No app")?;
+        ensure!(
+            app.ends_with("Evani.Link.app") && bin.ends_with("Contents/MacOS"),
+            "Wrong app"
+        );
+        // Absolute path. Launch Services must never select the saved backup.
+        ensure!(
+            program("open")
+                .arg("-g")
+                .arg(app)
+                .args(["--args", "--updated"])
+                .status()?
+                .success(),
+            "Could not reopen Evani.Link"
+        );
+    }
+    Ok(())
+}
+
+/// A pipe handshake lets the tray abandon an update if its last idle or
+/// permission check fails. EOF before the commit leaves the app intact.
+fn apply_and_restart(cache: &Path, bin: &Path, mut decision: impl Read) -> Result<String> {
+    let target = pending_version(cache)?.context("No approved update is pending")?;
+    #[cfg(target_os = "macos")]
+    {
+        let app = bin
+            .parent()
+            .and_then(Path::parent)
+            .context("Missing Mac app")?;
+        let parent = app.parent().context("Missing Applications folder")?;
+        ensure!(
+            app.ends_with("Evani.Link.app")
+                && bin.ends_with("Contents/MacOS")
+                && parent.ends_with("Applications"),
+            "Run Evani.Link from Applications"
+        );
+        ensure!(
+            !parent
+                .join(format!(".Evani.Link-before-{target}.app"))
+                .try_exists()?,
+            "The previous recovery copy is still present"
+        );
+        let _test = tempfile::Builder::new()
+            .prefix(".evani-write-test-")
+            .tempdir_in(parent)?;
+    }
+    #[cfg(windows)]
+    {
+        let parent = bin.parent().context("Missing plugin folder")?;
+        ensure!(
+            bin.ends_with("bin")
+                && parent.join("plugin.json").is_file()
+                && WINDOWS_FILES.iter().all(|f| bin.join(f).exists()),
+            "Incomplete portable package"
+        );
+        ensure!(
+            !parent.join(format!("before-{target}")).try_exists()?,
+            "The previous recovery copy is still present"
+        );
+        let _test = tempfile::tempdir_in(parent)?;
+    }
+    println!("READY");
+    io::stdout().flush()?;
+    let mut command = [0; 6];
+    decision.read_exact(&mut command)?;
+    ensure!(&command == b"APPLY\n", "Restart cancelled");
+    std::thread::sleep(Duration::from_secs(4));
+    // Even a cancellation or a failed swap must leave the user with Link running.
+    let result = if cache.join("cancelled").exists() {
+        Err(anyhow::anyhow!("Update cancelled"))
+    } else {
+        apply(cache, bin)
+    };
+    if result.is_err() {
+        // A locked file must not cause an endless restart loop on launch.
+        let _ = fs::write(cache.join("failed-version"), target.to_string());
+    }
+    restart(bin)?;
+    result?;
+    Ok(format!("Installed {target}. Link reopened."))
+}
+
 fn run() -> Result<String> {
     let exe = std::env::current_exe()?;
     let bin = exe.parent().context("No program folder")?;
@@ -418,14 +532,40 @@ fn run() -> Result<String> {
         .truncate(false)
         .write(true)
         .open(cache.join("update.lock"))?;
-    lock.try_lock().context("Another update is in progress")?;
+    if let Err(e) = lock.try_lock() {
+        if action == "--cancel" {
+            return Ok("Automatic updates are off.".into());
+        }
+        return Err(anyhow::anyhow!(e).context("Another update is in progress"));
+    }
     let result = match action.as_str() {
         "--check" => {
+            let _ = fs::remove_file(cache.join("failed-version"));
             if cache.join("cancelled").exists() {
                 fs::remove_file(cache.join("cancelled"))?;
             }
             stage(&cache)
         }
+        "--check-automatic" => {
+            ensure!(
+                !cache.join("cancelled").exists(),
+                "Automatic updates are off"
+            );
+            stage(&cache).and_then(|message| {
+                if let Ok(failed) = fs::read_to_string(cache.join("failed-version"))
+                    && let Ok(release) = manifest(&cache.join("ready"))
+                    && failed == release.version.to_string() {
+                    bail!("Automatic retry paused after an installation error. Check for updates locally to retry.");
+                }
+                Ok(message)
+            })
+        }
+        "--ready" => {
+            return Ok(pending_version(&cache)?
+                .map(|v| v.to_string())
+                .unwrap_or_default());
+        }
+        "--apply-restart" => apply_and_restart(&cache, bin, io::stdin()),
         "--apply" => {
             // The tray requests application only after a normal Quit.
             std::thread::sleep(Duration::from_secs(3));
@@ -452,13 +592,18 @@ fn run() -> Result<String> {
 
 fn main() {
     match run() {
-        Ok(message) => println!("{message}"),
+        Ok(message) => {
+            let _ = writeln!(io::stdout(), "{message}");
+        }
         Err(e) => {
             let _ = writeln!(io::stderr(), "{e}");
             std::process::exit(1);
         }
     }
 }
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod restart_test;
 
 #[cfg(test)]
 mod tests {

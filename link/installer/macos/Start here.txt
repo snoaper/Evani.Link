@@ -1,4 +1,4 @@
-Evani Link 0.7.0     •     Mac build 0.7.14     •     Apple silicon     •     macOS 14+
+Evani Link 0.7.0     •     Mac build 0.7.15     •     Apple silicon     •     macOS 14+
 
 Sharing a Mac mouse with Windows
 While you control Windows, Link temporarily takes focus on the Mac to
@@ -12,6 +12,16 @@ Hold the file across the edge until the preview appears. Release over the
 Mac desktop or a Finder folder. If another window covers the desktop,
 release on Copy to Desktop at the top of the screen. If macOS asks,
 allow Desktop access to save there. Press Esc to cancel.
+
+Signed updates from this Mac or your paired computer
+
+In More → Settings, signed downloads can install and reopen Link when
+idle. Update and reopen installs one release. With 0.7.15 or later on
+both computers, Check paired computers shows the running build. A paired
+controller allowed to use this Mac's keyboard and mouse on the home
+network can request a signed update when automatic downloads are on and
+local confirmation is off. Temporary screen and sound grants end on
+restart. You can check the running build again after the Mac reconnects.
 
 Updating an existing Mac installation
 
@@ -42,7 +52,7 @@ Updating an existing Mac installation
 
 New installation or a second Mac
 
-1. Move Evani.Link.app to Applications and open it there. Use build 0.7.14
+1. Move Evani.Link.app to Applications and open it there. Use build 0.7.15
    on both computers for computer sound. The Codex plugin is optional.
 2. Connect to the same local network. Choose Add computer on both.
    Start on one computer and join from the other. Check the names and

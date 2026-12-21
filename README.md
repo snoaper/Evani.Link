@@ -2,7 +2,7 @@
 
 [Download the latest release](https://github.com/snoaper/Evani.Link/releases/latest) · [Build from source](BUILD.md) · [API](link/docs/API.md)
 
-Build **0.7.14** fixes the Mac cursor moving while a Mac-connected mouse controls Windows. Update the Mac first. A PC running 0.7.12 or 0.7.13 is compatible. This build includes the 0.7.13 PC-to-Mac file drag fix. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
+Build **0.7.15** adds signed updates and automatic restarts from a paired computer. It includes the Mac cursor fix from 0.7.14 and PC-to-Mac file drag fix from 0.7.13. The pairing protocol and Codex plugin version remain 0.7.0. Check the app build in **More → About**.
 
 Home puts each sharing switch next to a settings cog. Pair two Windows PCs, two Macs, or a Mac and a PC. Either computer can send and receive.
 
@@ -103,7 +103,11 @@ With both apps and the local plugin updated, ask Codex to check a handoff while 
 
 ## Install later updates
 
-In **More → Settings → Updates, results and space**, enable **Automatically download signed GitHub updates** on each computer. Link checks at startup and every six hours. **Check for updates** stages one update manually. Quit using the tray or menu bar and allow the update to finish before reopening. Closing the window alone keeps the agent running. Use the complete portable Windows folder or the Mac bundle in Applications. Keep the folder writable. The updater verifies the release signature, version, platform, size and digest before installation. It keeps the previous copy for recovery. macOS can request renewed Accessibility or Keychain approval for an ad hoc build. Restart Codex after a plugin update.
+In **More → Settings → Updates, results and space**, turn on **Automatically download signed GitHub updates**. Link checks at startup and every six hours. **Install and reopen Link automatically when idle** also applies the update. Otherwise downloads wait for Quit or a separate update request. **Update and reopen** handles a single update locally. Link waits for control, active transfers, jobs and media sessions to finish. A restart ends temporary screen and speaker grants.
+
+**Check paired computers** shows the app build running at the other end. **Update** asks that computer to obtain its own latest signed release and restart Link. Codex can do the same with `link_update` and check the new build after reconnection. Screen capture and the temporary Codex control grant are independent. This works over a direct home connection when the receiver allows that computer to use its keyboard and mouse, has enabled signed downloads and has **Ask me before my other computer updates this one** off. If local approval is required, the owner can use **Update and reopen** on that computer.
+
+The receiver first ships in 0.7.15. Older apps can download this build with their existing updater and install on Quit. They cannot accept a paired update request. Use the complete portable Windows folder or the Mac bundle in Applications and keep the folder writable. The updater verifies the release signature, version, platform, size and digest and saves the previous copy. macOS can request renewed Accessibility, Screen Recording or Keychain approval. Restart Codex after a plugin update.
 
 ## Try it in Codex
 

@@ -706,3 +706,19 @@ test('Simplified routes sound to the active computer and hands it back on return
   await mode('controlled')
   assert.deepEqual(f.calls(),before)
 })
+
+test('Paired updates show the reported build and offer a request only to an eligible receiver', () => {
+  const block = app.slice(app.indexOf('function pairedReleaseRows('), app.indexOf('function renderSettings('))
+  const rows = vm.runInNewContext(esc + block + '\npairedReleaseRows')
+  const peer = {id:'a'.repeat(64), name:'Office <Mac>'}
+  const text = 'Ready for a signed update.'
+  const ready = rows([{peer, update:'ready', version:'0.7.15', text}])
+  assert.match(ready, /Office &lt;Mac&gt; · 0\.7\.15/)
+  assert.match(ready, /data-update-peer="a{64}"/)
+  assert.doesNotMatch(ready, /<Mac>/)
+  for(const update of ['requested','checking','waiting','installing','local_only','approval_required',undefined]){
+    const html = rows([{peer,update,version:'0.7.0',text:'Check <settings>'}])
+    assert.doesNotMatch(html, /data-update-peer|<settings>/)
+    if(!update) assert.doesNotMatch(html,/0\.7\.0/)
+  }
+})

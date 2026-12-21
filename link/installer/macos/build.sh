@@ -44,6 +44,7 @@ cargo test "${args[@]}" --bin evani-link-codex
 cargo test --locked --release --target aarch64-apple-darwin -p link-updater -p link-input --lib --bins
 cargo test --locked --release --target aarch64-apple-darwin -p link-input --test loopback mac_
 if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+    cargo test --locked --release --target aarch64-apple-darwin -p link-updater signed_install_waits -- --ignored --nocapture
     cargo run --locked --release --target aarch64-apple-darwin -p link-input --example check_mac_drop
 fi
 EVANI_BRIDGE_TEST_EXE="$bin/evani-link-codex" cargo test "${args[@]}" \
@@ -65,5 +66,5 @@ for tool in "$app"/Contents/MacOS/*; do
     lipo "$tool" -verify_arch arm64
 done
 "$app/Contents/MacOS/evani-link" --version
-"$app/Contents/MacOS/evani-link-codex" tools | python3 -c 'import json,sys; assert len(json.load(sys.stdin))==10'
+"$app/Contents/MacOS/evani-link-codex" tools | python3 -c 'import json,sys; tools=json.load(sys.stdin); assert len(tools)==11 and any(t["name"]=="link_update" for t in tools)'
 (cd dist/macos && shasum -a 256 -c *.zip.sha256)

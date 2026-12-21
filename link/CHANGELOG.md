@@ -4,6 +4,12 @@ Each version is one installer. A version is never re-issued with changes: a chan
 gets the next version (see "Versions" in `README.md`). Open About in the app, or run
 `evani-link status`, to see the version and the build (short git commit and build date).
 
+## Paired signed updates, build 0.7.15
+
+- Check the running build on another paired home computer and request that it update from the official signed release. The Codex tool is `link_update`. Both ends need this receiver.
+- Install and reopen when idle, either once or automatically. A download-only preference still waits for Quit unless a separate update is requested. Link checks the signed release twice, keeps a recovery copy and defers the restart during active use.
+- Local permissions, a direct home connection and permission to use the receiver's keyboard and mouse are checked again before restart. No screen access is needed. The receiver chooses the source and package.
+
 ## Mac cursor ownership, build 0.7.14
 
 - A Mac sending mouse movement keeps its own cursor hidden and stationary, even while the mouse moves left across the PC. Control still returns through the existing edge and pressure rules.

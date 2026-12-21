@@ -22,6 +22,7 @@ use crate::modules::camera_mic::routing;
 pub use crate::modules::input::agent as input;
 pub mod peerlink;
 pub mod peripherals;
+mod releases;
 pub use crate::modules::screen::agent as screen;
 pub(crate) mod slow;
 
@@ -357,6 +358,7 @@ pub struct Product {
     pub dir: PathBuf,
     pub device_name: String,
     pub app_version: String,
+    releases: releases::Releases,
     pub identity: Identity,
     #[cfg(target_os = "macos")]
     mac_grouped: tokio::sync::Mutex<bool>,
@@ -706,6 +708,7 @@ impl Product {
             dir: dir.clone(),
             device_name: device_name.clone(),
             app_version,
+            releases: releases::Releases::default(),
             kept_key: Mutex::new(
                 (identity.source != KeySource::Missing).then(|| identity.secret.clone()),
             ),
@@ -774,7 +777,9 @@ impl Product {
         // Every stream other than the control stream, every connection beside the link
         // and every job message go to the modules' instances.
         product.modules.start();
-        product.modules.install();
+        product
+            .modules
+            .install_with_updates(Some(product.release_handler()));
         // Who each device is lent to, from the remembered switch, before any link.
         product.start_mic_route();
         product.start_peripherals();
@@ -1091,6 +1096,7 @@ impl Product {
             }
         }
         self.jobs_forget(key);
+        self.revoke_release(key);
         self.app_forget_peer(key);
         self.screen_watches.forget(key);
         self.screen_sound.forget(key);
@@ -1182,6 +1188,15 @@ impl Product {
     /// A link changed: jobs hear it, and then the API's link event goes out (and, with
     /// `peripherals`, "Allow peripherals" is said again right after it).
     fn on_peer_status(&self, st: &link_core::node::PeerStatus, peripherals: bool) {
+        if st.state != LinkState::Ready
+            || !matches!(
+                st.path,
+                link_core::node::PathStatus::DirectSameNetwork
+                    | link_core::node::PathStatus::DirectThisComputer
+            )
+        {
+            self.revoke_release(&st.key);
+        }
         if st.state == LinkState::Ready {
             self.last_seen
                 .lock()

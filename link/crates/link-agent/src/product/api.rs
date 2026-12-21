@@ -420,6 +420,13 @@ impl Product {
             settings_refused: self.settings_refused(),
             peers_total: paired,
             peers_linked: linked,
+            update_busy: self.hub.busy()
+                || self
+                    .pairings
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .values()
+                    .any(|entry| !entry.session.state.is_end()),
         }
     }
 
@@ -1213,56 +1220,15 @@ impl Core for ProductCore {
     }
 
     async fn check_updates(&self) -> ApiResult<api::UpdateCheck> {
-        let p = self.p();
-        let ours = p.app_version.clone();
-        let peers: Vec<api::PeerVersion> = p
-            .api_peers()
-            .into_iter()
-            .map(|x| {
-                api::PeerVersion::new(
-                    api::JobPeer {
-                        id: x.id,
-                        name: x.name,
-                    },
-                    x.version,
-                    &ours,
-                )
-            })
-            .collect();
-        let newest = peers
-            .iter()
-            .filter(|v| v.compare == api::VersionCompare::Newer)
-            .filter_map(|v| v.version.clone())
-            .max_by(|a, b| {
-                semver::Version::parse(a)
-                    .ok()
-                    .cmp(&semver::Version::parse(b).ok())
-            });
-        let text = match &newest {
-            Some(v) => format!(
-                "Evani.Link {v} runs on one of your other computers. Updating from it comes in \
-                 a later test version."
-            ),
-            None => "This computer has the newest version it knows of.".into(),
-        };
-        Ok(api::UpdateCheck {
-            current_version: ours,
-            newest_version: newest,
-            text,
-            peers,
-        })
+        Ok(self.0.check_releases().await)
+    }
+
+    async fn report_release(&self, r: api::ReleaseReport) -> ApiResult<api::Ack> {
+        self.p().report_release(r)
     }
 
     async fn update_peer(&self, id: &api::DeviceId) -> ApiResult<api::UpdateProgress> {
-        let key = convert::endpoint_id(id).ok_or_else(ApiError::unknown_peer)?;
-        if self.p().paired_list().get(&key).is_none() {
-            return Err(ApiError::unknown_peer());
-        }
-        // BUILD-PLAN M9b (wave 3) adds updates over the link.
-        Err(ApiError::unavailable(
-            "Updating your other computer from this one isn't in this test version yet. \
-             Install the same version on both computers.",
-        ))
+        self.p().request_release(id).await
     }
 
     async fn connection_stats(&self) -> ApiResult<api::ConnectionStats> {

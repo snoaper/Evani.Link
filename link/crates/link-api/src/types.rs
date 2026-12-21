@@ -225,6 +225,9 @@ pub struct Status {
     /// Paired computers, and how many of them are linked right now.
     pub peers_total: u32,
     pub peers_linked: u32,
+    /// An active pairing or file transfer must finish before an automatic restart.
+    #[serde(default)]
+    pub update_busy: bool,
 }
 
 /// This computer's identity (SPEC 2.1).
@@ -1820,6 +1823,49 @@ pub struct PeerVersion {
     pub version: Option<String>,
     pub compare: VersionCompare,
     pub text: String,
+    /// Running application release, independent of the pairing protocol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<ReleaseState>,
+}
+
+/// Only these results can travel back from a paired computer. The receiver
+/// never accepts a path, package, URL, command or version to install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseState {
+    Ready,
+    LocalOnly,
+    ApprovalRequired,
+    Requested,
+    Checking,
+    Waiting,
+    Installing,
+    Current,
+    Failed,
+}
+
+impl ReleaseState {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready for a signed update.",
+            Self::LocalOnly => "Updates are managed locally on that computer.",
+            Self::ApprovalRequired => "That computer requires local approval for updates.",
+            Self::Requested => "Waiting for the other Link app to pick up the request.",
+            Self::Checking => "Checking the signed GitHub release.",
+            Self::Waiting => "Update ready. Waiting for Link to be idle.",
+            Self::Installing => "Restarting Link. Check the running build after it reconnects.",
+            Self::Current => "The latest signed build is running.",
+            Self::Failed => "The update did not finish. Check the release status in Link settings.",
+        }
+    }
+}
+
+/// Local tray acknowledgement. The ticket is never supplied by a peer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseReport {
+    pub ticket: AppId,
+    pub state: ReleaseState,
 }
 
 impl PeerVersion {
@@ -1851,6 +1897,7 @@ impl PeerVersion {
             version,
             compare,
             text,
+            update: None,
         }
     }
 }
@@ -2085,6 +2132,11 @@ pub enum Event {
     Update {
         update: Box<UpdateProgress>,
     },
+    /// One local, short-lived, authenticated request for the tray.
+    SignedUpdate {
+        ticket: AppId,
+        peer: JobPeer,
+    },
     Log {
         entry: Box<LogEntry>,
     },
@@ -2166,6 +2218,7 @@ impl Event {
             Event::Open { .. } => "open",
             Event::Settings { .. } => "settings",
             Event::Update { .. } => "update",
+            Event::SignedUpdate { .. } => "signed_update",
             Event::Log { .. } => "log",
             Event::ScreenShare { .. } => "screen_share",
             Event::ScreenSources { .. } => "screen_sources",
@@ -2183,7 +2236,7 @@ impl Event {
     }
 
     /// Every event type a current agent sends (for the docs check).
-    pub const KINDS: [&'static str; 23] = [
+    pub const KINDS: [&'static str; 24] = [
         "connected",
         "keepalive",
         "lagged",
@@ -2195,6 +2248,7 @@ impl Event {
         "open",
         "settings",
         "update",
+        "signed_update",
         "log",
         "screen_share",
         "screen_sources",

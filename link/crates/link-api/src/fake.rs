@@ -213,6 +213,7 @@ impl FakeCore {
             settings_refused: None,
             peers_total: 0,
             peers_linked: 0,
+            update_busy: false,
         };
         FakeCore {
             state: Mutex::new(FakeState {
@@ -1643,6 +1644,10 @@ impl Core for FakeCore {
             job: Box::new(job.clone()),
         });
         Ok(job)
+    }
+
+    async fn report_release(&self, _r: ReleaseReport) -> ApiResult<Ack> {
+        Ok(Ack::new("Update status recorded."))
     }
 
     async fn check_updates(&self) -> ApiResult<UpdateCheck> {

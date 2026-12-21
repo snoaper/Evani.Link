@@ -1144,6 +1144,10 @@ async fn follow(app: AppHandle) {
                 }
                 while let Some(item) = stream.next().await {
                     let Ok(ev) = item else { break };
+                    if let Event::SignedUpdate { ticket, .. } = &ev {
+                        updates::requested(app.clone(), ticket.clone());
+                        continue;
+                    }
                     if let Ok(v) = serde_json::to_value(&ev) {
                         let _ = app.emit_to("main", "link-event", v);
                     }
@@ -1319,7 +1323,8 @@ fn main() {
     link_qos::keep_thread_quick(link_qos::Role::Ui);
     let opts = Options::from_args();
     // Finder launches the menu bar app without --show.
-    let show = opts.show || cfg!(target_os = "macos");
+    let show =
+        opts.show || (cfg!(target_os = "macos") && !std::env::args_os().any(|a| a == "--updated"));
     let shared = Shared::new(opts);
     // Before anything else starts: a second copy (the installer's last step,
     // the Start menu, or the agent starting its tray again) asks the running

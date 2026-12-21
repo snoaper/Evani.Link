@@ -512,6 +512,7 @@ async fn handle_inner<C: Core>(
         RouteId::CancelJob => ok(&core.cancel_job(&param(&p, JobId::parse)?).await?),
         RouteId::RetryJob => ok(&core.retry_job(&param(&p, JobId::parse)?).await?),
         RouteId::CheckUpdates => ok(&core.check_updates().await?),
+        RouteId::ReportRelease => ok(&core.report_release(parse_json(&headers, &body)?).await?),
         RouteId::ConnectionStats => ok(&core.connection_stats().await?),
         RouteId::Log => {
             let q = routes::parse_log_query(query.as_deref()).map_err(ApiError::bad_request)?;

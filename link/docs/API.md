@@ -384,13 +384,13 @@ Errors: 400 `bad_request` (bad ID), 404 `unknown_peer`.
 
 ### `POST /v1/peers/{id}/update`
 
-"Update Omen 16" (SPEC 3.5): ask the other computer to update to this computer's version. No body.
+Ask a paired computer on the home network to check the latest signed stable release for its own platform and reopen when idle. No body. Requires build 0.7.15 or later on both computers. The receiver must allow this controller to use its keyboard and mouse, have signed downloads enabled, and allow paired updates without a local prompt. The request carries no URL, command, package or version.
 
 ```json
-{ "peer": { "id": "a1a1...a1", "name": "Omen 16" }, "version": "0.2.1", "stage": "requested", "text": "Asked Omen 16 to update to 0.2.1." }
+{ "peer": { "id": "a1a1...a1", "name": "Omen 16" }, "version": "0.7.15", "stage": "requested", "text": "Waiting for the other Link app to pick up the request." }
 ```
 
-`stage`: `requested`, `checking`, `receiving`, `installing`, `done`, `failed`. Progress follows as `update` events. Errors: 404 `unknown_peer`, 409 `conflict` (it isn't older).
+`version` identifies the running build. A `requested` acknowledgement means only that the receiver accepted a request. Query `/v1/updates/check` after reconnection to verify installation. An unpaired ID returns 404. A missing receiver or path returns 503. Check status before retrying an ambiguous response.
 
 ### `POST /v1/pairing/offer`
 
@@ -570,21 +570,29 @@ Offer a declined, cancelled or failed job again (same ID). No body. Answer: the 
 
 ### `POST /v1/updates/check`
 
-Compare versions with every paired computer (SPEC 3.3) and look for a newer release. No body.
+Compare running app builds on the home network without starting an update. No body. Earlier agents used the pairing protocol here. A missing `update` result means the running build is unavailable. The newest version is the highest running version observed in this check.
 
 ```json
 {
-  "current_version": "0.2.1",
-  "newest_version": "0.2.1",
-  "text": "This computer has the newest version it knows of.",
+  "current_version": "0.7.15",
+  "newest_version": "0.7.15",
+  "text": "This computer runs Evani Link 0.7.15.",
   "peers": [
-    { "peer": { "id": "a1a1...a1", "name": "Omen 16" }, "version": "0.2.0", "compare": "older",
-      "text": "Omen 16 runs 0.2.0. Jobs wait until it is on 0.2.1." }
+    { "peer": { "id": "a1a1...a1", "name": "Omen 16" }, "version": "0.7.15", "compare": "same",
+      "update": "ready", "text": "Ready for a signed update." }
   ]
 }
 ```
 
-`compare`: `same`, `older` (offer "Update Omen 16"), `newer` (this computer updates itself), `unknown`.
+Possible comparisons are `same`, `older`, `newer` and `unknown`. Update states are `ready`, `local_only`, `approval_required`, `requested`, `checking`, `waiting`, `installing`, `current` and `failed`.
+
+### `POST /v1/updates/report`
+
+The receiving tray acknowledges a pending request with its local write token and a short-lived ticket. The agent checks the live pairing, direct path and local permission at each transition. Invalid, stale or out-of-order transitions return 409. This route cannot create a request or select an installer.
+
+```json
+{"ticket":"00000000000000000000000000000000","state":"checking"}
+```
 
 ### `GET /v1/stats/connections`
 
@@ -667,6 +675,10 @@ The stream subscribes before it answers, so anything that happens after you rece
 #### `update`
 
 `{"type":"update","update":{ UpdateProgress }}`: progress of an update of this computer (`peer: null`) or of another one.
+
+#### `signed_update`
+
+The receiving agent signals its tray with a local ticket and the paired computer's ID and name. The ticket expires if the tray is absent or the connection closes.
 
 #### `log`
 

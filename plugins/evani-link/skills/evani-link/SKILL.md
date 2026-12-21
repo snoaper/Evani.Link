@@ -9,6 +9,12 @@ Call `link_computers` to see the local controller, paired device IDs, readiness,
 
 Resolve a name to its device ID. Prefer exact IDs when several names look alike. If the target is ambiguous, ask which computer. Never fall back to another computer if the requested one is offline.
 
+## Signed updates
+
+For an update request, identify the exact paired computer with `link_computers`. Use `link_update` with that ID and `action: "status"` for its running app build. With the owner's update request use `action: "install"` for that same ID. The receiver checks the signed stable GitHub release for its own platform. This never requires a screen, desktop control, a password or a file transfer. A direct home link, keyboard and mouse permission for that controller, signed downloads and permission for paired updates are required. Respect local refusals. Do not change permissions or submit custom commands or packages.
+
+A request acknowledgement does not mean installation. Verify the running app build after reconnection with `action: "status"`. If the result is ambiguous, check status before attempting another install. An older receiver can report no app build. The protocol version 0.7.0 is shared by many releases and cannot confirm the installation.
+
 ## Desktop
 
 Use the target computer's keyboard shortcuts. For example, send Cmd+S on macOS and Ctrl+S on Windows. Do not convert a shortcut twice. Use the returned screenshot dimensions, including on Retina displays. For Mac permissions the owner can review Local Network, Screen Recording and Accessibility under System Settings > Privacy & Security. Only the controller needs this plugin. To reverse roles, use a separate grant on the new receiving computer.

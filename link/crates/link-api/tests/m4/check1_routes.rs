@@ -140,6 +140,12 @@ async fn check1_every_route_round_trips_over_the_real_pipe_or_socket() {
     assert_eq!(check.peers.len(), r.core.snapshot().peers.len());
     let up = c.update_peer(&omen).await.unwrap();
     assert_eq!(up.stage, UpdateStage::Requested);
+    c.report_release(&ReleaseReport {
+        ticket: AppId::from_bytes(&[7; 16]),
+        state: ReleaseState::Checking,
+    })
+    .await
+    .unwrap();
 
     // Stats and log.
     let stats = c.connection_stats().await.unwrap();

@@ -34,6 +34,10 @@ pub(super) struct Sessions {
 }
 
 impl Sessions {
+    pub(super) fn busy(&self) -> bool {
+        self.camera.is_some() || self.mic.is_some()
+    }
+
     fn slot(&mut self, kind: Kind) -> &mut Option<Session> {
         match kind {
             Kind::Camera => &mut self.camera,

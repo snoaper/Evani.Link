@@ -100,7 +100,7 @@ async fn paired_console() {
             .as_array()
             .unwrap()
             .len(),
-        10
+        11
     );
     assert!(m.call("link_screen", json!({"computer":"Laptop"})).is_err());
     pair(&a, &b).await;
@@ -115,6 +115,32 @@ async fn paired_console() {
         2
     );
     println!("Paired two separate workers with one central console.");
+    let update = m
+        .call("link_update", json!({"computer":ib,"action":"status"}))
+        .unwrap();
+    assert_eq!(
+        update["running_build"],
+        include_str!("../../../../APP_VERSION").trim()
+    );
+    assert_eq!(update["state"], "local_only");
+    let blocked = m
+        .call("link_update", json!({"computer":ib,"action":"install"}))
+        .unwrap();
+    assert_eq!(blocked["stage"], "failed");
+    assert!(
+        m.call(
+            "link_update",
+            json!({"computer":ib,"action":"install","url":"https://invalid.invalid/"})
+        )
+        .is_err()
+    );
+    assert!(
+        m.call("link_update", json!({"computer":ib,"action":"change"}))
+            .is_err()
+    );
+    println!(
+        "Build checks work without screen access. Unapproved installations and custom sources were refused."
+    );
     assert!(m.call("link_screen", json!({"computer":"Laptop"})).is_err());
     for x in [&b, &c] {
         x.c.set_screen_share(true).await.unwrap();
@@ -126,6 +152,72 @@ async fn paired_console() {
         .await
         .unwrap();
     }
+    // Exercise the real network receiver with a disposable tray stand-in.
+    // These test agents have no tray and can never install software.
+    use link_api::{ReleaseReport, ReleaseState as State};
+    let flag = b.dir.join("auto-update.enabled");
+    std::fs::write(&flag, b"1").unwrap();
+    b.c.update_settings(&SettingsPatch {
+        ask_before_peer_update: Some(true),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let ask = m
+        .call("link_update", json!({"computer":ib,"action":"install"}))
+        .unwrap();
+    assert_eq!(ask["stage"], "failed");
+    assert!(ask["message"].as_str().unwrap().contains("approval"));
+    b.c.update_settings(&SettingsPatch {
+        ask_before_peer_update: Some(false),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let mut stream = b.c.events().await.unwrap();
+    let response = m
+        .call("link_update", json!({"computer":ib,"action":"install"}))
+        .unwrap();
+    assert_eq!(response["stage"], "requested");
+    let ticket = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if let Event::SignedUpdate { ticket, peer } = stream.next().await.unwrap().unwrap() {
+                assert_eq!(peer.id, ia);
+                break ticket;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let report = |state| ReleaseReport {
+        ticket: ticket.clone(),
+        state,
+    };
+    assert!(
+        b.c.report_release(&report(State::Installing))
+            .await
+            .is_err()
+    );
+    b.c.report_release(&report(State::Checking)).await.unwrap();
+    let again = m
+        .call("link_update", json!({"computer":ib,"action":"install"}))
+        .unwrap();
+    assert_eq!(again["stage"], "checking");
+    b.c.report_release(&report(State::Waiting)).await.unwrap();
+    assert_eq!(
+        m.call("link_update", json!({"computer":ib,"action":"status"}))
+            .unwrap()["state"],
+        "waiting"
+    );
+    std::fs::remove_file(&flag).unwrap();
+    assert!(
+        b.c.report_release(&report(State::Installing))
+            .await
+            .is_err()
+    );
+    println!(
+        "The receiver coalesced repeat requests and honoured a local cancellation before restart."
+    );
     wait_until!(
         Duration::from_secs(30),
         "two shared screens",

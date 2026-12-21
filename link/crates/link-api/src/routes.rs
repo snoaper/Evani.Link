@@ -28,6 +28,7 @@ pub enum RouteId {
     CancelJob,
     RetryJob,
     CheckUpdates,
+    ReportRelease,
     ConnectionStats,
     Log,
     Events,
@@ -123,6 +124,7 @@ pub const ROUTES: &[RouteSpec] = &[
     r(RouteId::CancelJob, "POST", "/v1/jobs/{id}/cancel", true),
     r(RouteId::RetryJob, "POST", "/v1/jobs/{id}/retry", true),
     r(RouteId::CheckUpdates, "POST", "/v1/updates/check", true),
+    r(RouteId::ReportRelease, "POST", "/v1/updates/report", true),
     r(
         RouteId::ConnectionStats,
         "GET",

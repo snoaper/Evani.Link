@@ -506,6 +506,19 @@ impl TransferHub {
         self.shared.lock_incoming().keys().copied().collect()
     }
 
+    /// Keep a restart from interrupting either end of a desktop file copy.
+    pub fn busy(&self) -> bool {
+        if !self.shared.lock_incoming().is_empty() {
+            return true;
+        }
+        !self
+            .shared
+            .outgoing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
     /// Waits until an incoming transfer has ended (or returns at once if it ended
     /// recently). For a job's inputs (SPEC 5.2) before `JobStart` is acted on.
     pub async fn wait_received(

@@ -868,6 +868,16 @@ async function restrictToLocalNetwork() {
   toast(r.link_scope === 'local' ? 'Same network only. Link is reconnecting.' : 'Check the network setting again.')
 }
 
+function pairedReleaseRows(peers) {
+  return peers.map(({peer, version, text, update}) => {
+    const build = update && version ? ' · ' + esc(version) : ''
+    const allowed = ['ready', 'current', 'failed'].includes(update)
+    return `<div class="row"><div><strong>${esc(peer.name)}${build}</strong>
+      <div class="hint" role="status">${esc(text)}</div></div>
+      ${allowed ? `<button class="btn" data-update-peer="${esc(peer.id)}">Update ${esc(peer.name)}</button>` : ''}</div>`
+  }).join('') || '<span class="hint">No paired computers.</span>'
+}
+
 function renderSettings() {
   const el = $('#screen-settings')
   const s = state.settings
@@ -937,10 +947,15 @@ function renderSettings() {
     <div class="card">
       <h3>Updates, results and space</h3>
       <label class="check"><input type="checkbox" id="s-auto-release" disabled><span>Automatically download signed GitHub updates
-        <span class="hint">Install on Quit from the Link menu. Your paired computers and settings stay in place. macOS may ask for permission again.</span></span></label>
+        <span class="hint">Downloads install on Quit. A paired computer allowed to use this keyboard and mouse on your home network can also request a signed update.</span></span></label>
+      <label class="check"><input type="checkbox" id="s-restart-release" disabled><span>Install and reopen Link automatically when idle
+        <span class="hint">An update ends temporary screen and sound sessions. Pairings and saved settings stay in place. macOS may ask for permission again.</span></span></label>
       <div class="row"><button class="btn" id="s-check-release">Check for updates</button>
+        <button class="btn" id="s-install-release">Update and reopen</button>
         <span id="s-release-note" class="muted small" role="status"></span></div>
       <label class="check"><input type="checkbox" id="s-ask-update" ${s.ask_before_peer_update ? 'checked' : ''}><span>Ask me before my other computer updates this one</span></label>
+      <div class="row"><button class="btn" id="s-check-peers">Check paired computers</button></div>
+      <div id="s-peer-releases" aria-live="polite"></div>
       <label class="check"><input type="checkbox" id="s-awake" ${s.keep_awake_for_jobs ? 'checked' : ''}><span>Keep this computer awake while it runs a job (when plugged in)</span></label>
       <div class="inline field"><label for="s-keep">Keep results that weren't collected for</label>
         <input type="number" id="s-keep" min="1" max="365" value="${s.retention_days}"> days</div>
@@ -955,21 +970,52 @@ function renderSettings() {
   if (simple) simple.onclick = () => simplified(simple.dataset.target)
   if (typeof TAURI !== 'undefined' && TAURI?.core) {
     const auto = $('#s-auto-release'), check = $('#s-check-release'), note = $('#s-release-note')
+    const restart = $('#s-restart-release'), install = $('#s-install-release')
     const update = async action => {
-      auto.disabled = check.disabled = true
+      auto.disabled = check.disabled = restart.disabled = install.disabled = true
       note.textContent = action === 'status' ? '' : 'Checking…'
       try {
         const result = await TAURI.core.invoke('release_updates', {action})
         auto.checked = result.automatic
+        restart.checked = result.restart
         note.textContent = result.message
       } catch (e) {
         note.textContent = e.message || String(e)
         if (action === 'enable' || action === 'disable') auto.checked = !auto.checked
-      } finally { auto.disabled = check.disabled = false }
+        if (action === 'restart-on' || action === 'restart-off') restart.checked = !restart.checked
+      } finally {
+        auto.disabled = check.disabled = install.disabled = false
+        restart.disabled = !auto.checked
+      }
     }
     auto.onchange = () => update(auto.checked ? 'enable' : 'disable')
+    restart.onchange = () => update(restart.checked ? 'restart-on' : 'restart-off')
+    install.onclick = () => update('install')
     check.onclick = () => update('check')
     update('status')
+    const refresh = $('#s-check-peers'), rows = $('#s-peer-releases')
+    refresh.onclick = async () => {
+      refresh.disabled = true
+      rows.textContent = 'Checking running builds…'
+      try {
+        const result = await api('POST', '/v1/updates/check')
+        rows.innerHTML = pairedReleaseRows(result.peers)
+        for (const button of rows.querySelectorAll('[data-update-peer]')) {
+          button.onclick = async () => {
+            button.disabled = true
+            const message = button.parentElement.querySelector('[role=status]')
+            try {
+              const answer = await api('POST', '/v1/peers/' + encodeURIComponent(button.dataset.updatePeer) + '/update')
+              message.textContent = answer.text
+            } catch (e) {
+              message.textContent = e.message || String(e)
+            }
+          }
+        }
+      } catch (e) {
+        rows.textContent = e.message || String(e)
+      } finally { refresh.disabled = false }
+    }
   }
   const single = el.querySelector('[data-keys="combine"]')
   if (single) single.onclick = () => keychainAction('combine')
@@ -1112,7 +1158,7 @@ function renderAbout() {
   el.innerHTML = `
     <h1>About Evani.Link</h1>
     <div class="card">
-      ${s ? `<p>App build 0.7.14 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
+      ${s ? `<p>App build 0.7.15 · Link protocol ${esc(s.agent_version)}${s.build ? ` <span class="muted">(${esc(s.build)})</span>` : ''} · ${esc(s.device.name)} · ${esc(OS_NAMES[s.device.os] || s.device.os)} ${esc(s.device.os_version)}</p>
       <p class="muted small">${esc(s.introductions.text)}</p>` : ''}
       ${state.stats ? `<p class="muted small">Connection record: ${esc(state.stats.text)}</p>` : ''}
       <p class="small">Evani.Link uses Iroh (n0-computer), https://github.com/n0-computer/iroh, MIT OR Apache-2.0.</p>

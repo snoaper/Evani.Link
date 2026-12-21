@@ -86,6 +86,7 @@ pub trait Core: Send + Sync + 'static {
     fn retry_job(&self, id: &JobId) -> impl Future<Output = ApiResult<Job>> + Send;
     /// `POST /v1/updates/check` (SPEC 3.3).
     fn check_updates(&self) -> impl Future<Output = ApiResult<UpdateCheck>> + Send;
+    fn report_release(&self, req: ReleaseReport) -> impl Future<Output = ApiResult<Ack>> + Send;
     /// `POST /v1/peers/{id}/update`: "Update Laptop B" (SPEC 3.5).
     fn update_peer(&self, id: &DeviceId) -> impl Future<Output = ApiResult<UpdateProgress>> + Send;
     /// `GET /v1/stats/connections` (BUILD-PLAN M2's connection log, summed up).
